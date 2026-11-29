@@ -850,6 +850,706 @@ void RotC64Kernel(usize n, c64* x, c64* y, f64 c, c64 s) { RotComplexVec(n, x, y
 void RotmF32Kernel(usize n, f32* x, f32* y, const f32* param) { RotmRealVec(n, x, y, param); }
 void RotmF64Kernel(usize n, f64* x, f64* y, const f64* param) { RotmRealVec(n, x, y, param); }
 
+// ============================================================================
+// Secular Equation Solvers + Gu-Eisenstat z_hat + UM/VM Kernels (D&C Eig/SVD)
+// ============================================================================
+
+inline void SecularRescaleScalar(f64& prod, i64& step) noexcept {
+    constexpr f64 kTwoP512 = __builtin_bit_cast(f64, u64{1023 + 512} << 52);
+    constexpr f64 kTwoM512 = __builtin_bit_cast(f64, u64{1023 - 512} << 52);
+    if (prod <= 0.0) {
+        prod = 0.0;
+        step = i64{0};
+        return;
+    }
+    while (prod < kTwoM512) {
+        prod *= kTwoP512;
+        step -= i64{1};
+    }
+    while (prod > kTwoP512) {
+        prod *= kTwoM512;
+        step += i64{1};
+    }
+}
+
+inline f64 SecularFinalizeSqrt(f64 prod, i64 step) noexcept {
+    constexpr f64 kTwoP256 = __builtin_bit_cast(f64, u64{1023 + 256} << 52);
+    constexpr f64 kTwoM256 = __builtin_bit_cast(f64, u64{1023 - 256} << 52);
+    if (prod <= 0.0) return 0.0;
+    f64 zh = keel::sqrt(prod);
+    while (step > i64{0}) {
+        zh *= kTwoP256;
+        step -= i64{1};
+    }
+    while (step < i64{0}) {
+        zh *= kTwoM256;
+        step += i64{1};
+    }
+    return zh;
+}
+
+template <RealScalar R>
+void SecularTridUmImpl(usize K, f64 rho, f64 orgnrm, const f64* d, const f64* z, R* d_final, R* UM,
+                       f64* work_f64) noexcept {
+    if (K == 0) return;
+    if (K == 1) {
+        const f64 shift = rho * z[0] * z[0];
+        d_final[0] = as<R>((d[0] + shift) * orgnrm);
+        UM[0] = R(-1);
+        return;
+    }
+
+    const usize ld_del = linalg_detail::secular_ld(K);
+    f64* deltas = work_f64;
+    f64* z2 = deltas + ld_del * K;
+    f64* lambdas = z2 + K;
+    f64* z_hat = lambdas + K;
+
+    const hn::ScalableTag<f64> df64;
+    const hn::RebindToSigned<decltype(df64)> di64;
+    const usize lanes = hn::Lanes(df64);
+    const auto vone = hn::Set(df64, 1.0);
+    const auto vzero = hn::Zero(df64);
+
+    f64 znorm2 = 0.0;
+    for (usize i = 0; i < K; ++i) {
+        const f64 zi2 = z[i] * z[i];
+        z2[i] = rho * zi2;
+        znorm2 += zi2;
+    }
+
+    constexpr f64 eps = Limits<f64>::kEpsilon;
+    auto solve_j = [&](usize j) HWY_ATTR noexcept {
+        f64 orig = 0.0;
+        f64 lo = 0.0;
+        f64 hi = 0.0;
+        if (j + 1 < K) {
+            const f64 mid = 0.5 * (d[j] + d[j + 1]);
+            const auto vmid = hn::Set(df64, mid);
+            auto vsum = vzero;
+            usize k = 0;
+            for (; k + lanes <= K; k += lanes) {
+                vsum = hn::Add(vsum, hn::Div(hn::LoadU(df64, z2 + k), hn::Sub(hn::LoadU(df64, d + k), vmid)));
+            }
+            f64 f_mid = 1.0 + hn::ReduceSum(df64, vsum);
+            for (; k < K; ++k) f_mid += z2[k] / (d[k] - mid);
+            if (f_mid <= 0.0) {
+                orig = d[j + 1];
+                lo = mid - orig;
+                hi = 0.0;
+            } else {
+                orig = d[j];
+                lo = 0.0;
+                hi = mid - orig;
+            }
+        } else {
+            orig = d[K - 1];
+            lo = 0.0;
+            hi = rho * znorm2 + 16.0 * eps * (keel::abs(orig) + rho * znorm2);
+        }
+
+        const auto vorig = hn::Set(df64, orig);
+        f64 tau = 0.5 * (lo + hi);
+        for (usize it = 0; it < 60; ++it) {
+            const auto vtau = hn::Set(df64, tau);
+            auto vpsi = vzero;
+            auto vdpsi = vzero;
+            usize k = 0;
+            const usize end_l = j + 1;
+            for (; k + 2 * lanes <= end_l; k += 2 * lanes) {
+                const auto vdk0 = hn::Sub(hn::Sub(hn::LoadU(df64, d + k), vorig), vtau);
+                const auto vdk1 = hn::Sub(hn::Sub(hn::LoadU(df64, d + k + lanes), vorig), vtau);
+                const auto vinv0 = hn::Div(vone, vdk0);
+                const auto vinv1 = hn::Div(vone, vdk1);
+                const auto vt0 = hn::Mul(hn::LoadU(df64, z2 + k), vinv0);
+                const auto vt1 = hn::Mul(hn::LoadU(df64, z2 + k + lanes), vinv1);
+                vpsi = hn::Add(vpsi, hn::Add(vt0, vt1));
+                vdpsi = hn::MulAdd(vt0, vinv0, vdpsi);
+                vdpsi = hn::MulAdd(vt1, vinv1, vdpsi);
+            }
+            for (; k + lanes <= end_l; k += lanes) {
+                const auto vdk = hn::Sub(hn::Sub(hn::LoadU(df64, d + k), vorig), vtau);
+                const auto vinv = hn::Div(vone, vdk);
+                const auto vt = hn::Mul(hn::LoadU(df64, z2 + k), vinv);
+                vpsi = hn::Add(vpsi, vt);
+                vdpsi = hn::MulAdd(vt, vinv, vdpsi);
+            }
+            f64 psi = hn::ReduceSum(df64, vpsi);
+            f64 dpsi = hn::ReduceSum(df64, vdpsi);
+            for (; k < end_l; ++k) {
+                const f64 dk = (d[k] - orig) - tau;
+                const f64 inv_dk = 1.0 / dk;
+                const f64 t = z2[k] * inv_dk;
+                psi += t;
+                dpsi += t * inv_dk;
+            }
+
+            auto vphi = vzero;
+            auto vdphi = vzero;
+            for (; k + 2 * lanes <= K; k += 2 * lanes) {
+                const auto vdk0 = hn::Sub(hn::Sub(hn::LoadU(df64, d + k), vorig), vtau);
+                const auto vdk1 = hn::Sub(hn::Sub(hn::LoadU(df64, d + k + lanes), vorig), vtau);
+                const auto vinv0 = hn::Div(vone, vdk0);
+                const auto vinv1 = hn::Div(vone, vdk1);
+                const auto vt0 = hn::Mul(hn::LoadU(df64, z2 + k), vinv0);
+                const auto vt1 = hn::Mul(hn::LoadU(df64, z2 + k + lanes), vinv1);
+                vphi = hn::Add(vphi, hn::Add(vt0, vt1));
+                vdphi = hn::MulAdd(vt0, vinv0, vdphi);
+                vdphi = hn::MulAdd(vt1, vinv1, vdphi);
+            }
+            for (; k + lanes <= K; k += lanes) {
+                const auto vdk = hn::Sub(hn::Sub(hn::LoadU(df64, d + k), vorig), vtau);
+                const auto vinv = hn::Div(vone, vdk);
+                const auto vt = hn::Mul(hn::LoadU(df64, z2 + k), vinv);
+                vphi = hn::Add(vphi, vt);
+                vdphi = hn::MulAdd(vt, vinv, vdphi);
+            }
+            f64 phi = hn::ReduceSum(df64, vphi);
+            f64 dphi = hn::ReduceSum(df64, vdphi);
+            for (; k < K; ++k) {
+                const f64 dk = (d[k] - orig) - tau;
+                const f64 inv_dk = 1.0 / dk;
+                const f64 t = z2[k] * inv_dk;
+                phi += t;
+                dphi += t * inv_dk;
+            }
+
+            const f64 f = 1.0 + psi + phi;
+            const f64 err_bnd = 4.0 * eps * (1.0 + keel::abs(psi) + keel::abs(phi));
+            if (keel::abs(f) <= err_bnd) break;
+
+            if (f < 0.0) {
+                if (tau > lo) lo = tau;
+            } else {
+                if (tau < hi) hi = tau;
+            }
+
+            f64 dtau = 0.0;
+            if (j + 1 < K) {
+                const f64 del_L = (d[j] - orig) - tau;
+                const f64 del_R = (d[j + 1] - orig) - tau;
+                const f64 aq = f - del_L * dpsi - del_R * dphi;
+                const f64 C1 = dpsi * (del_L * del_L);
+                const f64 C2 = dphi * (del_R * del_R);
+                const f64 bq = -aq * (del_L + del_R) - C1 - C2;
+                const f64 cq = f * del_L * del_R;
+                const f64 disc = linalg_detail::linalg_max(0.0, bq * bq - 4.0 * aq * cq);
+                const f64 sdisc = keel::sqrt(disc);
+                if (bq <= 0.0) {
+                    dtau = (bq - sdisc != 0.0) ? ((2.0 * cq) / (-bq + sdisc)) : (-f / (dpsi + dphi));
+                } else {
+                    dtau = (aq != 0.0) ? ((-bq - sdisc) / (2.0 * aq)) : (-f / (dpsi + dphi));
+                }
+            } else {
+                const f64 df = dpsi + dphi;
+                const f64 del_L = (d[K - 1] - orig) - tau;
+                const f64 c0 = f - df * del_L;
+                dtau = (c0 != 0.0) ? ((f * del_L) / c0) : (-f / df);
+            }
+
+            f64 tau_new = tau + dtau;
+            if (!(tau_new > lo && tau_new < hi)) {
+                tau_new = 0.5 * (lo + hi);
+            }
+            const f64 step = keel::abs(tau_new - tau);
+            tau = tau_new;
+            if (step <= 2.0 * eps * linalg_detail::linalg_max(keel::abs(tau), keel::abs(hi - lo))) break;
+        }
+
+        lambdas[j] = orig + tau;
+        f64* dcol = deltas + j * ld_del;
+        const auto vtau_final = hn::Set(df64, tau);
+        usize i = 0;
+        for (; i + lanes <= K; i += lanes) {
+            hn::StoreU(hn::Sub(hn::Sub(hn::LoadU(df64, d + i), vorig), vtau_final), df64, dcol + i);
+        }
+        for (; i < K; ++i) dcol[i] = (d[i] - orig) - tau;
+    };
+    linalg_detail::parallel_for(K, 48, [&](usize jb, usize je) noexcept {
+        for (usize j = jb; j < je; ++j) solve_j(j);
+    });
+
+    constexpr f64 kTwoP512 = __builtin_bit_cast(f64, u64{1023 + 512} << 52);
+    constexpr f64 kTwoM512 = __builtin_bit_cast(f64, u64{1023 - 512} << 52);
+    const usize n_blocks = (K + lanes - 1) / lanes;
+    linalg_detail::parallel_for(n_blocks, 16, [&](usize bb, usize be) noexcept {
+        const auto v_lo_bnd = hn::Set(df64, kTwoM512);
+        const auto v_hi_bnd = hn::Set(df64, kTwoP512);
+        const auto v_i64_one = hn::Set(di64, i64{1});
+        for (usize b = bb; b < be; ++b) {
+            const usize i0 = b * lanes;
+            if (lanes <= 64 && i0 + lanes <= K) {
+                alignas(64) f64 prod_arr[64];
+                alignas(64) i64 step_arr[64];
+                for (usize l = 0; l < lanes; ++l) {
+                    const usize i = i0 + l;
+                    f64 p = -deltas[i + i * ld_del] / rho;
+                    if (p <= 0.0) {
+                        prod_arr[l] = 0.0;
+                        step_arr[l] = i64{0};
+                        continue;
+                    }
+                    i64 st = i64{0};
+                    for (usize m = 0; m < lanes; ++m) {
+                        if (m == l) continue;
+                        const usize jm = i0 + m;
+                        const f64 r = (-deltas[i + jm * ld_del]) / (d[jm] - d[i]);
+                        p = (r > 0.0) ? (p * r) : 0.0;
+                    }
+                    SecularRescaleScalar(p, st);
+                    prod_arr[l] = p;
+                    step_arr[l] = st;
+                }
+
+                auto vprod = hn::Load(df64, prod_arr);
+                auto vsteps = hn::Load(di64, step_arr);
+                const auto vd_i = hn::LoadU(df64, d + i0);
+                auto rescale_vec = [&]() HWY_ATTR noexcept {
+                    const auto m_lo = hn::And(hn::Gt(vprod, vzero), hn::Lt(vprod, v_lo_bnd));
+                    const auto m_hi = hn::Gt(vprod, v_hi_bnd);
+                    if (!hn::AllFalse(df64, hn::Or(m_lo, m_hi))) {
+                        vprod = hn::IfThenElse(m_lo, hn::Mul(vprod, v_hi_bnd), vprod);
+                        vprod = hn::IfThenElse(m_hi, hn::Mul(vprod, v_lo_bnd), vprod);
+                        vsteps = hn::IfThenElse(hn::RebindMask(di64, m_lo), hn::Sub(vsteps, v_i64_one), vsteps);
+                        vsteps = hn::IfThenElse(hn::RebindMask(di64, m_hi), hn::Add(vsteps, v_i64_one), vsteps);
+                    }
+                };
+                auto scan_range = [&](usize j_beg, usize j_end) HWY_ATTR noexcept {
+                    usize cnt = 0;
+                    for (usize j = j_beg; j < j_end; ++j) {
+                        const auto vnum = hn::Neg(hn::LoadU(df64, deltas + i0 + j * ld_del));
+                        const auto vden = hn::Sub(hn::Set(df64, d[j]), vd_i);
+                        vprod = hn::Mul(vprod, hn::Max(vzero, hn::Div(vnum, vden)));
+                        if ((++cnt & usize{7}) == usize{0}) rescale_vec();
+                    }
+                    rescale_vec();
+                };
+                scan_range(0, i0);
+                scan_range(i0 + lanes, K);
+                hn::Store(vprod, df64, prod_arr);
+                hn::Store(vsteps, di64, step_arr);
+                for (usize l = 0; l < lanes; ++l) {
+                    z_hat[i0 + l] = SecularFinalizeSqrt(prod_arr[l], step_arr[l]);
+                }
+            } else {
+                const usize i_end = (i0 + lanes < K) ? (i0 + lanes) : K;
+                for (usize i = i0; i < i_end; ++i) {
+                    f64 p = -deltas[i + i * ld_del] / rho;
+                    if (p <= 0.0) {
+                        z_hat[i] = 0.0;
+                        continue;
+                    }
+                    i64 st = i64{0};
+                    usize cnt = 0;
+                    for (usize j = 0; j < K; ++j) {
+                        if (j == i) continue;
+                        const f64 r = (-deltas[i + j * ld_del]) / (d[j] - d[i]);
+                        if (r <= 0.0) {
+                            p = 0.0;
+                            break;
+                        }
+                        p *= r;
+                        if ((++cnt & usize{7}) == usize{0}) SecularRescaleScalar(p, st);
+                    }
+                    SecularRescaleScalar(p, st);
+                    z_hat[i] = SecularFinalizeSqrt(p, st);
+                }
+            }
+        }
+    });
+
+    linalg_detail::parallel_for(K, 64, [&](usize jb, usize je) noexcept {
+        for (usize j = jb; j < je; ++j) {
+            f64* dcol = deltas + j * ld_del;
+            auto vnsq = vzero;
+            usize i = 0;
+            for (; i + lanes <= K; i += lanes) {
+                const auto vval = hn::Div(hn::LoadU(df64, z_hat + i), hn::LoadU(df64, dcol + i));
+                hn::StoreU(vval, df64, dcol + i);
+                vnsq = hn::MulAdd(vval, vval, vnsq);
+            }
+            f64 nsq = hn::ReduceSum(df64, vnsq);
+            for (; i < K; ++i) {
+                const f64 val = z_hat[i] / dcol[i];
+                dcol[i] = val;
+                nsq += val * val;
+            }
+            const f64 inv_nrm = (nsq > 0.0) ? (1.0 / keel::sqrt(nsq)) : 0.0;
+            R* um_col = UM + j * K;
+            for (usize r = 0; r < K; ++r) {
+                um_col[r] = as<R>(dcol[r] * inv_nrm);
+            }
+            d_final[j] = as<R>(lambdas[j] * orgnrm);
+        }
+    });
+}
+
+template <RealScalar R>
+void SecularSvdUvmImpl(usize K, f64 orgnrm, const f64* ds, const f64* z, R* s_final, R* UM, R* VM,
+                       f64* work_f64) noexcept {
+    if (K == 0) return;
+    if (K == 1) {
+        const f64 sig = keel::hypot(ds[0], z[0]);
+        s_final[0] = as<R>(sig * orgnrm);
+        UM[0] = R(-1);
+        VM[0] = R(-1);
+        return;
+    }
+
+    const usize ld_del = linalg_detail::secular_ld(K);
+    f64* deltas = work_f64;
+    f64* z2 = deltas + ld_del * K;
+    f64* sigmas = z2 + K;
+    f64* z_hat = sigmas + K;
+
+    const hn::ScalableTag<f64> df64;
+    const hn::RebindToSigned<decltype(df64)> di64;
+    const usize lanes = hn::Lanes(df64);
+    const auto vone = hn::Set(df64, 1.0);
+    const auto vzero = hn::Zero(df64);
+
+    f64 znorm2 = 0.0;
+    for (usize i = 0; i < K; ++i) {
+        z2[i] = z[i] * z[i];
+        znorm2 += z2[i];
+    }
+    const f64 znorm = keel::sqrt(znorm2);
+    constexpr f64 eps = Limits<f64>::kEpsilon;
+
+    auto solve_j = [&](usize j) HWY_ATTR noexcept {
+        f64 orig = 0.0;
+        f64 lo = 0.0;
+        f64 hi = 0.0;
+        if (j + 1 < K) {
+            const f64 mid = 0.5 * (ds[j] + ds[j + 1]);
+            const auto vmid = hn::Set(df64, mid);
+            auto vsum = vzero;
+            usize k = 0;
+            for (; k + lanes <= K; k += lanes) {
+                const auto vds = hn::LoadU(df64, ds + k);
+                const auto vden = hn::Mul(hn::Sub(vds, vmid), hn::Add(vds, vmid));
+                vsum = hn::Add(vsum, hn::Div(hn::LoadU(df64, z2 + k), vden));
+            }
+            f64 f_mid = 1.0 + hn::ReduceSum(df64, vsum);
+            for (; k < K; ++k) f_mid += z2[k] / ((ds[k] - mid) * (ds[k] + mid));
+            if (f_mid <= 0.0) {
+                orig = ds[j + 1];
+                lo = mid - orig;
+                hi = 0.0;
+            } else {
+                orig = ds[j];
+                lo = 0.0;
+                hi = mid - orig;
+            }
+        } else {
+            orig = ds[K - 1];
+            lo = 0.0;
+            hi = keel::hypot(orig, znorm) - orig + keel::abs(z[K - 1]) + 16.0 * eps * linalg_detail::linalg_max(1.0, orig);
+        }
+
+        const auto vorig = hn::Set(df64, orig);
+        f64 tau = 0.5 * (lo + hi);
+        for (usize it = 0; it < 60; ++it) {
+            const f64 sig_cur = orig + tau;
+            const auto vtau = hn::Set(df64, tau);
+            const auto vsig = hn::Set(df64, sig_cur);
+
+            auto vpsi = vzero;
+            auto vdpsi_x = vzero;
+            usize k = 0;
+            const usize end_l = j + 1;
+            for (; k + 2 * lanes <= end_l; k += 2 * lanes) {
+                const auto vds0 = hn::LoadU(df64, ds + k);
+                const auto vds1 = hn::LoadU(df64, ds + k + lanes);
+                const auto vden0 = hn::Mul(hn::Sub(hn::Sub(vds0, vorig), vtau), hn::Add(vds0, vsig));
+                const auto vden1 = hn::Mul(hn::Sub(hn::Sub(vds1, vorig), vtau), hn::Add(vds1, vsig));
+                const auto vinv0 = hn::Div(vone, vden0);
+                const auto vinv1 = hn::Div(vone, vden1);
+                const auto vt0 = hn::Mul(hn::LoadU(df64, z2 + k), vinv0);
+                const auto vt1 = hn::Mul(hn::LoadU(df64, z2 + k + lanes), vinv1);
+                vpsi = hn::Add(vpsi, hn::Add(vt0, vt1));
+                vdpsi_x = hn::MulAdd(vt0, vinv0, vdpsi_x);
+                vdpsi_x = hn::MulAdd(vt1, vinv1, vdpsi_x);
+            }
+            for (; k + lanes <= end_l; k += lanes) {
+                const auto vds = hn::LoadU(df64, ds + k);
+                const auto vden = hn::Mul(hn::Sub(hn::Sub(vds, vorig), vtau), hn::Add(vds, vsig));
+                const auto vinv = hn::Div(vone, vden);
+                const auto vt = hn::Mul(hn::LoadU(df64, z2 + k), vinv);
+                vpsi = hn::Add(vpsi, vt);
+                vdpsi_x = hn::MulAdd(vt, vinv, vdpsi_x);
+            }
+            f64 psi = hn::ReduceSum(df64, vpsi);
+            f64 dpsi_x = hn::ReduceSum(df64, vdpsi_x);
+            for (; k < end_l; ++k) {
+                const f64 dm = (ds[k] - orig) - tau;
+                const f64 dp = ds[k] + sig_cur;
+                const f64 inv_den = 1.0 / (dm * dp);
+                const f64 t = z2[k] * inv_den;
+                psi += t;
+                dpsi_x += t * inv_den;
+            }
+
+            auto vphi = vzero;
+            auto vdphi_x = vzero;
+            for (; k + 2 * lanes <= K; k += 2 * lanes) {
+                const auto vds0 = hn::LoadU(df64, ds + k);
+                const auto vds1 = hn::LoadU(df64, ds + k + lanes);
+                const auto vden0 = hn::Mul(hn::Sub(hn::Sub(vds0, vorig), vtau), hn::Add(vds0, vsig));
+                const auto vden1 = hn::Mul(hn::Sub(hn::Sub(vds1, vorig), vtau), hn::Add(vds1, vsig));
+                const auto vinv0 = hn::Div(vone, vden0);
+                const auto vinv1 = hn::Div(vone, vden1);
+                const auto vt0 = hn::Mul(hn::LoadU(df64, z2 + k), vinv0);
+                const auto vt1 = hn::Mul(hn::LoadU(df64, z2 + k + lanes), vinv1);
+                vphi = hn::Add(vphi, hn::Add(vt0, vt1));
+                vdphi_x = hn::MulAdd(vt0, vinv0, vdphi_x);
+                vdphi_x = hn::MulAdd(vt1, vinv1, vdphi_x);
+            }
+            for (; k + lanes <= K; k += lanes) {
+                const auto vds = hn::LoadU(df64, ds + k);
+                const auto vden = hn::Mul(hn::Sub(hn::Sub(vds, vorig), vtau), hn::Add(vds, vsig));
+                const auto vinv = hn::Div(vone, vden);
+                const auto vt = hn::Mul(hn::LoadU(df64, z2 + k), vinv);
+                vphi = hn::Add(vphi, vt);
+                vdphi_x = hn::MulAdd(vt, vinv, vdphi_x);
+            }
+            f64 phi = hn::ReduceSum(df64, vphi);
+            f64 dphi_x = hn::ReduceSum(df64, vdphi_x);
+            for (; k < K; ++k) {
+                const f64 dm = (ds[k] - orig) - tau;
+                const f64 dp = ds[k] + sig_cur;
+                const f64 inv_den = 1.0 / (dm * dp);
+                const f64 t = z2[k] * inv_den;
+                phi += t;
+                dphi_x += t * inv_den;
+            }
+
+            const f64 f = 1.0 + psi + phi;
+            if (keel::abs(f) <= 4.0 * eps * (1.0 + keel::abs(psi) + keel::abs(phi))) break;
+
+            if (f < 0.0) {
+                if (tau > lo) lo = tau;
+            } else {
+                if (tau < hi) hi = tau;
+            }
+
+            f64 tau_new = 0.0;
+            if (j + 1 < K) {
+                const f64 del_L = -(((ds[j] - orig) - tau) * (ds[j] + sig_cur));
+                const f64 del_R = (((ds[j + 1] - orig) - tau) * (ds[j + 1] + sig_cur));
+                const f64 C1 = dpsi_x * (del_L * del_L);
+                const f64 C2 = dphi_x * (del_R * del_R);
+                const f64 c0 = f + C1 / del_L - C2 / del_R;
+                const f64 aq = c0;
+                const f64 bq = c0 * (del_R - del_L) + C1 + C2;
+                const f64 cq = f * del_L * del_R;
+                const f64 disc = linalg_detail::linalg_max(0.0, bq * bq + 4.0 * aq * cq);
+                const f64 sdisc = keel::sqrt(disc);
+                f64 dx = 0.0;
+                if (bq >= 0.0) {
+                    dx = (bq + sdisc != 0.0) ? ((-2.0 * cq) / (bq + sdisc)) : 0.0;
+                } else {
+                    dx = (aq != 0.0) ? ((bq - sdisc) / (2.0 * aq)) : 0.0;
+                }
+                const f64 s2_new = sig_cur * sig_cur + dx;
+                if (s2_new > 0.0) {
+                    tau_new = tau + dx / (sig_cur + keel::sqrt(s2_new));
+                } else {
+                    const f64 df = (dpsi_x + dphi_x) * (2.0 * sig_cur);
+                    tau_new = tau - f / df;
+                }
+            } else {
+                const f64 del_L = -(((ds[K - 1] - orig) - tau) * (ds[K - 1] + sig_cur));
+                const f64 d_all_x = dpsi_x + dphi_x;
+                const f64 C1 = d_all_x * (del_L * del_L);
+                const f64 c0 = f + C1 / del_L;
+                const f64 dx = (c0 > 0.0) ? ((-f * del_L) / c0) : 0.0;
+                const f64 s2_new = sig_cur * sig_cur + dx;
+                if (c0 > 0.0 && s2_new > 0.0) {
+                    tau_new = tau + dx / (sig_cur + keel::sqrt(s2_new));
+                } else {
+                    const f64 df = d_all_x * (2.0 * sig_cur);
+                    tau_new = tau - f / df;
+                }
+            }
+
+            if (!(tau_new > lo && tau_new < hi)) {
+                tau_new = 0.5 * (lo + hi);
+            }
+            const f64 step = keel::abs(tau_new - tau);
+            tau = tau_new;
+            if (step <= 2.0 * eps * linalg_detail::linalg_max(keel::abs(tau), keel::abs(hi - lo))) break;
+        }
+
+        sigmas[j] = orig + tau;
+        f64* dcol = deltas + j * ld_del;
+        const auto vtau_final = hn::Set(df64, tau);
+        usize i = 0;
+        for (; i + lanes <= K; i += lanes) {
+            hn::StoreU(hn::Sub(hn::Sub(hn::LoadU(df64, ds + i), vorig), vtau_final), df64, dcol + i);
+        }
+        for (; i < K; ++i) dcol[i] = (ds[i] - orig) - tau;
+    };
+    linalg_detail::parallel_for(K, 48, [&](usize jb, usize je) noexcept {
+        for (usize j = jb; j < je; ++j) solve_j(j);
+    });
+
+    constexpr f64 kTwoP512 = __builtin_bit_cast(f64, u64{1023 + 512} << 52);
+    constexpr f64 kTwoM512 = __builtin_bit_cast(f64, u64{1023 - 512} << 52);
+    const usize n_blocks = (K + lanes - 1) / lanes;
+    linalg_detail::parallel_for(n_blocks, 16, [&](usize bb, usize be) noexcept {
+        const auto v_lo_bnd = hn::Set(df64, kTwoM512);
+        const auto v_hi_bnd = hn::Set(df64, kTwoP512);
+        const auto v_i64_one = hn::Set(di64, i64{1});
+        for (usize b = bb; b < be; ++b) {
+            const usize i0 = b * lanes;
+            if (lanes <= 64 && i0 + lanes <= K) {
+                alignas(64) f64 prod_arr[64];
+                alignas(64) i64 step_arr[64];
+                for (usize l = 0; l < lanes; ++l) {
+                    const usize i = i0 + l;
+                    f64 p = (-deltas[i + i * ld_del]) * (ds[i] + sigmas[i]);
+                    if (p <= 0.0) {
+                        prod_arr[l] = 0.0;
+                        step_arr[l] = i64{0};
+                        continue;
+                    }
+                    i64 st = i64{0};
+                    for (usize m = 0; m < lanes; ++m) {
+                        if (m == l) continue;
+                        const usize jm = i0 + m;
+                        const f64 num = (-deltas[i + jm * ld_del]) * (ds[i] + sigmas[jm]);
+                        const f64 den = (ds[jm] - ds[i]) * (ds[jm] + ds[i]);
+                        const f64 r = num / den;
+                        p = (r > 0.0) ? (p * r) : 0.0;
+                    }
+                    SecularRescaleScalar(p, st);
+                    prod_arr[l] = p;
+                    step_arr[l] = st;
+                }
+
+                auto vprod = hn::Load(df64, prod_arr);
+                auto vsteps = hn::Load(di64, step_arr);
+                const auto vds_i = hn::LoadU(df64, ds + i0);
+                auto rescale_vec = [&]() HWY_ATTR noexcept {
+                    const auto m_lo = hn::And(hn::Gt(vprod, vzero), hn::Lt(vprod, v_lo_bnd));
+                    const auto m_hi = hn::Gt(vprod, v_hi_bnd);
+                    if (!hn::AllFalse(df64, hn::Or(m_lo, m_hi))) {
+                        vprod = hn::IfThenElse(m_lo, hn::Mul(vprod, v_hi_bnd), vprod);
+                        vprod = hn::IfThenElse(m_hi, hn::Mul(vprod, v_lo_bnd), vprod);
+                        vsteps = hn::IfThenElse(hn::RebindMask(di64, m_lo), hn::Sub(vsteps, v_i64_one), vsteps);
+                        vsteps = hn::IfThenElse(hn::RebindMask(di64, m_hi), hn::Add(vsteps, v_i64_one), vsteps);
+                    }
+                };
+                auto scan_range = [&](usize j_beg, usize j_end) HWY_ATTR noexcept {
+                    usize cnt = 0;
+                    for (usize j = j_beg; j < j_end; ++j) {
+                        const auto vnum = hn::Mul(hn::Neg(hn::LoadU(df64, deltas + i0 + j * ld_del)),
+                                                  hn::Add(vds_i, hn::Set(df64, sigmas[j])));
+                        const auto vds_j = hn::Set(df64, ds[j]);
+                        const auto vden = hn::Mul(hn::Sub(vds_j, vds_i), hn::Add(vds_j, vds_i));
+                        vprod = hn::Mul(vprod, hn::Max(vzero, hn::Div(vnum, vden)));
+                        if ((++cnt & usize{7}) == usize{0}) rescale_vec();
+                    }
+                    rescale_vec();
+                };
+                scan_range(0, i0);
+                scan_range(i0 + lanes, K);
+                hn::Store(vprod, df64, prod_arr);
+                hn::Store(vsteps, di64, step_arr);
+                for (usize l = 0; l < lanes; ++l) {
+                    z_hat[i0 + l] = SecularFinalizeSqrt(prod_arr[l], step_arr[l]);
+                }
+            } else {
+                const usize i_end = (i0 + lanes < K) ? (i0 + lanes) : K;
+                for (usize i = i0; i < i_end; ++i) {
+                    f64 p = (-deltas[i + i * ld_del]) * (ds[i] + sigmas[i]);
+                    if (p <= 0.0) {
+                        z_hat[i] = 0.0;
+                        continue;
+                    }
+                    i64 st = i64{0};
+                    usize cnt = 0;
+                    for (usize j = 0; j < K; ++j) {
+                        if (j == i) continue;
+                        const f64 num = (-deltas[i + j * ld_del]) * (ds[i] + sigmas[j]);
+                        const f64 den = (ds[j] - ds[i]) * (ds[j] + ds[i]);
+                        const f64 r = num / den;
+                        if (r <= 0.0) {
+                            p = 0.0;
+                            break;
+                        }
+                        p *= r;
+                        if ((++cnt & usize{7}) == usize{0}) SecularRescaleScalar(p, st);
+                    }
+                    SecularRescaleScalar(p, st);
+                    z_hat[i] = SecularFinalizeSqrt(p, st);
+                }
+            }
+        }
+    });
+
+    linalg_detail::parallel_for(K, 64, [&](usize jb, usize je) noexcept {
+        for (usize j = jb; j < je; ++j) {
+            f64* dcol = deltas + j * ld_del;
+            const f64 sigj = sigmas[j];
+            const auto vsig = hn::Set(df64, sigj);
+            const f64 u0 = z_hat[0] / (dcol[0] * (ds[0] + sigj));
+            dcol[0] = u0;
+            auto vunrm = vzero;
+            auto vvnrm = vzero;
+            usize i = 1;
+            for (; i + lanes <= K; i += lanes) {
+                const auto vds = hn::LoadU(df64, ds + i);
+                const auto vden = hn::Mul(hn::LoadU(df64, dcol + i), hn::Add(vds, vsig));
+                const auto vu = hn::Div(hn::LoadU(df64, z_hat + i), vden);
+                hn::StoreU(vu, df64, dcol + i);
+                vunrm = hn::MulAdd(vu, vu, vunrm);
+                const auto vv = hn::Mul(vds, vu);
+                vvnrm = hn::MulAdd(vv, vv, vvnrm);
+            }
+            f64 unrm_sq = u0 * u0 + hn::ReduceSum(df64, vunrm);
+            f64 vnrm_sq = 1.0 + hn::ReduceSum(df64, vvnrm);
+            for (; i < K; ++i) {
+                const f64 uval = z_hat[i] / (dcol[i] * (ds[i] + sigj));
+                dcol[i] = uval;
+                unrm_sq += uval * uval;
+                const f64 vval = ds[i] * uval;
+                vnrm_sq += vval * vval;
+            }
+            const f64 inv_unrm = (unrm_sq > 0.0) ? (1.0 / keel::sqrt(unrm_sq)) : 0.0;
+            const f64 inv_vnrm = 1.0 / keel::sqrt(vnrm_sq);
+            R* um_col = UM + j * K;
+            R* vm_col = VM + j * K;
+            um_col[0] = as<R>(u0 * inv_unrm);
+            vm_col[0] = as<R>(-inv_vnrm);
+            for (usize r = 1; r < K; ++r) {
+                const f64 uv = dcol[r];
+                um_col[r] = as<R>(uv * inv_unrm);
+                vm_col[r] = as<R>((ds[r] * uv) * inv_vnrm);
+            }
+            s_final[j] = as<R>(sigj * orgnrm);
+        }
+    });
+}
+
+void SecularTridUmF32Kernel(usize K, f64 rho, f64 orgnrm, const f64* d, const f64* z, f32* d_final, f32* UM,
+                            f64* work_f64) {
+    SecularTridUmImpl<f32>(K, rho, orgnrm, d, z, d_final, UM, work_f64);
+}
+void SecularTridUmF64Kernel(usize K, f64 rho, f64 orgnrm, const f64* d, const f64* z, f64* d_final, f64* UM,
+                            f64* work_f64) {
+    SecularTridUmImpl<f64>(K, rho, orgnrm, d, z, d_final, UM, work_f64);
+}
+void SecularSvdUvmF32Kernel(usize K, f64 orgnrm, const f64* ds, const f64* z, f32* s_final, f32* UM, f32* VM,
+                             f64* work_f64) {
+    SecularSvdUvmImpl<f32>(K, orgnrm, ds, z, s_final, UM, VM, work_f64);
+}
+void SecularSvdUvmF64Kernel(usize K, f64 orgnrm, const f64* ds, const f64* z, f64* s_final, f64* UM, f64* VM,
+                             f64* work_f64) {
+    SecularSvdUvmImpl<f64>(K, orgnrm, ds, z, s_final, UM, VM, work_f64);
+}
+
 } // namespace HWY_NAMESPACE
 } // namespace keel::linalg
 HWY_AFTER_NAMESPACE();
@@ -923,6 +1623,11 @@ HWY_EXPORT(RotC64Kernel);
 
 HWY_EXPORT(RotmF32Kernel);
 HWY_EXPORT(RotmF64Kernel);
+
+HWY_EXPORT(SecularTridUmF32Kernel);
+HWY_EXPORT(SecularTridUmF64Kernel);
+HWY_EXPORT(SecularSvdUvmF32Kernel);
+HWY_EXPORT(SecularSvdUvmF64Kernel);
 
 void swap(usize n, f32* x, f32* y) noexcept { HWY_DYNAMIC_DISPATCH(SwapF32Kernel)(n, x, y); }
 void swap(usize n, f64* x, f64* y) noexcept { HWY_DYNAMIC_DISPATCH(SwapF64Kernel)(n, x, y); }
@@ -1004,6 +1709,27 @@ void rot(usize n, c64* x, c64* y, f64 c, c64 s) noexcept { HWY_DYNAMIC_DISPATCH(
 
 void rotm(usize n, f32* x, f32* y, const f32* param) noexcept { HWY_DYNAMIC_DISPATCH(RotmF32Kernel)(n, x, y, param); }
 void rotm(usize n, f64* x, f64* y, const f64* param) noexcept { HWY_DYNAMIC_DISPATCH(RotmF64Kernel)(n, x, y, param); }
+
+namespace linalg_detail {
+
+void secular_trid_um_highway_f32(usize K, f64 rho, f64 orgnrm, const f64* d, const f64* z, f32* d_final, f32* UM,
+                                 f64* work_f64) noexcept {
+    HWY_DYNAMIC_DISPATCH(SecularTridUmF32Kernel)(K, rho, orgnrm, d, z, d_final, UM, work_f64);
+}
+void secular_trid_um_highway_f64(usize K, f64 rho, f64 orgnrm, const f64* d, const f64* z, f64* d_final, f64* UM,
+                                 f64* work_f64) noexcept {
+    HWY_DYNAMIC_DISPATCH(SecularTridUmF64Kernel)(K, rho, orgnrm, d, z, d_final, UM, work_f64);
+}
+void secular_svd_uvm_highway_f32(usize K, f64 orgnrm, const f64* ds, const f64* z, f32* s_final, f32* UM, f32* VM,
+                                 f64* work_f64) noexcept {
+    HWY_DYNAMIC_DISPATCH(SecularSvdUvmF32Kernel)(K, orgnrm, ds, z, s_final, UM, VM, work_f64);
+}
+void secular_svd_uvm_highway_f64(usize K, f64 orgnrm, const f64* ds, const f64* z, f64* s_final, f64* UM, f64* VM,
+                                 f64* work_f64) noexcept {
+    HWY_DYNAMIC_DISPATCH(SecularSvdUvmF64Kernel)(K, orgnrm, ds, z, s_final, UM, VM, work_f64);
+}
+
+} // namespace linalg_detail
 
 } // namespace keel::linalg
 #endif

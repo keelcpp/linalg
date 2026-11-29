@@ -329,15 +329,17 @@ inline void solve_secular_trid_f64(usize K, f64 rho, const f64* d, const f64* z,
             f64 dphi = 0.0;
             for (usize k = 0; k <= j; ++k) {
                 const f64 dk = (d[k] - orig) - tau;
-                const f64 t = (rho * z2[k]) / dk;
+                const f64 inv_dk = 1.0 / dk;
+                const f64 t = (rho * z2[k]) * inv_dk;
                 psi += t;
-                dpsi += t / dk;
+                dpsi += t * inv_dk;
             }
             for (usize k = j + 1; k < K; ++k) {
                 const f64 dk = (d[k] - orig) - tau;
-                const f64 t = (rho * z2[k]) / dk;
+                const f64 inv_dk = 1.0 / dk;
+                const f64 t = (rho * z2[k]) * inv_dk;
                 phi += t;
-                dphi += t / dk;
+                dphi += t * inv_dk;
             }
             const f64 f = 1.0 + psi + phi;
             const f64 err_bnd = 4.0 * eps * (1.0 + keel::abs(psi) + keel::abs(phi));
@@ -392,27 +394,56 @@ inline void solve_secular_trid_f64(usize K, f64 rho, const f64* d, const f64* z,
         for (usize j = jb; j < je; ++j) solve_j(j);
     });
 
-    // Gu-Eisenstat z_hat via log-sum-exp so no intermediate product can overflow/underflow
+    constexpr f64 kTwoP512 = __builtin_bit_cast(f64, u64{1023 + 512} << 52);
+    constexpr f64 kTwoM512 = __builtin_bit_cast(f64, u64{1023 - 512} << 52);
+    constexpr f64 kTwoP256 = __builtin_bit_cast(f64, u64{1023 + 256} << 52);
+    constexpr f64 kTwoM256 = __builtin_bit_cast(f64, u64{1023 - 256} << 52);
+    auto rescale_prod = [&](f64& prod, i64& st) noexcept {
+        if (prod <= 0.0) {
+            prod = 0.0;
+            st = i64{0};
+            return;
+        }
+        while (prod < kTwoM512) {
+            prod *= kTwoP512;
+            st -= i64{1};
+        }
+        while (prod > kTwoP512) {
+            prod *= kTwoM512;
+            st += i64{1};
+        }
+    };
+
+    // Gu-Eisenstat z_hat via exponent-rescaled product (no log/exp overhead)
     auto calc_zhat_i = [&](usize i) noexcept {
-        f64 log_ratio = 0.0;
-        const f64 self_term = linalg_detail::linalg_max(0.0, -deltas[i + i * K] / rho);
-        if (self_term == 0.0) {
+        f64 prod = -deltas[i + i * K] / rho;
+        if (prod <= 0.0) {
             z_hat[i] = 0.0;
             return;
         }
-        log_ratio += keel::log(self_term);
+        i64 st = i64{0};
+        usize cnt = 0;
         for (usize j = 0; j < K; ++j) {
             if (j == i) continue;
-            const f64 num = -deltas[i + j * K];
-            const f64 den = d[j] - d[i];
-            const f64 ratio = num / den;
+            const f64 ratio = (-deltas[i + j * K]) / (d[j] - d[i]);
             if (ratio <= 0.0) {
-                log_ratio = -1000.0;
-                break;
+                z_hat[i] = 0.0;
+                return;
             }
-            log_ratio += keel::log(ratio);
+            prod *= ratio;
+            if ((++cnt & usize{7}) == usize{0}) rescale_prod(prod, st);
         }
-        z_hat[i] = (log_ratio <= -1000.0) ? 0.0 : keel::exp(0.5 * log_ratio);
+        rescale_prod(prod, st);
+        f64 zh = (prod > 0.0) ? keel::sqrt(prod) : 0.0;
+        while (st > i64{0}) {
+            zh *= kTwoP256;
+            st -= i64{1};
+        }
+        while (st < i64{0}) {
+            zh *= kTwoM256;
+            st += i64{1};
+        }
+        z_hat[i] = zh;
     };
     linalg_detail::parallel_for(K, 64, [&](usize ib, usize ie) noexcept {
         for (usize i = ib; i < ie; ++i) calc_zhat_i(i);
@@ -477,18 +508,18 @@ inline void solve_secular_svd_f64(usize K, const f64* ds, const f64* z, f64* sig
             for (usize k = 0; k <= j; ++k) {
                 const f64 dm = (ds[k] - orig) - tau;
                 const f64 dp = ds[k] + sig_cur;
-                const f64 den = dm * dp;
-                const f64 t = z2[k] / den;
+                const f64 inv_den = 1.0 / (dm * dp);
+                const f64 t = z2[k] * inv_den;
                 psi += t;
-                dpsi_x += t / den;
+                dpsi_x += t * inv_den;
             }
             for (usize k = j + 1; k < K; ++k) {
                 const f64 dm = (ds[k] - orig) - tau;
                 const f64 dp = ds[k] + sig_cur;
-                const f64 den = dm * dp;
-                const f64 t = z2[k] / den;
+                const f64 inv_den = 1.0 / (dm * dp);
+                const f64 t = z2[k] * inv_den;
                 phi += t;
-                dphi_x += t / den;
+                dphi_x += t * inv_den;
             }
             const f64 f = 1.0 + psi + phi;
             if (keel::abs(f) <= 4.0 * eps * (1.0 + keel::abs(psi) + keel::abs(phi))) break;
@@ -556,29 +587,174 @@ inline void solve_secular_svd_f64(usize K, const f64* ds, const f64* z, f64* sig
         for (usize j = jb; j < je; ++j) solve_j(j);
     });
 
+    constexpr f64 kTwoP512 = __builtin_bit_cast(f64, u64{1023 + 512} << 52);
+    constexpr f64 kTwoM512 = __builtin_bit_cast(f64, u64{1023 - 512} << 52);
+    constexpr f64 kTwoP256 = __builtin_bit_cast(f64, u64{1023 + 256} << 52);
+    constexpr f64 kTwoM256 = __builtin_bit_cast(f64, u64{1023 - 256} << 52);
+    auto rescale_prod = [&](f64& prod, i64& st) noexcept {
+        if (prod <= 0.0) {
+            prod = 0.0;
+            st = i64{0};
+            return;
+        }
+        while (prod < kTwoM512) {
+            prod *= kTwoP512;
+            st -= i64{1};
+        }
+        while (prod > kTwoP512) {
+            prod *= kTwoM512;
+            st += i64{1};
+        }
+    };
+
     auto calc_zhat_i = [&](usize i) noexcept {
-        const f64 self_term = (-deltas[i + i * K]) * (ds[i] + sigmas[i]);
-        if (self_term <= 0.0) {
+        f64 prod = (-deltas[i + i * K]) * (ds[i] + sigmas[i]);
+        if (prod <= 0.0) {
             z_hat[i] = 0.0;
             return;
         }
-        f64 log_ratio = keel::log(self_term);
+        i64 st = i64{0};
+        usize cnt = 0;
         for (usize j = 0; j < K; ++j) {
             if (j == i) continue;
             const f64 num = (-deltas[i + j * K]) * (ds[i] + sigmas[j]);
             const f64 den = (ds[j] - ds[i]) * (ds[j] + ds[i]);
             const f64 ratio = num / den;
             if (ratio <= 0.0) {
-                log_ratio = -1000.0;
-                break;
+                z_hat[i] = 0.0;
+                return;
             }
-            log_ratio += keel::log(ratio);
+            prod *= ratio;
+            if ((++cnt & usize{7}) == usize{0}) rescale_prod(prod, st);
         }
-        z_hat[i] = (log_ratio <= -1000.0) ? 0.0 : keel::exp(0.5 * log_ratio);
+        rescale_prod(prod, st);
+        f64 zh = (prod > 0.0) ? keel::sqrt(prod) : 0.0;
+        while (st > i64{0}) {
+            zh *= kTwoP256;
+            st -= i64{1};
+        }
+        while (st < i64{0}) {
+            zh *= kTwoM256;
+            st += i64{1};
+        }
+        z_hat[i] = zh;
     };
     linalg_detail::parallel_for(K, 64, [&](usize ib, usize ie) noexcept {
         for (usize i = ib; i < ie; ++i) calc_zhat_i(i);
     });
+}
+
+template <typename R>
+inline void secular_trid_um_portable(usize K, f64 rho, f64 orgnrm, const f64* d, const f64* z, R* d_final, R* UM,
+                                     f64* work_f64, Allocator* alloc) noexcept {
+    if (K == 0) return;
+    f64* deltas = work_f64;
+    f64* lambdas = deltas + K * K;
+    f64* z_hat = lambdas + K;
+    solve_secular_trid_f64(K, rho, d, z, lambdas, deltas, z_hat, alloc);
+    if (K == 1) {
+        d_final[0] = as<R>(lambdas[0] * orgnrm);
+        UM[0] = R(-1);
+        return;
+    }
+    linalg_detail::parallel_for(K, 64, [&](usize jb, usize je) noexcept {
+        for (usize j = jb; j < je; ++j) {
+            f64* dcol = deltas + j * K;
+            f64 nsq = 0.0;
+            for (usize i = 0; i < K; ++i) {
+                const f64 val = z_hat[i] / dcol[i];
+                dcol[i] = val;
+                nsq += val * val;
+            }
+            const f64 inv_nrm = (nsq > 0.0) ? (1.0 / keel::sqrt(nsq)) : 0.0;
+            R* um_col = UM + j * K;
+            for (usize i = 0; i < K; ++i) {
+                um_col[i] = as<R>(dcol[i] * inv_nrm);
+            }
+            d_final[j] = as<R>(lambdas[j] * orgnrm);
+        }
+    });
+}
+
+template <typename R>
+inline void secular_svd_uvm_portable(usize K, f64 orgnrm, const f64* ds, const f64* z, R* s_final, R* UM, R* VM,
+                                     f64* work_f64, Allocator* alloc) noexcept {
+    if (K == 0) return;
+    f64* deltas = work_f64;
+    f64* sigmas = deltas + K * K;
+    f64* z_hat = sigmas + K;
+    solve_secular_svd_f64(K, ds, z, sigmas, deltas, z_hat, alloc);
+    if (K == 1) {
+        s_final[0] = as<R>(sigmas[0] * orgnrm);
+        UM[0] = R(-1);
+        VM[0] = R(-1);
+        return;
+    }
+    linalg_detail::parallel_for(K, 64, [&](usize jb, usize je) noexcept {
+        for (usize j = jb; j < je; ++j) {
+            f64* dcol = deltas + j * K;
+            const f64 sigj = sigmas[j];
+            const f64 u0 = z_hat[0] / (dcol[0] * (ds[0] + sigj));
+            dcol[0] = u0;
+            f64 unrm_sq = u0 * u0;
+            f64 vnrm_sq = 1.0;
+            for (usize i = 1; i < K; ++i) {
+                const f64 uval = z_hat[i] / (dcol[i] * (ds[i] + sigj));
+                dcol[i] = uval;
+                unrm_sq += uval * uval;
+                const f64 vval = ds[i] * uval;
+                vnrm_sq += vval * vval;
+            }
+            const f64 inv_unrm = (unrm_sq > 0.0) ? (1.0 / keel::sqrt(unrm_sq)) : 0.0;
+            const f64 inv_vnrm = 1.0 / keel::sqrt(vnrm_sq);
+            R* um_col = UM + j * K;
+            R* vm_col = VM + j * K;
+            um_col[0] = as<R>(u0 * inv_unrm);
+            vm_col[0] = as<R>(-inv_vnrm);
+            for (usize i = 1; i < K; ++i) {
+                const f64 uv = dcol[i];
+                um_col[i] = as<R>(uv * inv_unrm);
+                vm_col[i] = as<R>((ds[i] * uv) * inv_vnrm);
+            }
+            s_final[j] = as<R>(sigj * orgnrm);
+        }
+    });
+}
+
+template <typename R>
+inline void compute_secular_trid_um(usize K, f64 rho, f64 orgnrm, const f64* d, const f64* z, R* d_final, R* UM,
+                                    Allocator* alloc) noexcept {
+    if (K == 0) return;
+    ArenaTemp scratch = get_scratch(alloc);
+    const usize ld_del = linalg_detail::secular_ld(K);
+    f64* work_f64 = scratch.alloc_slice<f64>(K * ld_del + 3 * K, 64).data();
+#if defined(KEEL_LINALG_WITH_HIGHWAY)
+    if constexpr (sizeof(R) == 4) {
+        linalg_detail::secular_trid_um_highway_f32(K, rho, orgnrm, d, z, d_final, UM, work_f64);
+    } else {
+        linalg_detail::secular_trid_um_highway_f64(K, rho, orgnrm, d, z, d_final, UM, work_f64);
+    }
+#else
+    secular_trid_um_portable(K, rho, orgnrm, d, z, d_final, UM, work_f64, scratch.allocator());
+#endif
+}
+
+template <typename R>
+inline void compute_secular_svd_uvm(usize K, f64 orgnrm, const f64* ds, const f64* z, R* s_final, R* UM, R* VM,
+                                    Allocator* alloc) noexcept {
+    if (K == 0) return;
+    ArenaTemp scratch = get_scratch(alloc);
+    const usize ld_del = linalg_detail::secular_ld(K);
+    f64* work_f64 = scratch.alloc_slice<f64>(K * ld_del + 3 * K, 64).data();
+#if defined(KEEL_LINALG_WITH_HIGHWAY)
+    if constexpr (sizeof(R) == 4) {
+        linalg_detail::secular_svd_uvm_highway_f32(K, orgnrm, ds, z, s_final, UM, VM, work_f64);
+    } else {
+        linalg_detail::secular_svd_uvm_highway_f64(K, orgnrm, ds, z, s_final, UM, VM, work_f64);
+    }
+#else
+    secular_svd_uvm_portable(K, orgnrm, ds, z, s_final, UM, VM, work_f64, scratch.allocator());
+#endif
 }
 
 } // namespace keel::linalg::eig_detail

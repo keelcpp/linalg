@@ -6,6 +6,7 @@ namespace {
 
 using eig_detail::abs_mod;
 using eig_detail::apply_scale_matrix;
+using eig_detail::compute_secular_trid_um;
 using eig_detail::conj_val;
 using eig_detail::copy_rect;
 using eig_detail::dot_contig;
@@ -14,7 +15,6 @@ using eig_detail::kIsComplex;
 using eig_detail::larfg_impl;
 using eig_detail::one_val;
 using eig_detail::real_part;
-using eig_detail::solve_secular_trid_f64;
 using eig_detail::zero_val;
 
 // ============================================================================
@@ -109,8 +109,8 @@ void tridiag_factor_impl(MatrixUplo uplo, usize n, T* A, usize lda, RealOf<T>* d
     using R = RealOf<T>;
     if (n == 0) return;
 
-    const usize nx = 32;
-    const usize nb = (n >= 512) ? (kIsComplex<T> ? 48 : 64) : (n >= 128 ? 48 : 32);
+    const usize nb = (n >= 512 && !kIsComplex<T>) ? usize{64} : usize{32};
+    const usize nx = nb;
     ArenaTemp scratch = get_scratch(alloc);
 
     if (uplo == MatrixUplo::Lower) {
@@ -207,9 +207,11 @@ void tridiag_factor_impl(MatrixUplo uplo, usize n, T* A, usize lda, RealOf<T>* d
             return;
         }
         Array<T> W(n * nb, zero_val<T>(), scratch.allocator());
+        Array<T> work(nb, zero_val<T>(), scratch.allocator());
+        Array<T> wrow_conj(nb, zero_val<T>(), scratch.allocator());
         const usize ldw = n;
 
-        // Clean Upper blocked loop storing panel column j into W[:, j] (leftward)
+        // Upper blocked loop storing column for gj at W[:, jb - 1 - j] so W column order matches A[:, gj+1..rem-1].
         usize rem = n;
         while (rem > nx) {
             const usize jb = linalg_detail::linalg_min(nb, rem - 1);
@@ -217,15 +219,16 @@ void tridiag_factor_impl(MatrixUplo uplo, usize n, T* A, usize lda, RealOf<T>* d
 
             for (usize j = 0; j < jb; ++j) {
                 const usize gj = rem - 1 - j;
-                const usize v_start_col = gj + 1; // j columns: gj+1 .. rem-1
+                const usize j_w = jb - 1 - j;
                 if (j > 0) {
-                    // Column gj <- A[:, gj] - V_prev * conj(W_prev[gj, :]) - W_prev * conj(V_prev[gj, :])
-                    // V_prev[:, 0..j-1] is A[0..gj, gj+1 .. rem-1] (col p = gj+1+p corresponds to W col (j-1-p))!
                     for (usize p = 0; p < j; ++p) {
-                        const usize vp_col = rem - 1 - p;
-                        axpy(gj + 1, -conj_val(W[gj + p * ldw]), A + vp_col * lda, A + gj * lda);
-                        axpy(gj + 1, -conj_val(A[gj + vp_col * lda]), W.data() + p * ldw, A + gj * lda);
+                        wrow_conj[p] = conj_val(W[gj + (j_w + 1 + p) * ldw]);
+                        work[p] = conj_val(A[gj + (gj + 1 + p) * lda]);
                     }
+                    gemv(MatrixTranspose::NoTrans, gj + 1, j, -one_val<T>(), A + (gj + 1) * lda, lda,
+                         wrow_conj.data(), 1, one_val<T>(), A + gj * lda, 1);
+                    gemv(MatrixTranspose::NoTrans, gj + 1, j, -one_val<T>(), W.data() + (j_w + 1) * ldw, ldw,
+                         work.data(), 1, one_val<T>(), A + gj * lda, 1);
                 }
 
                 A[gj + gj * lda] = T(real_part(A[gj + gj * lda]));
@@ -237,31 +240,28 @@ void tridiag_factor_impl(MatrixUplo uplo, usize n, T* A, usize lda, RealOf<T>* d
 
                 A[(gj - 1) + gj * lda] = one_val<T>();
 
-                T* wcol = W.data() + j * ldw;
-                for (usize r = gj; r < rem; ++r) wcol[r] = zero_val<T>();
+                T* wcol = W.data() + j_w * ldw;
                 if constexpr (kIsComplex<T>) {
                     hemv(MatrixUplo::Upper, gj, one_val<T>(), A, lda, A + gj * lda, 1, zero_val<T>(), wcol, 1);
                 } else {
                     symv(MatrixUplo::Upper, gj, one_val<T>(), A, lda, A + gj * lda, 1, zero_val<T>(), wcol, 1);
                 }
-                for (usize p = 0; p < j; ++p) {
-                    const usize vp_col = rem - 1 - p;
-                    const T dp1 = dot_contig(gj, W.data() + p * ldw, A + gj * lda, true);
-                    axpy(gj, -dp1, A + vp_col * lda, wcol);
-                    const T dp2 = dot_contig(gj, A + vp_col * lda, A + gj * lda, true);
-                    axpy(gj, -dp2, W.data() + p * ldw, wcol);
+                if (j > 0) {
+                    gemv(MatrixTranspose::ConjTrans, gj, j, one_val<T>(), W.data() + (j_w + 1) * ldw, ldw,
+                         A + gj * lda, 1, zero_val<T>(), work.data(), 1);
+                    gemv(MatrixTranspose::NoTrans, gj, j, -one_val<T>(), A + (gj + 1) * lda, lda, work.data(), 1,
+                         one_val<T>(), wcol, 1);
+
+                    gemv(MatrixTranspose::ConjTrans, gj, j, one_val<T>(), A + (gj + 1) * lda, lda, A + gj * lda, 1,
+                         zero_val<T>(), work.data(), 1);
+                    gemv(MatrixTranspose::NoTrans, gj, j, -one_val<T>(), W.data() + (j_w + 1) * ldw, ldw,
+                         work.data(), 1, one_val<T>(), wcol, 1);
                 }
-                (void)v_start_col;
                 scal(gj, tau[gj - 1], wcol);
                 const T coeff = -T(R(0.5)) * tau[gj - 1] * dot_contig(gj, wcol, A + gj * lda, true);
                 axpy(gj, coeff, A + gj * lda, wcol);
             }
 
-            // Note W columns j=0..jb-1 are reverse order of A[:, rem-jb .. rem-1]!
-            // Reorder W columns p = 0..jb-1 -> jb-1-p into temp or pack reversed, OR transpose? Simply reverse col order in-place via swap!
-            for (usize p = 0; p < jb / 2; ++p) {
-                swap(rem - jb, W.data() + p * ldw, 1, W.data() + (jb - 1 - p) * ldw, 1);
-            }
             const usize rest = rem - jb;
             if constexpr (kIsComplex<T>) {
                 her2k(MatrixUplo::Upper, MatrixTranspose::NoTrans, rest, jb, -one_val<T>(), A + rest * lda, lda,
@@ -295,7 +295,8 @@ bool sterf_impl(usize n, R* d, R* e) noexcept {
     const R ssfmax = keel::sqrt(safmax) / R(3);
     const R ssfmin = keel::sqrt(safmin) / eps2;
 
-    Array<R> e2(n - 1, R(0));
+    ArenaTemp scratch = get_scratch(nullptr);
+    Array<R> e2(n - 1, R(0), scratch.allocator());
     for (usize i = 0; i + 1 < n; ++i) e2[i] = e[i] * e[i];
 
     usize lend = n;
@@ -464,7 +465,18 @@ bool steqr_impl(bool init_z, usize n, R* d, R* e, R* Z, usize ldz) noexcept {
                 g = c * r - b;
                 // Apply Givens rotation to Z columns (i, i+1)
                 if (Z != nullptr) {
-                    rot(n, Z + (i + 1) * ldz, Z + i * ldz, c, s);
+                    R* zx = Z + (i + 1) * ldz;
+                    R* zy = Z + i * ldz;
+                    if (n <= 32) {
+                        for (usize r = 0; r < n; ++r) {
+                            const R xr = zx[r];
+                            const R yr = zy[r];
+                            zx[r] = c * xr + s * yr;
+                            zy[r] = c * yr - s * xr;
+                        }
+                    } else {
+                        rot(n, zx, zy, c, s);
+                    }
                 }
             }
             if (underflow) continue;
@@ -504,8 +516,8 @@ bool stedc_block_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) no
     if (abs_beta == R(0)) {
         // Already decoupled!
         ArenaTemp scratch = get_scratch(alloc);
-        Array<R> Z1(m * m, R(0), scratch.allocator());
-        Array<R> Z2((n - m) * (n - m), R(0), scratch.allocator());
+        Array<R> Z1(m * m, scratch.allocator());
+        Array<R> Z2((n - m) * (n - m), scratch.allocator());
         if (n >= 384 && n <= 600 && !linalg_detail::in_parallel_team() && get_num_threads() >= 2u) {
             Atomic<u32> ok_flag{1u};
             linalg_detail::parallel_for(2, 1, [&](usize b, usize e_idx) noexcept {
@@ -526,25 +538,26 @@ bool stedc_block_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) no
             if (!stedc_block_impl(m, d, e, Z1.data(), m, scratch.allocator())) return false;
             if (!stedc_block_impl(n - m, d + m, e + m, Z2.data(), n - m, scratch.allocator())) return false;
         }
-        for (usize j = 0; j < n; ++j) {
-            for (usize i = 0; i < n; ++i) Z[i + j * ldz] = R(0);
-        }
-        copy_rect(m, m, Z1.data(), m, Z, ldz);
-        copy_rect(n - m, n - m, Z2.data(), n - m, Z + m + m * ldz, ldz);
-        // Merge sorted eigenvalues
+        // Merge sorted eigenvalues directly into Z
         Array<usize> ord(n, scratch.allocator());
         Array<R> d_tmp(n, scratch.allocator());
-        Array<R> Z_tmp(n * n, scratch.allocator());
         usize p1 = 0, p2 = m, out = 0;
         while (p1 < m && p2 < n) ord[out++] = (d[p1] <= d[p2]) ? p1++ : p2++;
         while (p1 < m) ord[out++] = p1++;
         while (p2 < n) ord[out++] = p2++;
         for (usize j = 0; j < n; ++j) {
-            d_tmp[j] = d[ord[j]];
-            keel::mem_copy(Z_tmp.data() + j * n, Z + ord[j] * ldz, n * sizeof(R));
+            const usize src = ord[j];
+            d_tmp[j] = d[src];
+            R* zcol = Z + j * ldz;
+            if (src < m) {
+                keel::mem_copy(zcol, Z1.data() + src * m, m * sizeof(R));
+                keel::mem_set(zcol + m, 0, (n - m) * sizeof(R));
+            } else {
+                keel::mem_set(zcol, 0, m * sizeof(R));
+                keel::mem_copy(zcol + m, Z2.data() + (src - m) * (n - m), (n - m) * sizeof(R));
+            }
         }
         keel::mem_copy(d, d_tmp.data(), n * sizeof(R));
-        copy_rect(n, n, Z_tmp.data(), n, Z, ldz);
         return true;
     }
 
@@ -554,8 +567,8 @@ bool stedc_block_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) no
     const R rho_raw = R(2) * abs_beta;
 
     ArenaTemp scratch = get_scratch(alloc);
-    Array<R> Z1(m * m, R(0), scratch.allocator());
-    Array<R> Z2((n - m) * (n - m), R(0), scratch.allocator());
+    Array<R> Z1(m * m, scratch.allocator());
+    Array<R> Z2((n - m) * (n - m), scratch.allocator());
     if (n >= 384 && n <= 600 && !linalg_detail::in_parallel_team() && get_num_threads() >= 2u) {
         Atomic<u32> ok_flag{1u};
         linalg_detail::parallel_for(2, 1, [&](usize b, usize e_idx) noexcept {
@@ -578,19 +591,21 @@ bool stedc_block_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) no
     }
 
     // Form merge vector z in f64 precision
-    Array<f64> z_vec(n, 0.0, scratch.allocator());
-    Array<f64> d_vec(n, 0.0, scratch.allocator());
-    Array<u8> side_tag(n, u8{0}, scratch.allocator()); // 0 = top, 1 = bottom, 2 = mixed
+    Array<f64> z_vec(n, scratch.allocator());
+    Array<f64> d_vec(n, scratch.allocator());
+    Array<u8> side_tag(n, scratch.allocator()); // 0 = top, 1 = bottom, 2 = mixed
 
+    const f64 inv_sqrt2 = keel::kInvSqrt2;
+    const f64 sgn_inv_sqrt2 = as<f64>(sgn) * inv_sqrt2;
     for (usize j = 0; j < m; ++j) {
         d_vec[j] = as<f64>(d[j]);
-        z_vec[j] = (as<f64>(Z1[(m - 1) + j * m])) / keel::sqrt(2.0) * as<f64>(sgn);
-        side_tag[j] = 0;
+        z_vec[j] = as<f64>(Z1[(m - 1) + j * m]) * sgn_inv_sqrt2;
+        side_tag[j] = u8{0};
     }
     for (usize j = 0; j < n - m; ++j) {
         d_vec[m + j] = as<f64>(d[m + j]);
-        z_vec[m + j] = as<f64>(Z2[0 + j * (n - m)]) / keel::sqrt(2.0);
-        side_tag[m + j] = 1;
+        z_vec[m + j] = as<f64>(Z2[0 + j * (n - m)]) * inv_sqrt2;
+        side_tag[m + j] = u8{1};
     }
 
     // Scale d_vec and rho_eff = 2 * abs_beta for numerical stability
@@ -598,18 +613,24 @@ bool stedc_block_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) no
     for (usize i = 0; i < n; ++i) max_d = linalg_detail::linalg_max(max_d, keel::abs(d_vec[i]));
     f64 max_z = 0.0;
     for (usize i = 0; i < n; ++i) max_z = linalg_detail::linalg_max(max_z, keel::abs(z_vec[i]));
-    f64 orgnrm = linalg_detail::linalg_max(max_d, keel::sqrt(as<f64>(rho_raw)) * max_z);
+    const f64 orgnrm = linalg_detail::linalg_max(max_d, keel::sqrt(as<f64>(rho_raw)) * max_z);
     if (orgnrm == 0.0) {
         for (usize j = 0; j < n; ++j) {
-            for (usize i = 0; i < n; ++i) Z[i + j * ldz] = R(0);
+            R* zcol = Z + j * ldz;
+            if (j < m) {
+                keel::mem_copy(zcol, Z1.data() + j * m, m * sizeof(R));
+                keel::mem_set(zcol + m, 0, (n - m) * sizeof(R));
+            } else {
+                keel::mem_set(zcol, 0, m * sizeof(R));
+                keel::mem_copy(zcol + m, Z2.data() + (j - m) * (n - m), (n - m) * sizeof(R));
+            }
         }
-        copy_rect(m, m, Z1.data(), m, Z, ldz);
-        copy_rect(n - m, n - m, Z2.data(), n - m, Z + m + m * ldz, ldz);
         return true;
     }
 
-    f64 rho_scaled = as<f64>(rho_raw) / orgnrm;
-    for (usize i = 0; i < n; ++i) d_vec[i] /= orgnrm;
+    const f64 rho_scaled = as<f64>(rho_raw) / orgnrm;
+    const f64 inv_orgnrm = 1.0 / orgnrm;
+    for (usize i = 0; i < n; ++i) d_vec[i] *= inv_orgnrm;
 
     // Sort d_vec ascending (merging the two sorted halves)
     Array<usize> idx(n, scratch.allocator());
@@ -620,27 +641,35 @@ bool stedc_block_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) no
         while (p2 < n) idx[out++] = p2++;
     }
 
-    Array<f64> ds(n), zs(n);
-    Array<u8> tags(n);
-    Array<R> Z1_perm(m * m, R(0), scratch.allocator());
-    Array<R> Z2_perm((n - m) * (n - m), R(0), scratch.allocator());
-    // Store Z_base logically indexed by sorted position `k` (`Z1` cols for side==0, `Z2` cols for side==1, or full Z_base for mixed)
-    // Wait: Z_base is n x n block-diagonal before close-pole Givens! Better keep dense active col matrix ONLY for mixed?
-    // Even cleaner & fast via 2 GEMMs when no mixed: allocate Z_base (n x n), pack sparse Z1/Z2 into Z_base,
-    // and only update affected columns (which keeps Z_base exact for any Givens deflation!).
-    // Then AFTER secular solve, partition active cols vs deflated, compute U_M (K x K) and multiply Z_base[:, keep] * U_M via GEMM!
-    Array<R> Z_base(n * n, R(0), scratch.allocator());
+    // Store column pointers directly into Z1 (m) or Z2 (n - m); promote to dense len-n buffer only on mixed Givens
+    Array<f64> ds(n, scratch.allocator());
+    Array<f64> zs(n, scratch.allocator());
+    Array<u8> tags(n, scratch.allocator());
+    Array<R*> col_ptr(n, scratch.allocator());
     for (usize k = 0; k < n; ++k) {
         const usize src = idx[k];
         ds[k] = d_vec[src];
         zs[k] = z_vec[src];
         tags[k] = side_tag[src];
-        if (src < m) {
-            keel::mem_copy(Z_base.data() + k * n, Z1.data() + src * m, m * sizeof(R));
-        } else {
-            keel::mem_copy(Z_base.data() + m + k * n, Z2.data() + (src - m) * (n - m), (n - m) * sizeof(R));
-        }
+        col_ptr[k] = (src < m) ? (Z1.data() + src * m) : (Z2.data() + (src - m) * (n - m));
     }
+
+    auto col_len = [&](u8 tag) noexcept -> usize {
+        return (tag == u8{0}) ? m : ((tag == u8{1}) ? (n - m) : n);
+    };
+    auto promote_col_dense = [&](usize k) noexcept {
+        if (tags[k] == u8{2}) return;
+        R* full = scratch.alloc_slice<R>(n, 64).data();
+        if (tags[k] == u8{0}) {
+            keel::mem_copy(full, col_ptr[k], m * sizeof(R));
+            keel::mem_set(full + m, 0, (n - m) * sizeof(R));
+        } else {
+            keel::mem_set(full, 0, m * sizeof(R));
+            keel::mem_copy(full + m, col_ptr[k], (n - m) * sizeof(R));
+        }
+        col_ptr[k] = full;
+        tags[k] = u8{2};
+    };
 
     const f64 tol = 8.0 * as<f64>(Limits<R>::kEpsilon);
     const f64 tol_z = tol / keel::sqrt(linalg_detail::linalg_max(1e-300, rho_scaled));
@@ -655,18 +684,38 @@ bool stedc_block_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) no
         }
         if (zs[i] < 0.0) {
             zs[i] = -zs[i];
-            scal(n, R(-1), Z_base.data() + i * n);
+            const usize len = col_len(tags[i]);
+            if (len <= 32) {
+                R* xp = col_ptr[i];
+                for (usize r = 0; r < len; ++r) xp[r] = -xp[r];
+            } else {
+                scal(len, R(-1), col_ptr[i]);
+            }
         }
         if (!keep_list.empty() && keel::abs(ds[i] - ds[keep_list.back()]) <= tol) {
             const usize p = keep_list.back();
             const f64 r = keel::hypot(zs[p], zs[i]);
-            const f64 cf = zs[p] / r;
-            const f64 sf = zs[i] / r;
+            const R cf = as<R>(zs[p] / r);
+            const R sf = as<R>(zs[i] / r);
             zs[p] = r;
             zs[i] = 0.0;
-            // Givens rotation [[cf, sf], [-sf, cf]] on Z_base cols (p, i) puts merged eigenvector at col p and deflated at col i!
-            rot(n, Z_base.data() + p * n, Z_base.data() + i * n, as<R>(cf), as<R>(sf));
-            if (tags[p] != tags[i]) tags[p] = 2; // mixed
+            if (tags[p] != tags[i]) {
+                promote_col_dense(p);
+                promote_col_dense(i);
+            }
+            const usize len = col_len(tags[p]);
+            if (len <= 32) {
+                R* xp = col_ptr[p];
+                R* yp = col_ptr[i];
+                for (usize rr = 0; rr < len; ++rr) {
+                    const R x0 = xp[rr];
+                    const R y0 = yp[rr];
+                    xp[rr] = cf * x0 + sf * y0;
+                    yp[rr] = cf * y0 - sf * x0;
+                }
+            } else {
+                rot(len, col_ptr[p], col_ptr[i], cf, sf);
+            }
             def_list.push_back(i);
         } else {
             keep_list.push_back(i);
@@ -674,62 +723,150 @@ bool stedc_block_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) no
     }
 
     const usize K = keep_list.size();
-    Array<R> d_final(n, R(0), scratch.allocator());
-    Array<R> Z_unsorted(n * n, R(0), scratch.allocator());
+    Array<R> d_act(K > 0 ? K : 1, scratch.allocator());
+    R* Z_act_out = nullptr;
 
     if (K > 0) {
-        Array<f64> ds_k(K), zs_k(K), lam_k(K), deltas_k(K * K), zhat_k(K);
+        Array<f64> ds_k(K, scratch.allocator());
+        Array<f64> zs_k(K, scratch.allocator());
         for (usize i = 0; i < K; ++i) {
             ds_k[i] = ds[keep_list[i]];
             zs_k[i] = zs[keep_list[i]];
         }
-        solve_secular_trid_f64(K, rho_scaled, ds_k.data(), zs_k.data(), lam_k.data(), deltas_k.data(), zhat_k.data(),
-                               scratch.allocator());
+        Array<R> UM(K * K, scratch.allocator());
+        compute_secular_trid_um(K, rho_scaled, orgnrm, ds_k.data(), zs_k.data(), d_act.data(), UM.data(),
+                                scratch.allocator());
 
-        Array<R> UM(K * K, R(0), scratch.allocator());
-        linalg_detail::parallel_for(K, 64, [&](usize jb, usize je) noexcept {
-            for (usize j = jb; j < je; ++j) {
-                f64 nsq = 0.0;
-                for (usize i = 0; i < K; ++i) {
-                    const f64 val = zhat_k[i] / deltas_k[i + j * K];
-                    nsq += val * val;
-                }
-                const f64 inv_nrm = 1.0 / keel::sqrt(nsq);
-                for (usize i = 0; i < K; ++i) {
-                    UM[i + j * K] = as<R>((zhat_k[i] / deltas_k[i + j * K]) * inv_nrm);
-                }
-                d_final[j] = as<R>(lam_k[j] * orgnrm);
+        // coltyp block-sparse GEMM: multiply top (tag==0) and bottom (tag==1) halves independently (~50% FLOPs)
+        Z_act_out = scratch.alloc_slice<R>(n * K, 64).data();
+        Array<usize> g0(scratch.allocator());
+        Array<usize> g1(scratch.allocator());
+        Array<usize> g2(scratch.allocator());
+        for (usize r = 0; r < K; ++r) {
+            const u8 t = tags[keep_list[r]];
+            if (t == u8{0}) {
+                g0.push_back(r);
+            } else if (t == u8{1}) {
+                g1.push_back(r);
+            } else {
+                g2.push_back(r);
             }
-        });
-
-        // Gather active columns of Z_base and multiply via fast BLAS-3 GEMM
-        Array<R> Z_act(n * K, R(0), scratch.allocator());
-        for (usize i = 0; i < K; ++i) {
-            keel::mem_copy(Z_act.data() + i * n, Z_base.data() + keep_list[i] * n, n * sizeof(R));
         }
-        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, K, K, R(1), Z_act.data(), n, UM.data(), K, R(0),
-             Z_unsorted.data(), n);
-    }
 
-    for (usize t = 0; t < def_list.size(); ++t) {
-        const usize src = def_list[t];
-        d_final[K + t] = as<R>(ds[src] * orgnrm);
-        keel::mem_copy(Z_unsorted.data() + (K + t) * n, Z_base.data() + src * n, n * sizeof(R));
-    }
-
-    // Final ascending sort across active + deflated eigenvalues
-    for (usize i = 0; i < n; ++i) idx[i] = i;
-    for (usize i = 0; i + 1 < n; ++i) {
-        usize best = i;
-        for (usize j = i + 1; j < n; ++j) {
-            if (d_final[idx[j]] < d_final[idx[best]]) best = j;
+        const usize K0 = g0.size();
+        if (K0 > 0) {
+            R* Z_g0 = scratch.alloc_slice<R>(m * K0, 64).data();
+            R* UM_g0 = scratch.alloc_slice<R>(K0 * K, 64).data();
+            for (usize p = 0; p < K0; ++p) {
+                keel::mem_copy(Z_g0 + p * m, col_ptr[keep_list[g0[p]]], m * sizeof(R));
+            }
+            for (usize j = 0; j < K; ++j) {
+                const R* src_col = UM.data() + j * K;
+                R* dst_col = UM_g0 + j * K0;
+                for (usize p = 0; p < K0; ++p) dst_col[p] = src_col[g0[p]];
+            }
+            gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, K, K0, R(1), Z_g0, m, UM_g0, K0, R(0),
+                 Z_act_out, n);
+        } else {
+            for (usize j = 0; j < K; ++j) keel::mem_set(Z_act_out + j * n, 0, m * sizeof(R));
         }
-        if (best != i) keel::swap(idx[i], idx[best]);
+
+        const usize K1 = g1.size();
+        const usize nm = n - m;
+        if (K1 > 0) {
+            R* Z_g1 = scratch.alloc_slice<R>(nm * K1, 64).data();
+            R* UM_g1 = scratch.alloc_slice<R>(K1 * K, 64).data();
+            for (usize p = 0; p < K1; ++p) {
+                keel::mem_copy(Z_g1 + p * nm, col_ptr[keep_list[g1[p]]], nm * sizeof(R));
+            }
+            for (usize j = 0; j < K; ++j) {
+                const R* src_col = UM.data() + j * K;
+                R* dst_col = UM_g1 + j * K1;
+                for (usize p = 0; p < K1; ++p) dst_col[p] = src_col[g1[p]];
+            }
+            gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, nm, K, K1, R(1), Z_g1, nm, UM_g1, K1, R(0),
+                 Z_act_out + m, n);
+        } else {
+            for (usize j = 0; j < K; ++j) keel::mem_set(Z_act_out + m + j * n, 0, nm * sizeof(R));
+        }
+
+        const usize K2 = g2.size();
+        if (K2 > 0) {
+            R* Z_g2 = scratch.alloc_slice<R>(n * K2, 64).data();
+            R* UM_g2 = scratch.alloc_slice<R>(K2 * K, 64).data();
+            for (usize p = 0; p < K2; ++p) {
+                keel::mem_copy(Z_g2 + p * n, col_ptr[keep_list[g2[p]]], n * sizeof(R));
+            }
+            for (usize j = 0; j < K; ++j) {
+                const R* src_col = UM.data() + j * K;
+                R* dst_col = UM_g2 + j * K2;
+                for (usize p = 0; p < K2; ++p) dst_col[p] = src_col[g2[p]];
+            }
+            gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, K, K2, R(1), Z_g2, n, UM_g2, K2, R(1),
+                 Z_act_out, n);
+        }
     }
+
+    // Linear-time merge of sorted active & deflated streams (+ small insertion fixup for float rounding)
+    struct EigEntry {
+        R val;
+        usize id;
+        bool is_act;
+    };
+    const usize n_def = def_list.size();
+    Array<R> d_def(n_def > 0 ? n_def : 1, scratch.allocator());
+    for (usize t = 0; t < n_def; ++t) {
+        d_def[t] = as<R>(ds[def_list[t]] * orgnrm);
+    }
+    Array<EigEntry> entries(n, scratch.allocator());
+    {
+        usize pa = 0, pd = 0, out = 0;
+        while (pa < K && pd < n_def) {
+            if (d_act[pa] <= d_def[pd]) {
+                entries[out++] = EigEntry{d_act[pa], pa, true};
+                ++pa;
+            } else {
+                entries[out++] = EigEntry{d_def[pd], pd, false};
+                ++pd;
+            }
+        }
+        while (pa < K) {
+            entries[out++] = EigEntry{d_act[pa], pa, true};
+            ++pa;
+        }
+        while (pd < n_def) {
+            entries[out++] = EigEntry{d_def[pd], pd, false};
+            ++pd;
+        }
+        for (usize i = 1; i < n; ++i) {
+            const EigEntry key = entries[i];
+            usize j = i;
+            while (j > 0 && entries[j - 1].val > key.val) {
+                entries[j] = entries[j - 1];
+                --j;
+            }
+            entries[j] = key;
+        }
+    }
+
     for (usize j = 0; j < n; ++j) {
-        const usize src = idx[j];
-        d[j] = d_final[src];
-        keel::mem_copy(Z + j * ldz, Z_unsorted.data() + src * n, n * sizeof(R));
+        d[j] = entries[j].val;
+        R* zcol = Z + j * ldz;
+        if (entries[j].is_act) {
+            keel::mem_copy(zcol, Z_act_out + entries[j].id * n, n * sizeof(R));
+        } else {
+            const usize orig = def_list[entries[j].id];
+            const u8 tag = tags[orig];
+            if (tag == u8{0}) {
+                keel::mem_copy(zcol, col_ptr[orig], m * sizeof(R));
+                keel::mem_set(zcol + m, 0, (n - m) * sizeof(R));
+            } else if (tag == u8{1}) {
+                keel::mem_set(zcol, 0, m * sizeof(R));
+                keel::mem_copy(zcol + m, col_ptr[orig], (n - m) * sizeof(R));
+            } else {
+                keel::mem_copy(zcol, col_ptr[orig], n * sizeof(R));
+            }
+        }
     }
     return true;
 }
@@ -737,20 +874,34 @@ bool stedc_block_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) no
 template <typename R>
 bool stedc_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) noexcept {
     if (n == 0) return true;
-    for (usize j = 0; j < n; ++j) {
-        for (usize i = 0; i < n; ++i) Z[i + j * ldz] = (i == j) ? R(1) : R(0);
+    if (n == 1) {
+        Z[0] = R(1);
+        return true;
     }
-    if (n == 1) return true;
 
     const R eps = Limits<R>::kEpsilon;
+    usize first_end = 1;
+    while (first_end < n && keel::abs(e[first_end - 1]) > eps * (keel::abs(d[first_end - 1]) + keel::abs(d[first_end]))) {
+        ++first_end;
+    }
     ArenaTemp scratch = get_scratch(alloc);
+    if (first_end == n) {
+        return stedc_block_impl(n, d, e, Z, ldz, scratch.allocator());
+    }
+
+    for (usize j = 0; j < n; ++j) {
+        keel::mem_set(Z + j * ldz, 0, n * sizeof(R));
+        Z[j + j * ldz] = R(1);
+    }
 
     // Split into unreduced tridiagonal subblocks
     usize start = 0;
     while (start < n) {
-        usize end = start + 1;
-        while (end < n && keel::abs(e[end - 1]) > eps * (keel::abs(d[end - 1]) + keel::abs(d[end]))) {
-            ++end;
+        usize end = (start == 0) ? first_end : (start + 1);
+        if (start > 0) {
+            while (end < n && keel::abs(e[end - 1]) > eps * (keel::abs(d[end - 1]) + keel::abs(d[end]))) {
+                ++end;
+            }
         }
         const usize bsz = end - start;
         if (bsz > 1) {
@@ -999,8 +1150,9 @@ bool eig_herm_select_impl(EigJob job, EigRange range, MatrixUplo uplo, usize n, 
 
     // Inverse iteration (*stein) for selected eigenvectors + cluster reorthogonalization
     Array<R> Z(n * m, R(0), scratch.allocator());
-    Array<R> dl(n, R(0)), dm(n, R(0)), du(n, R(0)), du2(n, R(0)), zvec(n, R(0));
-    Array<u8> piv_swap(n, u8{0});
+    Array<R> dl(n, R(0), scratch.allocator()), dm(n, R(0), scratch.allocator()), du(n, R(0), scratch.allocator()),
+        du2(n, R(0), scratch.allocator()), zvec(n, R(0), scratch.allocator());
+    Array<u8> piv_swap(n, u8{0}, scratch.allocator());
     const R onenrm = linalg_detail::linalg_max(R(1), linalg_detail::linalg_max(keel::abs(g_lo), keel::abs(g_hi)));
     const R sep_tol = R(1e-3) * onenrm;
     const R ortol = eps * onenrm;
@@ -1153,21 +1305,34 @@ bool eig_herm_generalized_impl(GenEigType itype, EigJob job, MatrixUplo uplo, us
                     A[gj + gj * lda] = T(ajj);
                     if (j + 1 < kb) {
                         const usize sub = kb - j - 1;
-                        for (usize c = gj + 1; c < k + kb; ++c) {
-                            A[gj + c * lda] = A[gj + c * lda] / bjj - T(R(0.5) * ajj) * B[gj + c * ldb];
+                        alignas(64) T row_a[64];
+                        alignas(64) T row_b[64];
+                        for (usize c = 0; c < sub; ++c) {
+                            const T bv = B[gj + (gj + 1 + c) * ldb];
+                            const T av = A[gj + (gj + 1 + c) * lda] / bjj - T(R(0.5) * ajj) * bv;
+                            row_b[c] = conj_val(bv);
+                            row_a[c] = conj_val(av);
                         }
-                        for (usize c = gj + 1; c < k + kb; ++c) {
-                            for (usize r = gj + 1; r <= c; ++r) {
-                                A[r + c * lda] -= conj_val(B[gj + r * ldb]) * A[gj + c * lda] +
-                                                  conj_val(A[gj + r * lda]) * B[gj + c * ldb];
-                            }
+                        if constexpr (kIsComplex<T>) {
+                            her2(MatrixUplo::Upper, sub, -one_val<T>(), row_a, 1, row_b, 1,
+                                 A + (gj + 1) + (gj + 1) * lda, lda);
+                        } else {
+                            syr2(MatrixUplo::Upper, sub, -one_val<T>(), row_a, 1, row_b, 1,
+                                 A + (gj + 1) + (gj + 1) * lda, lda);
                         }
-                        for (usize c = gj + 1; c < k + kb; ++c) {
-                            A[gj + c * lda] -= T(R(0.5) * ajj) * B[gj + c * ldb];
+                        for (usize c = 0; c < sub; ++c) {
+                            row_a[c] -= T(R(0.5) * ajj) * row_b[c];
                         }
-                        // A[gj, gj+1:k+kb] <- A[gj, gj+1:k+kb] * B22^{-1} -> trsm(Right, Upper, NoTrans, 1, kb-j-1, B22, A[gj, ...])
-                        trsm(MatrixSide::Right, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, 1, sub,
-                             one_val<T>(), B + (gj + 1) + (gj + 1) * ldb, ldb, A + gj + (gj + 1) * lda, lda);
+                        if constexpr (kIsComplex<T>) {
+                            for (usize c = 0; c < sub; ++c) A[gj + (gj + 1 + c) * lda] = conj_val(row_a[c]);
+                            trsm(MatrixSide::Right, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit,
+                                 1, sub, one_val<T>(), B + (gj + 1) + (gj + 1) * ldb, ldb,
+                                 A + gj + (gj + 1) * lda, lda);
+                        } else {
+                            trsv(MatrixUplo::Upper, MatrixTranspose::Trans, MatrixDiag::NonUnit, sub,
+                                 B + (gj + 1) + (gj + 1) * ldb, ldb, row_a, 1);
+                            for (usize c = 0; c < sub; ++c) A[gj + (gj + 1 + c) * lda] = row_a[c];
+                        }
                     }
                 }
                 if (k + kb < n) {
@@ -1215,20 +1380,20 @@ bool eig_herm_generalized_impl(GenEigType itype, EigJob job, MatrixUplo uplo, us
                     A[gj + gj * lda] = T(ajj);
                     if (j + 1 < kb) {
                         const usize sub = kb - j - 1;
-                        for (usize r = gj + 1; r < k + kb; ++r) {
-                            A[r + gj * lda] = A[r + gj * lda] / bjj - T(R(0.5) * ajj) * B[r + gj * ldb];
+                        T* a_col = A + (gj + 1) + gj * lda;
+                        const T* b_col = B + (gj + 1) + gj * ldb;
+                        scal(sub, R(1) / bjj, a_col);
+                        axpy(sub, -T(R(0.5) * ajj), b_col, a_col);
+                        if constexpr (kIsComplex<T>) {
+                            her2(MatrixUplo::Lower, sub, -one_val<T>(), a_col, 1, b_col, 1,
+                                 A + (gj + 1) + (gj + 1) * lda, lda);
+                        } else {
+                            syr2(MatrixUplo::Lower, sub, -one_val<T>(), a_col, 1, b_col, 1,
+                                 A + (gj + 1) + (gj + 1) * lda, lda);
                         }
-                        for (usize c = gj + 1; c < k + kb; ++c) {
-                            for (usize r = c; r < k + kb; ++r) {
-                                A[r + c * lda] -= A[r + gj * lda] * conj_val(B[c + gj * ldb]) +
-                                                  B[r + gj * ldb] * conj_val(A[c + gj * lda]);
-                            }
-                        }
-                        for (usize r = gj + 1; r < k + kb; ++r) {
-                            A[r + gj * lda] -= T(R(0.5) * ajj) * B[r + gj * ldb];
-                        }
-                        trsm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, sub, 1,
-                             one_val<T>(), B + (gj + 1) + (gj + 1) * ldb, ldb, A + (gj + 1) + gj * lda, lda);
+                        axpy(sub, -T(R(0.5) * ajj), b_col, a_col);
+                        trsv(MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, sub,
+                             B + (gj + 1) + (gj + 1) * ldb, ldb, a_col, 1);
                     }
                 }
                 if (k + kb < n) {

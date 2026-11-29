@@ -204,10 +204,28 @@ template <typename T>
 void solve_lu_tiny_complex(usize n, usize nrhs, const c64* LU, const c64* inv_diag, const usize* perm,
                            const c64* B, usize ldb, c64* X, usize ldx) noexcept;
 
+/// Returns padded leading dimension for K x K secular delta matrix (avoids 4 KB L1 aliasing).
+[[nodiscard]] inline usize secular_ld(usize K) noexcept {
+    usize ld = (K + usize{7}) & ~usize{7};
+    if ((ld & usize{63}) == usize{0}) ld += usize{8};
+    return (ld > usize{0}) ? ld : usize{8};
+}
+
 #if defined(KEEL_LINALG_WITH_HIGHWAY)
 /// Highway SIMD unblocked Cholesky panel factorization (n <= 64).
 usize potf2_highway_f32(MatrixUplo uplo, usize n, f32* A, usize lda) noexcept;
 usize potf2_highway_f64(MatrixUplo uplo, usize n, f64* A, usize lda) noexcept;
+
+/// Highway SIMD secular solvers + Gu-Eisenstat z_hat + UM/VM builders.
+/// `work_f64` must have length >= K * secular_ld(K) + 3 * K.
+void secular_trid_um_highway_f32(usize K, f64 rho, f64 orgnrm, const f64* d, const f64* z, f32* d_final, f32* UM,
+                                 f64* work_f64) noexcept;
+void secular_trid_um_highway_f64(usize K, f64 rho, f64 orgnrm, const f64* d, const f64* z, f64* d_final, f64* UM,
+                                 f64* work_f64) noexcept;
+void secular_svd_uvm_highway_f32(usize K, f64 orgnrm, const f64* ds, const f64* z, f32* s_final, f32* UM, f32* VM,
+                                 f64* work_f64) noexcept;
+void secular_svd_uvm_highway_f64(usize K, f64 orgnrm, const f64* ds, const f64* z, f64* s_final, f64* UM, f64* VM,
+                                 f64* work_f64) noexcept;
 #endif
 
 } // namespace keel::linalg::linalg_detail

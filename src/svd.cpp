@@ -6,6 +6,7 @@ namespace {
 
 using eig_detail::abs_mod;
 using eig_detail::apply_scale_matrix;
+using eig_detail::compute_secular_svd_uvm;
 using eig_detail::conj_val;
 using eig_detail::copy_rect;
 using eig_detail::dot_contig;
@@ -14,7 +15,6 @@ using eig_detail::kIsComplex;
 using eig_detail::larfg_impl;
 using eig_detail::one_val;
 using eig_detail::real_part;
-using eig_detail::solve_secular_svd_f64;
 using eig_detail::zero_val;
 
 // ============================================================================
@@ -225,8 +225,8 @@ void bidiag_factor_tall(usize m, usize n, T* A, usize lda, RealOf<T>* d, RealOf<
                         Allocator* alloc) noexcept {
     if (m == 0 || n == 0) return;
 
-    const usize nx = 32;
-    const usize nb = (n >= 512) ? (kIsComplex<T> ? 32 : 48) : (n >= 128 && !kIsComplex<T> ? 48 : 32);
+    const usize nx = 64;
+    const usize nb = (n >= 512 && !kIsComplex<T>) ? usize{48} : usize{32};
     ArenaTemp scratch = get_scratch(alloc);
 
     if (n <= nx) {
@@ -491,15 +491,6 @@ void lasv2_impl(R f, R g, R h, R& ssmin, R& ssmax, R& snr, R& csr, R& snl, R& cs
 // Compute 2x2 SVD [[csl, -snl],[snl, csl]]^T * [[f, g],[0, h]] * [[csr, -snr],[snr, csr]] = [[ssmax, 0],[0, ssmin]] (both >= 0)!
 template <typename R>
 void svd_2x2_exact(R f, R g, R h, R& ssmax, R& ssmin, R& csl, R& snl, R& csr, R& snr, R& vsign) noexcept {
-    R unused1, unused2, unused3, unused4, unused5, unused6;
-    lasv2_impl(f, g, h, unused1, unused2, unused3, unused4, unused5, unused6);
-    (void)unused1;
-    (void)unused2;
-    (void)unused3;
-    (void)unused4;
-    (void)unused5;
-    (void)unused6;
-
     const f64 mf = as<f64>(f), mg = as<f64>(g), mh = as<f64>(h);
     const f64 a00 = mf * mf, a01 = mf * mg, a11 = mg * mg + mh * mh;
     f64 cr = 1.0, sr = 0.0;
@@ -535,13 +526,13 @@ void svd_2x2_exact(R f, R g, R h, R& ssmax, R& ssmin, R& csl, R& snl, R& csr, R&
         csr = as<R>(cr);
         snr = as<R>(sr);
     } else {
-        // Swap columns of V: V_new = [[-sr, cr], [cr, sr]]
+        // Proper rotation V_new = [[-sr, -cr], [cr, -sr]] maps col 1 to [-b00, -b10]^T
         f64 cl = 1.0, sl = 0.0;
         if (s1 > 0.0) {
             cl = b01 / s1;
             sl = b11 / s1;
         }
-        const f64 d1 = -sl * b00 + cl * b10;
+        const f64 d1 = sl * b00 - cl * b10;
         vsign = (d1 < 0.0) ? R(-1) : R(1);
         ssmax = as<R>(s1);
         ssmin = as<R>(keel::abs(d1));
@@ -564,15 +555,29 @@ inline void make_rot(R x, R y, R& c, R& s, R& r) noexcept {
     }
 }
 
-// Bidiagonal QR/DQDS (*bdsqr) on Upper bidiagonal B (d[0..n-1], e[0..n-2]).
-// If want_uv, updates U (m_u x n, ldu) by U * U_B and Vt (n x n_v, ldvt) by Vt_B * Vt.
 template <typename R>
-bool bdsqr_impl(bool want_uv, usize n, R* d, R* e, R* U, usize ldu, usize m_u, R* Vt, usize ldvt, usize n_v) noexcept {
+inline void rot_contig_small(usize n, R* x, R* y, R c, R s) noexcept {
+    if (n <= 32) {
+        for (usize i = 0; i < n; ++i) {
+            const R xi = x[i];
+            const R yi = y[i];
+            x[i] = c * xi + s * yi;
+            y[i] = c * yi - s * xi;
+        }
+    } else {
+        rot(n, x, y, c, s);
+    }
+}
+
+// Bidiagonal QR/DQDS (*bdsqr) on Upper bidiagonal B (d[0..n-1], e[0..n-2]).
+// If want_uv, updates U (m_u x n, ldu) by U * U_B and V (n_v x n, ldv) by V * V_B.
+template <typename R>
+bool bdsqr_impl(bool want_uv, usize n, R* d, R* e, R* U, usize ldu, usize m_u, R* V, usize ldv, usize n_v) noexcept {
     if (n == 0) return true;
     if (n == 1) {
         if (d[0] < R(0)) {
             d[0] = -d[0];
-            if (want_uv && Vt != nullptr) scal(n_v, R(-1), Vt, as<isize>(ldvt));
+            if (want_uv && V != nullptr) scal(n_v, R(-1), V);
         }
         return true;
     }
@@ -613,11 +618,13 @@ bool bdsqr_impl(bool want_uv, usize n, R* d, R* e, R* U, usize ldu, usize m_u, R
             d[m] = ssmin;
             e[ll] = R(0);
             if (want_uv) {
-                if (U != nullptr) rot(m_u, U + ll * ldu, U + m * ldu, cl, sl);
-                if (Vt != nullptr) {
-                    // Apply V^T from left to rows (ll, m) of Vt: Vt_new = V^T * Vt = [[cr, sr],[-sr, cr]] * Vt
-                    rot(n_v, Vt + ll, as<isize>(ldvt), Vt + m, as<isize>(ldvt), cr, sr);
-                    if (vsign < R(0)) scal(n_v, R(-1), Vt + m, as<isize>(ldvt));
+                if (U != nullptr) rot_contig_small(m_u, U + ll * ldu, U + m * ldu, cl, sl);
+                if (V != nullptr) {
+                    rot_contig_small(n_v, V + ll * ldv, V + m * ldv, cr, sr);
+                    if (vsign < R(0)) {
+                        R* vm = V + m * ldv;
+                        for (usize r = 0; r < n_v; ++r) vm[r] = -vm[r];
+                    }
                 }
             }
             m = (ll > 0) ? (ll - 1) : 0;
@@ -642,10 +649,7 @@ bool bdsqr_impl(bool want_uv, usize n, R* d, R* e, R* U, usize ldu, usize m_u, R
                         e[k] *= c;
                     }
                     if (want_uv && U != nullptr) {
-                        // Left Givens on rows (k, i) -> U_new = U * G_R -> cols (k, i):
-                        // Here rotation zeros row i entry f against row k entry d[k] using [c, s; -s, c] on (k, i):
-                        // New row k = c*row_k + s*row_i, new row i = -s*row_k + c*row_i => U cols: U_new = U * [[c, -s],[s, c]]
-                        rot(m_u, U + k * ldu, U + i * ldu, c, s);
+                        rot_contig_small(m_u, U + k * ldu, U + i * ldu, c, s);
                     }
                 }
                 zero_diag = true;
@@ -666,9 +670,8 @@ bool bdsqr_impl(bool want_uv, usize n, R* d, R* e, R* U, usize ldu, usize m_u, R
                     f = -s * e[k - 1];
                     e[k - 1] *= c;
                 }
-                if (want_uv && Vt != nullptr) {
-                    // Right rotation on cols (k, m) -> Vt rows (k, m):
-                    rot(n_v, Vt + k, as<isize>(ldvt), Vt + m, as<isize>(ldvt), c, s);
+                if (want_uv && V != nullptr) {
+                    rot_contig_small(n_v, V + k * ldv, V + m * ldv, c, s);
                 }
             }
             continue;
@@ -690,8 +693,8 @@ bool bdsqr_impl(bool want_uv, usize n, R* d, R* e, R* U, usize ldu, usize m_u, R
             e[k] = cr * e[k] - sr * d[k];
             g = sr * d[k + 1];
             d[k + 1] *= cr;
-            if (want_uv && Vt != nullptr) {
-                rot(n_v, Vt + k, as<isize>(ldvt), Vt + (k + 1), as<isize>(ldvt), cr, sr);
+            if (want_uv && V != nullptr) {
+                rot_contig_small(n_v, V + k * ldv, V + (k + 1) * ldv, cr, sr);
             }
 
             R cl = R(1), sl = R(0);
@@ -704,7 +707,7 @@ bool bdsqr_impl(bool want_uv, usize n, R* d, R* e, R* U, usize ldu, usize m_u, R
                 e[k + 1] *= cl;
             }
             if (want_uv && U != nullptr) {
-                rot(m_u, U + k * ldu, U + (k + 1) * ldu, cl, sl);
+                rot_contig_small(m_u, U + k * ldu, U + (k + 1) * ldu, cl, sl);
             }
         }
         e[m - 1] = f;
@@ -713,7 +716,7 @@ bool bdsqr_impl(bool want_uv, usize n, R* d, R* e, R* U, usize ldu, usize m_u, R
     for (usize i = 0; i < n; ++i) {
         if (d[i] < R(0)) {
             d[i] = -d[i];
-            if (want_uv && Vt != nullptr) scal(n_v, R(-1), Vt + i, as<isize>(ldvt));
+            if (want_uv && V != nullptr) scal(n_v, R(-1), V + i * ldv);
         }
     }
 
@@ -727,7 +730,7 @@ bool bdsqr_impl(bool want_uv, usize n, R* d, R* e, R* U, usize ldu, usize m_u, R
             keel::swap(d[i], d[best]);
             if (want_uv) {
                 if (U != nullptr) swap(m_u, U + i * ldu, 1, U + best * ldu, 1);
-                if (Vt != nullptr) swap(n_v, Vt + i, as<isize>(ldvt), Vt + best, as<isize>(ldvt));
+                if (V != nullptr) swap(n_v, V + i * ldv, 1, V + best * ldv, 1);
             }
         }
     }
@@ -739,16 +742,16 @@ bool bdsqr_impl(bool want_uv, usize n, R* d, R* e, R* U, usize ldu, usize m_u, R
 // ============================================================================
 
 template <typename R>
-bool bdsdc_block_impl(usize n, R* d, R* e, R* U, usize ldu, R* Vt, usize ldvt, Allocator* alloc) noexcept {
+bool bdsdc_block_impl(usize n, R* d, R* e, R* U, usize ldu, R* V, usize ldv, Allocator* alloc) noexcept {
     if (n == 0) return true;
     if (n <= 24) {
         for (usize j = 0; j < n; ++j) {
             for (usize i = 0; i < n; ++i) {
                 U[i + j * ldu] = (i == j) ? R(1) : R(0);
-                Vt[i + j * ldvt] = (i == j) ? R(1) : R(0);
+                V[i + j * ldv] = (i == j) ? R(1) : R(0);
             }
         }
-        return bdsqr_impl(true, n, d, e, U, ldu, n, Vt, ldvt, n);
+        return bdsqr_impl(true, n, d, e, U, ldu, n, V, ldv, n);
     }
 
     const usize m = n / 2;
@@ -756,22 +759,22 @@ bool bdsdc_block_impl(usize n, R* d, R* e, R* U, usize ldu, R* Vt, usize ldvt, A
     const R beta = d[m];
 
     ArenaTemp scratch = get_scratch(alloc);
-    Array<R> U1(m * m, R(0), scratch.allocator());
-    Array<R> Vt1(m * m, R(0), scratch.allocator());
+    Array<R> U1(m * m, scratch.allocator());
+    Array<R> V1(m * m, scratch.allocator());
 
     const usize n2_rows = n - m;
     const usize n2_cols = n - m - 1;
-    Array<R> U2(n2_rows * n2_rows, R(0), scratch.allocator());
-    Array<R> Vt2(n2_cols > 0 ? n2_cols * n2_cols : 1, R(0), scratch.allocator());
-    Array<R> S2(n2_cols > 0 ? n2_cols : 1, R(0), scratch.allocator());
+    Array<R> U2(n2_rows * n2_rows, scratch.allocator());
+    Array<R> V2(n2_cols > 0 ? n2_cols * n2_cols : 1, scratch.allocator());
+    Array<R> S2(n2_cols > 0 ? n2_cols : 1, scratch.allocator());
 
     auto run_child1 = [&](Allocator* child_alloc) noexcept -> bool {
         if (n2_cols > 0) {
             ArenaTemp local_scratch = get_scratch(child_alloc);
-            Array<R> Q2_pre(n2_rows * n2_rows, R(0), local_scratch.allocator());
-            for (usize i = 0; i < n2_rows; ++i) Q2_pre[i + i * n2_rows] = R(1);
-            Array<R> d2(n2_cols, R(0), local_scratch.allocator());
-            Array<R> e2(n2_cols > 1 ? n2_cols - 1 : 1, R(0), local_scratch.allocator());
+            Array<R> cs_pre(n2_cols, local_scratch.allocator());
+            Array<R> sn_pre(n2_cols, local_scratch.allocator());
+            Array<R> d2(n2_cols, local_scratch.allocator());
+            Array<R> e2(n2_cols > 1 ? n2_cols - 1 : 1, local_scratch.allocator());
 
             R cur_diag = e[m];
             for (usize i = 0; i < n2_cols; ++i) {
@@ -779,24 +782,48 @@ bool bdsdc_block_impl(usize n, R* d, R* e, R* U, usize ldu, R* Vt, usize ldvt, A
                 R c = R(1), s = R(0), r = R(0);
                 make_rot(cur_diag, sub, c, s, r);
                 d2[i] = r;
+                cs_pre[i] = c;
+                sn_pre[i] = s;
                 if (i + 1 < n2_cols) {
                     const R nxt = e[m + 1 + i];
                     e2[i] = s * nxt;
                     cur_diag = c * nxt;
                 }
-                rot(n2_rows, Q2_pre.data() + i * n2_rows, Q2_pre.data() + (i + 1) * n2_rows, c, s);
             }
 
-            Array<R> U2_sub(n2_cols * n2_cols, R(0), local_scratch.allocator());
-            if (!bdsdc_block_impl(n2_cols, d2.data(), e2.data(), U2_sub.data(), n2_cols, Vt2.data(), n2_cols,
-                                  child_alloc)) {
+            Array<R> U2_sub(n2_cols * n2_cols, local_scratch.allocator());
+            if (!bdsdc_block_impl(n2_cols, d2.data(), e2.data(), U2_sub.data(), n2_cols, V2.data(), n2_cols,
+                                  local_scratch.allocator())) {
                 return false;
             }
             keel::mem_copy(S2.data(), d2.data(), n2_cols * sizeof(R));
-            gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n2_rows, n2_cols, n2_cols, R(1), Q2_pre.data(),
-                 n2_rows, U2_sub.data(), n2_cols, R(0), U2.data(), n2_rows);
-            keel::mem_copy(U2.data() + n2_cols * n2_rows, Q2_pre.data() + n2_cols * n2_rows, n2_rows * sizeof(R));
+
+            // Compute U2 = Q2_pre * diag(U2_sub, 1) via O(n^2) Givens on U2^T = diag(U2_sub^T, 1) * Q2_pre^T
+            Array<R> U2_T(n2_rows * n2_rows, local_scratch.allocator());
+            for (usize i = 0; i < n2_cols; ++i) {
+                R* dst_col = U2_T.data() + i * n2_rows;
+                for (usize j = 0; j < n2_cols; ++j) {
+                    dst_col[j] = U2_sub[i + j * n2_cols];
+                }
+                dst_col[n2_cols] = R(0);
+            }
+            {
+                R* last_col = U2_T.data() + n2_cols * n2_rows;
+                keel::mem_set(last_col, 0, n2_cols * sizeof(R));
+                last_col[n2_cols] = R(1);
+            }
+            for (usize ii = n2_cols; ii-- > 0;) {
+                rot_contig_small(n2_rows, U2_T.data() + ii * n2_rows, U2_T.data() + (ii + 1) * n2_rows, cs_pre[ii],
+                                 -sn_pre[ii]);
+            }
+            for (usize j = 0; j < n2_rows; ++j) {
+                R* dst = U2.data() + j * n2_rows;
+                for (usize i = 0; i < n2_rows; ++i) {
+                    dst[i] = U2_T[j + i * n2_rows];
+                }
+            }
         } else {
+            keel::mem_set(U2.data(), 0, n2_rows * n2_rows * sizeof(R));
             U2[0] = R(1);
         }
         return true;
@@ -807,7 +834,7 @@ bool bdsdc_block_impl(usize n, R* d, R* e, R* U, usize ldu, R* Vt, usize ldvt, A
         linalg_detail::parallel_for(2, 1, [&](usize b, usize e_idx) noexcept {
             for (usize branch = b; branch < e_idx; ++branch) {
                 if (branch == 0) {
-                    if (!bdsdc_block_impl(m, d, e, U1.data(), m, Vt1.data(), m, nullptr)) {
+                    if (!bdsdc_block_impl(m, d, e, U1.data(), m, V1.data(), m, nullptr)) {
                         ok_flag.store(0u, MemoryOrder::Relaxed);
                     }
                 } else {
@@ -819,54 +846,139 @@ bool bdsdc_block_impl(usize n, R* d, R* e, R* U, usize ldu, R* Vt, usize ldvt, A
         }, 2u);
         if (ok_flag.load(MemoryOrder::Acquire) == 0u) return false;
     } else {
-        if (!bdsdc_block_impl(m, d, e, U1.data(), m, Vt1.data(), m, scratch.allocator())) return false;
+        if (!bdsdc_block_impl(m, d, e, U1.data(), m, V1.data(), m, scratch.allocator())) return false;
         if (!run_child1(scratch.allocator())) return false;
     }
 
-    // Build base orthogonal factors U_base (n x n), Vt_base (n x n), z (n), ds (n) in f64
-    Array<R> U_base(n * n, R(0), scratch.allocator());
-    Array<R> Vt_base(n * n, R(0), scratch.allocator());
-    Array<f64> z_vec(n, 0.0, scratch.allocator());
-    Array<f64> d_vec(n, 0.0, scratch.allocator());
+    // Track column sparsity directly via pointers into U1/U2 and V1/V2 (no full base/perm matrix copies)
+    // u_tag: 0 = top [0..m), len m; 1 = bottom [m..n), len n2_rows; 2 = dense len n
+    // v_tag: 0 = top [0..m), len m; 1 = bottom [m+1..n), len n2_cols; 2 = dense len n; 3 = e_m singleton (raw 0)
+    Array<R*> u_ptr(n, scratch.allocator());
+    Array<u8> u_tag(n, scratch.allocator());
+    Array<R*> v_ptr(n, scratch.allocator());
+    Array<u8> v_tag(n, scratch.allocator());
+    Array<f64> z_vec(n, scratch.allocator());
+    Array<f64> d_vec(n, scratch.allocator());
 
-    copy_rect(m, m, U1.data(), m, U_base.data() + 1 * n, n);
-    if (n2_cols > 0) copy_rect(n2_rows, n2_cols, U2.data(), n2_rows, U_base.data() + m + (m + 1) * n, n);
-    keel::mem_copy(U_base.data() + m, U2.data() + n2_cols * n2_rows, n2_rows * sizeof(R));
-
-    Vt_base[0 + m * n] = R(1);
-    copy_rect(m, m, Vt1.data(), m, Vt_base.data() + 1, n);
-    if (n2_cols > 0) copy_rect(n2_cols, n2_cols, Vt2.data(), n2_cols, Vt_base.data() + (m + 1) + (m + 1) * n, n);
-
+    u_ptr[0] = U2.data() + n2_cols * n2_rows;
+    u_tag[0] = u8{1};
+    v_ptr[0] = nullptr;
+    v_tag[0] = u8{3};
+    d_vec[0] = 0.0;
     z_vec[0] = as<f64>(beta) * as<f64>(U2[0 + n2_cols * n2_rows]);
+
     for (usize j = 0; j < m; ++j) {
-        d_vec[1 + j] = as<f64>(d[j]);
-        z_vec[1 + j] = as<f64>(alpha) * as<f64>(U1[(m - 1) + j * m]);
+        const usize raw = 1 + j;
+        d_vec[raw] = as<f64>(d[j]);
+        z_vec[raw] = as<f64>(alpha) * as<f64>(U1[(m - 1) + j * m]);
+        u_ptr[raw] = U1.data() + j * m;
+        u_tag[raw] = u8{0};
+        v_ptr[raw] = V1.data() + j * m;
+        v_tag[raw] = u8{0};
     }
     for (usize j = 0; j < n2_cols; ++j) {
-        d_vec[m + 1 + j] = as<f64>(S2[j]);
-        z_vec[m + 1 + j] = as<f64>(beta) * as<f64>(U2[0 + j * n2_rows]);
+        const usize raw = m + 1 + j;
+        d_vec[raw] = as<f64>(S2[j]);
+        z_vec[raw] = as<f64>(beta) * as<f64>(U2[0 + j * n2_rows]);
+        u_ptr[raw] = U2.data() + j * n2_rows;
+        u_tag[raw] = u8{1};
+        v_ptr[raw] = V2.data() + j * n2_cols;
+        v_tag[raw] = u8{1};
     }
+
+    auto u_len = [&](u8 tag) noexcept -> usize {
+        return (tag == u8{0}) ? m : ((tag == u8{1}) ? n2_rows : n);
+    };
+    auto v_len = [&](u8 tag) noexcept -> usize {
+        return (tag == u8{0}) ? m : ((tag == u8{1}) ? n2_cols : n);
+    };
+    auto promote_u = [&](usize raw) noexcept {
+        if (u_tag[raw] == u8{2}) return;
+        R* full = scratch.alloc_slice<R>(n, 64).data();
+        if (u_tag[raw] == u8{0}) {
+            keel::mem_copy(full, u_ptr[raw], m * sizeof(R));
+            keel::mem_set(full + m, 0, n2_rows * sizeof(R));
+        } else {
+            keel::mem_set(full, 0, m * sizeof(R));
+            keel::mem_copy(full + m, u_ptr[raw], n2_rows * sizeof(R));
+        }
+        u_ptr[raw] = full;
+        u_tag[raw] = u8{2};
+    };
+    auto promote_v = [&](usize raw) noexcept {
+        if (v_tag[raw] == u8{2}) return;
+        R* full = scratch.alloc_slice<R>(n, 64).data();
+        if (v_tag[raw] == u8{0}) {
+            keel::mem_copy(full, v_ptr[raw], m * sizeof(R));
+            keel::mem_set(full + m, 0, (n - m) * sizeof(R));
+        } else if (v_tag[raw] == u8{1}) {
+            keel::mem_set(full, 0, (m + 1) * sizeof(R));
+            if (n2_cols > 0) keel::mem_copy(full + m + 1, v_ptr[raw], n2_cols * sizeof(R));
+        } else {
+            keel::mem_set(full, 0, n * sizeof(R));
+            full[m] = R(1);
+        }
+        v_ptr[raw] = full;
+        v_tag[raw] = u8{2};
+    };
+    auto neg_vec = [&](usize len, R* x) noexcept {
+        if (len <= 32) {
+            for (usize r = 0; r < len; ++r) x[r] = -x[r];
+        } else {
+            scal(len, R(-1), x);
+        }
+    };
+    auto write_u_col = [&](usize raw, R* dst) noexcept {
+        const u8 t = u_tag[raw];
+        if (t == u8{0}) {
+            keel::mem_copy(dst, u_ptr[raw], m * sizeof(R));
+            keel::mem_set(dst + m, 0, n2_rows * sizeof(R));
+        } else if (t == u8{1}) {
+            keel::mem_set(dst, 0, m * sizeof(R));
+            keel::mem_copy(dst + m, u_ptr[raw], n2_rows * sizeof(R));
+        } else {
+            keel::mem_copy(dst, u_ptr[raw], n * sizeof(R));
+        }
+    };
+    auto write_v_col = [&](usize raw, R* dst) noexcept {
+        const u8 t = v_tag[raw];
+        if (t == u8{0}) {
+            keel::mem_copy(dst, v_ptr[raw], m * sizeof(R));
+            keel::mem_set(dst + m, 0, (n - m) * sizeof(R));
+        } else if (t == u8{1}) {
+            keel::mem_set(dst, 0, (m + 1) * sizeof(R));
+            if (n2_cols > 0) keel::mem_copy(dst + m + 1, v_ptr[raw], n2_cols * sizeof(R));
+        } else if (t == u8{3}) {
+            keel::mem_set(dst, 0, n * sizeof(R));
+            dst[m] = R(1);
+        } else {
+            keel::mem_copy(dst, v_ptr[raw], n * sizeof(R));
+        }
+    };
 
     f64 orgnrm = 0.0;
     for (usize i = 0; i < n; ++i) {
         orgnrm = linalg_detail::linalg_max(orgnrm, linalg_detail::linalg_max(keel::abs(d_vec[i]), keel::abs(z_vec[i])));
     }
     if (orgnrm == 0.0) {
-        copy_rect(n, n, U_base.data(), n, U, ldu);
-        copy_rect(n, n, Vt_base.data(), n, Vt, ldvt);
-        for (usize i = 0; i < n; ++i) d[i] = R(0);
+        for (usize raw = 0; raw < n; ++raw) {
+            write_u_col(raw, U + raw * ldu);
+            write_v_col(raw, V + raw * ldv);
+            d[raw] = R(0);
+        }
         return true;
     }
 
+    const f64 inv_orgnrm = 1.0 / orgnrm;
     for (usize i = 0; i < n; ++i) {
-        d_vec[i] /= orgnrm;
-        z_vec[i] /= orgnrm;
+        d_vec[i] *= inv_orgnrm;
+        z_vec[i] *= inv_orgnrm;
     }
 
     const f64 tol = 8.0 * as<f64>(Limits<R>::kEpsilon);
     if (z_vec[0] < 0.0) {
         z_vec[0] = -z_vec[0];
-        scal(n, R(-1), U_base.data());
+        neg_vec(u_len(u_tag[0]), u_ptr[0]);
     }
 
     Array<u8> deflated_zero(n, u8{0}, scratch.allocator());
@@ -879,44 +991,65 @@ bool bdsdc_block_impl(usize n, R* d, R* e, R* U, usize ldu, R* Vt, usize ldvt, A
                 const R sf = as<R>(z_vec[k] / r);
                 z_vec[0] = r;
                 z_vec[k] = 0.0;
-                rot(n, U_base.data(), U_base.data() + k * n, cf, sf);
+                if (u_tag[0] != u_tag[k]) {
+                    promote_u(0);
+                    promote_u(k);
+                }
+                rot_contig_small(u_len(u_tag[0]), u_ptr[0], u_ptr[k], cf, sf);
             }
-            deflated_zero[k] = 1;
+            deflated_zero[k] = u8{1};
         }
     }
     if (keel::abs(z_vec[0]) <= tol) z_vec[0] = tol;
 
-    // Permute [0] + sorted non-deflated [1..n-1] + zero-deflated
-    Array<usize> act_tail(scratch.allocator());
-    for (usize k = 1; k < n; ++k) {
-        if (deflated_zero[k] == 0) act_tail.push_back(k);
-    }
-    for (usize i = 0; i + 1 < act_tail.size(); ++i) {
-        usize best = i;
-        for (usize j = i + 1; j < act_tail.size(); ++j) {
-            if (d_vec[act_tail[j]] < d_vec[act_tail[best]]) best = j;
-        }
-        if (best != i) keel::swap(act_tail[i], act_tail[best]);
-    }
-
+    // Linear-time merge of descending streams d_vec[1..m] and d_vec[m+1..n-1] into ascending perm[1..n_nondef-1]
     Array<usize> perm(n, scratch.allocator());
     usize pn = 0;
     perm[pn++] = 0;
-    for (usize idx : act_tail) perm[pn++] = idx;
+    {
+        usize i1 = m;
+        usize i2 = n - 1;
+        while (i1 >= 1 && deflated_zero[i1] != u8{0}) --i1;
+        while (i2 >= m + 1 && deflated_zero[i2] != u8{0}) --i2;
+        while (i1 >= 1 && i2 >= m + 1) {
+            if (d_vec[i1] <= d_vec[i2]) {
+                perm[pn++] = i1--;
+                while (i1 >= 1 && deflated_zero[i1] != u8{0}) --i1;
+            } else {
+                perm[pn++] = i2--;
+                while (i2 >= m + 1 && deflated_zero[i2] != u8{0}) --i2;
+            }
+        }
+        while (i1 >= 1) {
+            if (deflated_zero[i1] == u8{0}) perm[pn++] = i1;
+            --i1;
+        }
+        while (i2 >= m + 1) {
+            if (deflated_zero[i2] == u8{0}) perm[pn++] = i2;
+            --i2;
+        }
+    }
     const usize n_nondef = pn;
+    for (usize i = 2; i < n_nondef; ++i) {
+        const usize key_idx = perm[i];
+        const f64 key_val = d_vec[key_idx];
+        usize j = i;
+        while (j > 1 && d_vec[perm[j - 1]] > key_val) {
+            perm[j] = perm[j - 1];
+            --j;
+        }
+        perm[j] = key_idx;
+    }
     for (usize k = 1; k < n; ++k) {
-        if (deflated_zero[k] != 0) perm[pn++] = k;
+        if (deflated_zero[k] != u8{0}) perm[pn++] = k;
     }
 
-    Array<f64> ds(n), zs(n);
-    Array<R> U_p(n * n, R(0), scratch.allocator());
-    Array<R> Vt_p(n * n, R(0), scratch.allocator());
+    Array<f64> ds(n, scratch.allocator());
+    Array<f64> zs(n, scratch.allocator());
     for (usize i = 0; i < n; ++i) {
-        const usize src = perm[i];
-        ds[i] = d_vec[src];
-        zs[i] = z_vec[src];
-        keel::mem_copy(U_p.data() + i * n, U_base.data() + src * n, n * sizeof(R));
-        for (usize c = 0; c < n; ++c) Vt_p[i + c * n] = Vt_base[src + c * n];
+        const usize raw = perm[i];
+        ds[i] = d_vec[raw];
+        zs[i] = z_vec[raw];
     }
 
     Array<usize> keep_list(scratch.allocator());
@@ -925,6 +1058,7 @@ bool bdsdc_block_impl(usize n, R* d, R* e, R* U, usize ldu, R* Vt, usize ldvt, A
     for (usize i = n_nondef; i < n; ++i) def_list.push_back(i);
 
     for (usize i = 1; i < n_nondef; ++i) {
+        const usize raw_i = perm[i];
         if (keel::abs(zs[i]) <= tol) {
             zs[i] = 0.0;
             def_list.push_back(i);
@@ -932,18 +1066,27 @@ bool bdsdc_block_impl(usize n, R* d, R* e, R* U, usize ldu, R* Vt, usize ldvt, A
         }
         if (zs[i] < 0.0) {
             zs[i] = -zs[i];
-            scal(n, R(-1), U_p.data() + i * n);
-            scal(n, R(-1), Vt_p.data() + i, as<isize>(n));
+            neg_vec(u_len(u_tag[raw_i]), u_ptr[raw_i]);
+            if (v_tag[raw_i] != u8{3}) neg_vec(v_len(v_tag[raw_i]), v_ptr[raw_i]);
         }
         if (keep_list.back() > 0 && keel::abs(ds[i] - ds[keep_list.back()]) <= tol) {
             const usize p = keep_list.back();
+            const usize raw_p = perm[p];
             const f64 r = keel::hypot(zs[p], zs[i]);
             const R cf = as<R>(zs[p] / r);
             const R sf = as<R>(zs[i] / r);
             zs[p] = r;
             zs[i] = 0.0;
-            rot(n, U_p.data() + p * n, U_p.data() + i * n, cf, sf);
-            rot(n, Vt_p.data() + p, as<isize>(n), Vt_p.data() + i, as<isize>(n), cf, sf);
+            if (u_tag[raw_p] != u_tag[raw_i]) {
+                promote_u(raw_p);
+                promote_u(raw_i);
+            }
+            rot_contig_small(u_len(u_tag[raw_p]), u_ptr[raw_p], u_ptr[raw_i], cf, sf);
+            if (v_tag[raw_p] != v_tag[raw_i]) {
+                promote_v(raw_p);
+                promote_v(raw_i);
+            }
+            rot_contig_small(v_len(v_tag[raw_p]), v_ptr[raw_p], v_ptr[raw_i], cf, sf);
             def_list.push_back(i);
         } else {
             keep_list.push_back(i);
@@ -951,97 +1094,238 @@ bool bdsdc_block_impl(usize n, R* d, R* e, R* U, usize ldu, R* Vt, usize ldvt, A
     }
 
     const usize K = keep_list.size();
-    Array<f64> ds_k(K), zs_k(K), sig_k(K), deltas_k(K * K), zhat_k(K);
+    Array<f64> ds_k(K, scratch.allocator());
+    Array<f64> zs_k(K, scratch.allocator());
     for (usize i = 0; i < K; ++i) {
         ds_k[i] = ds[keep_list[i]];
         zs_k[i] = zs[keep_list[i]];
     }
-    solve_secular_svd_f64(K, ds_k.data(), zs_k.data(), sig_k.data(), deltas_k.data(), zhat_k.data(),
-                          scratch.allocator());
+    Array<R> S_act(K, scratch.allocator());
+    Array<R> UM(K * K, scratch.allocator());
+    Array<R> VM(K * K, scratch.allocator());
+    compute_secular_svd_uvm(K, orgnrm, ds_k.data(), zs_k.data(), S_act.data(), UM.data(), VM.data(),
+                            scratch.allocator());
 
-    Array<R> UM(K * K, R(0), scratch.allocator());
-    Array<R> VMt(K * K, R(0), scratch.allocator());
-    Array<R> S_tot(n, R(0), scratch.allocator());
-    linalg_detail::parallel_for(K, 64, [&](usize jb, usize je) noexcept {
-        for (usize j = jb; j < je; ++j) {
-            f64 unrm_sq = 0.0;
-            f64 vnrm_sq = 1.0; // v_raw[0] = -1.0
-            for (usize i = 0; i < K; ++i) {
-                const f64 uval = zhat_k[i] / (deltas_k[i + j * K] * (ds_k[i] + sig_k[j]));
-                unrm_sq += uval * uval;
-                if (i > 0) {
-                    const f64 vval = ds_k[i] * uval;
-                    vnrm_sq += vval * vval;
-                }
+    // coltyp block-sparse GEMMs for both U (m / n2_rows) and V (m / 1 / n2_cols)
+    R* U_act_out = scratch.alloc_slice<R>(n * K, 64).data();
+    {
+        Array<usize> g0(scratch.allocator());
+        Array<usize> g1(scratch.allocator());
+        Array<usize> g2(scratch.allocator());
+        for (usize r = 0; r < K; ++r) {
+            const u8 t = u_tag[perm[keep_list[r]]];
+            if (t == u8{0}) {
+                g0.push_back(r);
+            } else if (t == u8{1}) {
+                g1.push_back(r);
+            } else {
+                g2.push_back(r);
             }
-            const f64 inv_unrm = 1.0 / keel::sqrt(unrm_sq);
-            const f64 inv_vnrm = 1.0 / keel::sqrt(vnrm_sq);
-            VMt[j + 0 * K] = as<R>(-inv_vnrm);
-            for (usize i = 0; i < K; ++i) {
-                const f64 uval = zhat_k[i] / (deltas_k[i + j * K] * (ds_k[i] + sig_k[j]));
-                UM[i + j * K] = as<R>(uval * inv_unrm);
-                if (i > 0) {
-                    VMt[j + i * K] = as<R>((ds_k[i] * uval) * inv_vnrm);
-                }
+        }
+        const usize K0 = g0.size();
+        if (K0 > 0) {
+            R* U_g0 = scratch.alloc_slice<R>(m * K0, 64).data();
+            R* UM_g0 = scratch.alloc_slice<R>(K0 * K, 64).data();
+            for (usize p = 0; p < K0; ++p) {
+                keel::mem_copy(U_g0 + p * m, u_ptr[perm[keep_list[g0[p]]]], m * sizeof(R));
             }
-            S_tot[j] = as<R>(sig_k[j] * orgnrm);
+            for (usize j = 0; j < K; ++j) {
+                const R* src_col = UM.data() + j * K;
+                R* dst_col = UM_g0 + j * K0;
+                for (usize p = 0; p < K0; ++p) dst_col[p] = src_col[g0[p]];
+            }
+            gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, K, K0, R(1), U_g0, m, UM_g0, K0, R(0),
+                 U_act_out, n);
+        } else {
+            for (usize j = 0; j < K; ++j) keel::mem_set(U_act_out + j * n, 0, m * sizeof(R));
         }
-    });
 
-    Array<R> U_act(n * K, R(0), scratch.allocator());
-    Array<R> Vt_act(K * n, R(0), scratch.allocator());
-    for (usize i = 0; i < K; ++i) {
-        const usize src = keep_list[i];
-        keel::mem_copy(U_act.data() + i * n, U_p.data() + src * n, n * sizeof(R));
-        for (usize c = 0; c < n; ++c) Vt_act[i + c * K] = Vt_p[src + c * n];
-    }
-
-    Array<R> U_unsorted(n * n, R(0), scratch.allocator());
-    Array<R> Vt_unsorted(n * n, R(0), scratch.allocator());
-    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, K, K, R(1), U_act.data(), n, UM.data(), K, R(0),
-         U_unsorted.data(), n);
-    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, K, n, K, R(1), VMt.data(), K, Vt_act.data(), K, R(0),
-         Vt_unsorted.data(), n);
-
-    for (usize t = 0; t < def_list.size(); ++t) {
-        const usize src = def_list[t];
-        S_tot[K + t] = as<R>(ds[src] * orgnrm);
-        keel::mem_copy(U_unsorted.data() + (K + t) * n, U_p.data() + src * n, n * sizeof(R));
-        for (usize c = 0; c < n; ++c) Vt_unsorted[(K + t) + c * n] = Vt_p[src + c * n];
-    }
-
-    // Sort descending
-    Array<usize> ord_desc(n, scratch.allocator());
-    for (usize i = 0; i < n; ++i) ord_desc[i] = i;
-    for (usize i = 0; i + 1 < n; ++i) {
-        usize best = i;
-        for (usize j = i + 1; j < n; ++j) {
-            if (S_tot[ord_desc[j]] > S_tot[ord_desc[best]]) best = j;
+        const usize K1 = g1.size();
+        if (K1 > 0) {
+            R* U_g1 = scratch.alloc_slice<R>(n2_rows * K1, 64).data();
+            R* UM_g1 = scratch.alloc_slice<R>(K1 * K, 64).data();
+            for (usize p = 0; p < K1; ++p) {
+                keel::mem_copy(U_g1 + p * n2_rows, u_ptr[perm[keep_list[g1[p]]]], n2_rows * sizeof(R));
+            }
+            for (usize j = 0; j < K; ++j) {
+                const R* src_col = UM.data() + j * K;
+                R* dst_col = UM_g1 + j * K1;
+                for (usize p = 0; p < K1; ++p) dst_col[p] = src_col[g1[p]];
+            }
+            gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n2_rows, K, K1, R(1), U_g1, n2_rows, UM_g1, K1,
+                 R(0), U_act_out + m, n);
+        } else {
+            for (usize j = 0; j < K; ++j) keel::mem_set(U_act_out + m + j * n, 0, n2_rows * sizeof(R));
         }
-        if (best != i) keel::swap(ord_desc[i], ord_desc[best]);
+
+        const usize K2 = g2.size();
+        if (K2 > 0) {
+            R* U_g2 = scratch.alloc_slice<R>(n * K2, 64).data();
+            R* UM_g2 = scratch.alloc_slice<R>(K2 * K, 64).data();
+            for (usize p = 0; p < K2; ++p) {
+                keel::mem_copy(U_g2 + p * n, u_ptr[perm[keep_list[g2[p]]]], n * sizeof(R));
+            }
+            for (usize j = 0; j < K; ++j) {
+                const R* src_col = UM.data() + j * K;
+                R* dst_col = UM_g2 + j * K2;
+                for (usize p = 0; p < K2; ++p) dst_col[p] = src_col[g2[p]];
+            }
+            gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, K, K2, R(1), U_g2, n, UM_g2, K2, R(1),
+                 U_act_out, n);
+        }
     }
+
+    R* V_act_out = scratch.alloc_slice<R>(n * K, 64).data();
+    {
+        Array<usize> g0(scratch.allocator());
+        Array<usize> g1(scratch.allocator());
+        Array<usize> g2(scratch.allocator());
+        for (usize r = 0; r < K; ++r) {
+            const u8 t = v_tag[perm[keep_list[r]]];
+            if (t == u8{0}) {
+                g0.push_back(r);
+            } else if (t == u8{1}) {
+                g1.push_back(r);
+            } else if (t == u8{2}) {
+                g2.push_back(r);
+            }
+        }
+        const bool has_e_m = (v_tag[perm[keep_list[0]]] == u8{3});
+        for (usize j = 0; j < K; ++j) {
+            V_act_out[m + j * n] = has_e_m ? VM[0 + j * K] : R(0);
+        }
+
+        const usize Kv0 = g0.size();
+        if (Kv0 > 0) {
+            R* V_g0 = scratch.alloc_slice<R>(m * Kv0, 64).data();
+            R* VM_g0 = scratch.alloc_slice<R>(Kv0 * K, 64).data();
+            for (usize p = 0; p < Kv0; ++p) {
+                keel::mem_copy(V_g0 + p * m, v_ptr[perm[keep_list[g0[p]]]], m * sizeof(R));
+            }
+            for (usize j = 0; j < K; ++j) {
+                const R* src_col = VM.data() + j * K;
+                R* dst_col = VM_g0 + j * Kv0;
+                for (usize p = 0; p < Kv0; ++p) dst_col[p] = src_col[g0[p]];
+            }
+            gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, K, Kv0, R(1), V_g0, m, VM_g0, Kv0, R(0),
+                 V_act_out, n);
+        } else {
+            for (usize j = 0; j < K; ++j) keel::mem_set(V_act_out + j * n, 0, m * sizeof(R));
+        }
+
+        if (n2_cols > 0) {
+            const usize Kv1 = g1.size();
+            if (Kv1 > 0) {
+                R* V_g1 = scratch.alloc_slice<R>(n2_cols * Kv1, 64).data();
+                R* VM_g1 = scratch.alloc_slice<R>(Kv1 * K, 64).data();
+                for (usize p = 0; p < Kv1; ++p) {
+                    keel::mem_copy(V_g1 + p * n2_cols, v_ptr[perm[keep_list[g1[p]]]], n2_cols * sizeof(R));
+                }
+                for (usize j = 0; j < K; ++j) {
+                    const R* src_col = VM.data() + j * K;
+                    R* dst_col = VM_g1 + j * Kv1;
+                    for (usize p = 0; p < Kv1; ++p) dst_col[p] = src_col[g1[p]];
+                }
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n2_cols, K, Kv1, R(1), V_g1, n2_cols, VM_g1,
+                     Kv1, R(0), V_act_out + m + 1, n);
+            } else {
+                for (usize j = 0; j < K; ++j) keel::mem_set(V_act_out + m + 1 + j * n, 0, n2_cols * sizeof(R));
+            }
+        }
+
+        const usize Kv2 = g2.size();
+        if (Kv2 > 0) {
+            R* V_g2 = scratch.alloc_slice<R>(n * Kv2, 64).data();
+            R* VM_g2 = scratch.alloc_slice<R>(Kv2 * K, 64).data();
+            for (usize p = 0; p < Kv2; ++p) {
+                keel::mem_copy(V_g2 + p * n, v_ptr[perm[keep_list[g2[p]]]], n * sizeof(R));
+            }
+            for (usize j = 0; j < K; ++j) {
+                const R* src_col = VM.data() + j * K;
+                R* dst_col = VM_g2 + j * Kv2;
+                for (usize p = 0; p < Kv2; ++p) dst_col[p] = src_col[g2[p]];
+            }
+            gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, K, Kv2, R(1), V_g2, n, VM_g2, Kv2, R(1),
+                 V_act_out, n);
+        }
+    }
+
+    // Merge descending active & deflated singular values directly into (U, ldu) and (V, ldv)
+    struct SvdEntry {
+        R val;
+        usize id;
+        bool is_act;
+    };
+    const usize n_def = def_list.size();
+    Array<SvdEntry> def_entries(n_def > 0 ? n_def : 1, scratch.allocator());
+    for (usize t = 0; t < n_def; ++t) {
+        def_entries[t] = SvdEntry{as<R>(ds[def_list[t]] * orgnrm), t, false};
+    }
+    for (usize i = 1; i < n_def; ++i) {
+        const SvdEntry key = def_entries[i];
+        usize j = i;
+        while (j > 0 && def_entries[j - 1].val < key.val) {
+            def_entries[j] = def_entries[j - 1];
+            --j;
+        }
+        def_entries[j] = key;
+    }
+
+    Array<SvdEntry> entries(n, scratch.allocator());
+    {
+        usize pa = K;
+        usize pd = 0;
+        usize out = 0;
+        while (pa > 0 && pd < n_def) {
+            if (S_act[pa - 1] >= def_entries[pd].val) {
+                entries[out++] = SvdEntry{S_act[pa - 1], pa - 1, true};
+                --pa;
+            } else {
+                entries[out++] = def_entries[pd++];
+            }
+        }
+        while (pa > 0) {
+            entries[out++] = SvdEntry{S_act[pa - 1], pa - 1, true};
+            --pa;
+        }
+        while (pd < n_def) {
+            entries[out++] = def_entries[pd++];
+        }
+        for (usize i = 1; i < n; ++i) {
+            const SvdEntry key = entries[i];
+            usize j = i;
+            while (j > 0 && entries[j - 1].val < key.val) {
+                entries[j] = entries[j - 1];
+                --j;
+            }
+            entries[j] = key;
+        }
+    }
+
     for (usize j = 0; j < n; ++j) {
-        const usize src = ord_desc[j];
-        d[j] = S_tot[src];
-        keel::mem_copy(U + j * ldu, U_unsorted.data() + src * n, n * sizeof(R));
-        for (usize c = 0; c < n; ++c) Vt[j + c * ldvt] = Vt_unsorted[src + c * n];
+        d[j] = entries[j].val;
+        if (entries[j].is_act) {
+            keel::mem_copy(U + j * ldu, U_act_out + entries[j].id * n, n * sizeof(R));
+            keel::mem_copy(V + j * ldv, V_act_out + entries[j].id * n, n * sizeof(R));
+        } else {
+            const usize raw = perm[def_list[entries[j].id]];
+            write_u_col(raw, U + j * ldu);
+            write_v_col(raw, V + j * ldv);
+        }
     }
     return true;
 }
 
 template <typename R>
-bool bdsdc_impl(usize n, R* d, R* e, R* U, usize ldu, R* Vt, usize ldvt, Allocator* alloc) noexcept {
+bool bdsdc_impl(usize n, R* d, R* e, R* U, usize ldu, R* V, usize ldv, Allocator* alloc) noexcept {
     if (n == 0) return true;
-    for (usize j = 0; j < n; ++j) {
-        for (usize i = 0; i < n; ++i) {
-            U[i + j * ldu] = (i == j) ? R(1) : R(0);
-            Vt[i + j * ldvt] = (i == j) ? R(1) : R(0);
-        }
-    }
     if (n == 1) {
+        U[0] = R(1);
         if (d[0] < R(0)) {
             d[0] = -d[0];
-            Vt[0] = R(-1);
+            V[0] = R(-1);
+        } else {
+            V[0] = R(1);
         }
         return true;
     }
@@ -1049,24 +1333,47 @@ bool bdsdc_impl(usize n, R* d, R* e, R* U, usize ldu, R* Vt, usize ldvt, Allocat
     R amax = R(0);
     for (usize i = 0; i < n; ++i) amax = linalg_detail::linalg_max(amax, keel::abs(d[i]));
     for (usize i = 0; i + 1 < n; ++i) amax = linalg_detail::linalg_max(amax, keel::abs(e[i]));
-    if (amax == R(0)) return true;
+    if (amax == R(0)) {
+        for (usize j = 0; j < n; ++j) {
+            keel::mem_set(U + j * ldu, 0, n * sizeof(R));
+            keel::mem_set(V + j * ldv, 0, n * sizeof(R));
+            U[j + j * ldu] = R(1);
+            V[j + j * ldv] = R(1);
+        }
+        return true;
+    }
 
     const R tol = R(16) * Limits<R>::kEpsilon * amax;
+    usize first_end = 1;
+    while (first_end < n && keel::abs(e[first_end - 1]) > tol) ++first_end;
+
     ArenaTemp scratch = get_scratch(alloc);
+    if (first_end == n) {
+        return bdsdc_block_impl(n, d, e, U, ldu, V, ldv, scratch.allocator());
+    }
+
+    for (usize j = 0; j < n; ++j) {
+        keel::mem_set(U + j * ldu, 0, n * sizeof(R));
+        keel::mem_set(V + j * ldv, 0, n * sizeof(R));
+        U[j + j * ldu] = R(1);
+        V[j + j * ldv] = R(1);
+    }
 
     usize start = 0;
     while (start < n) {
-        usize end = start + 1;
-        while (end < n && keel::abs(e[end - 1]) > tol) ++end;
+        usize end = (start == 0) ? first_end : (start + 1);
+        if (start > 0) {
+            while (end < n && keel::abs(e[end - 1]) > tol) ++end;
+        }
         const usize bsz = end - start;
         if (bsz == 1) {
             if (d[start] < R(0)) {
                 d[start] = -d[start];
-                Vt[start + start * ldvt] = R(-1);
+                V[start + start * ldv] = R(-1);
             }
         } else {
             if (!bdsdc_block_impl(bsz, d + start, e + start, U + start + start * ldu, ldu,
-                                  Vt + start + start * ldvt, ldvt, scratch.allocator())) {
+                                  V + start + start * ldv, ldv, scratch.allocator())) {
                 return false;
             }
         }
@@ -1082,18 +1389,27 @@ bool bdsdc_impl(usize n, R* d, R* e, R* U, usize ldu, R* Vt, usize ldvt, Allocat
         }
         if (best != i) keel::swap(ord[i], ord[best]);
     }
-    Array<R> d_s(n, scratch.allocator());
-    Array<R> U_s(n * n, scratch.allocator());
-    Array<R> Vt_s(n * n, scratch.allocator());
-    for (usize j = 0; j < n; ++j) {
-        const usize src = ord[j];
-        d_s[j] = d[src];
-        keel::mem_copy(U_s.data() + j * n, U + src * ldu, n * sizeof(R));
-        for (usize c = 0; c < n; ++c) Vt_s[j + c * n] = Vt[src + c * ldvt];
+    bool any_swap = false;
+    for (usize i = 0; i < n; ++i) {
+        if (ord[i] != i) {
+            any_swap = true;
+            break;
+        }
     }
-    keel::mem_copy(d, d_s.data(), n * sizeof(R));
-    copy_rect(n, n, U_s.data(), n, U, ldu);
-    copy_rect(n, n, Vt_s.data(), n, Vt, ldvt);
+    if (any_swap) {
+        Array<R> d_s(n, scratch.allocator());
+        Array<R> U_s(n * n, scratch.allocator());
+        Array<R> V_s(n * n, scratch.allocator());
+        for (usize j = 0; j < n; ++j) {
+            const usize src = ord[j];
+            d_s[j] = d[src];
+            keel::mem_copy(U_s.data() + j * n, U + src * ldu, n * sizeof(R));
+            keel::mem_copy(V_s.data() + j * n, V + src * ldv, n * sizeof(R));
+        }
+        keel::mem_copy(d, d_s.data(), n * sizeof(R));
+        copy_rect(n, n, U_s.data(), n, U, ldu);
+        copy_rect(n, n, V_s.data(), n, V, ldv);
+    }
     return true;
 }
 
@@ -1221,39 +1537,39 @@ bool svd_tall_or_square(SvdJob job, usize m, usize n, T* A, usize lda, RealOf<T>
                 return false;
             }
         } else {
-            Array<R> U_b(n * n, R(0), scratch.allocator());
-            Array<R> Vt_b(n * n, R(0), scratch.allocator());
-            if (!bdsdc_impl(n, S, e.data(), U_b.data(), n, Vt_b.data(), n, scratch.allocator())) return false;
-
             const usize uc = (job == SvdJob::All) ? m : n;
-            for (usize j = 0; j < n; ++j) {
-                for (usize i = 0; i < n; ++i) {
-                    if constexpr (kIsComplex<T>) {
-                        U[i + j * ldu] = T(U_b[i + j * n], R(0));
-                    } else {
-                        U[i + j * ldu] = U_b[i + j * n];
+            if constexpr (!kIsComplex<T>) {
+                if (!bdsdc_impl(n, S, e.data(), U, ldu, V, ldv, scratch.allocator())) return false;
+                if (m > n) {
+                    for (usize j = 0; j < n; ++j) {
+                        keel::mem_set(U + n + j * ldu, 0, (m - n) * sizeof(T));
                     }
                 }
-                for (usize i = n; i < m; ++i) U[i + j * ldu] = zero_val<T>();
-            }
-            if (uc > n) {
-                for (usize j = n; j < uc; ++j) {
-                    for (usize i = 0; i < m; ++i) U[i + j * ldu] = (i == j) ? one_val<T>() : zero_val<T>();
+                if (uc > n) {
+                    for (usize j = n; j < uc; ++j) {
+                        keel::mem_set(U + j * ldu, 0, m * sizeof(T));
+                        U[j + j * ldu] = one_val<T>();
+                    }
+                }
+            } else {
+                Array<R> U_b(n * n, scratch.allocator());
+                Array<R> V_b(n * n, scratch.allocator());
+                if (!bdsdc_impl(n, S, e.data(), U_b.data(), n, V_b.data(), n, scratch.allocator())) return false;
+                for (usize j = 0; j < n; ++j) {
+                    for (usize i = 0; i < n; ++i) U[i + j * ldu] = T(U_b[i + j * n], R(0));
+                    for (usize i = n; i < m; ++i) U[i + j * ldu] = zero_val<T>();
+                    for (usize i = 0; i < n; ++i) V[i + j * ldv] = T(V_b[i + j * n], R(0));
+                }
+                if (uc > n) {
+                    for (usize j = n; j < uc; ++j) {
+                        keel::mem_set(U + j * ldu, 0, m * sizeof(T));
+                        U[j + j * ldu] = one_val<T>();
+                    }
                 }
             }
             qr_multiply(MatrixSide::Left, MatrixTranspose::NoTrans, m, uc, n, A, lda, tauq.data(), U, ldu,
                         scratch.allocator());
 
-            // Lift V = Q_P * V_b = [1, 0; 0, Q_lq] * (Vt_b)^T -> store (Vt_b)^T into V (n x n), then lq_multiply(Left, ConjTrans, n-1, n, n-1, A + 1*lda, lda, taup, V + 1, ldv)!
-            for (usize j = 0; j < n; ++j) {
-                for (usize i = 0; i < n; ++i) {
-                    if constexpr (kIsComplex<T>) {
-                        V[i + j * ldv] = T(Vt_b[j + i * n], R(0));
-                    } else {
-                        V[i + j * ldv] = Vt_b[j + i * n];
-                    }
-                }
-            }
             if (n > 1) {
                 lq_multiply(MatrixSide::Left, MatrixTranspose::ConjTrans, n - 1, n, n - 1, A + lda, lda, taup.data(),
                             V + 1, ldv, scratch.allocator());
