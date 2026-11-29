@@ -2410,16 +2410,346 @@ KEEL_EXPORT_BLAS2_TYPE(ComplexDouble)
 
 #undef KEEL_EXPORT_BLAS2_TYPE
 
+namespace {
+
+template <typename T>
+inline void hwy_gemv(bool ta, bool ca, usize m, usize n, T alpha, const T* A, usize lda, const T* x, isize incx, T beta,
+                     T* y, isize incy) noexcept;
+template <>
+inline void hwy_gemv<f32>(bool ta, bool ca, usize m, usize n, f32 alpha, const f32* A, usize lda, const f32* x,
+                          isize incx, f32 beta, f32* y, isize incy) noexcept {
+    HWY_DYNAMIC_DISPATCH(GemvFloat)(ta, ca, m, n, alpha, A, lda, x, incx, beta, y, incy);
+}
+template <>
+inline void hwy_gemv<f64>(bool ta, bool ca, usize m, usize n, f64 alpha, const f64* A, usize lda, const f64* x,
+                          isize incx, f64 beta, f64* y, isize incy) noexcept {
+    HWY_DYNAMIC_DISPATCH(GemvDouble)(ta, ca, m, n, alpha, A, lda, x, incx, beta, y, incy);
+}
+template <>
+inline void hwy_gemv<c32>(bool ta, bool ca, usize m, usize n, c32 alpha, const c32* A, usize lda, const c32* x,
+                          isize incx, c32 beta, c32* y, isize incy) noexcept {
+    HWY_DYNAMIC_DISPATCH(GemvComplexFloat)(ta, ca, m, n, alpha, A, lda, x, incx, beta, y, incy);
+}
+template <>
+inline void hwy_gemv<c64>(bool ta, bool ca, usize m, usize n, c64 alpha, const c64* A, usize lda, const c64* x,
+                          isize incx, c64 beta, c64* y, isize incy) noexcept {
+    HWY_DYNAMIC_DISPATCH(GemvComplexDouble)(ta, ca, m, n, alpha, A, lda, x, incx, beta, y, incy);
+}
+
+template <typename T>
+inline void hwy_symv_hemv(MatrixUplo uplo, bool ih, bool cs, usize n, T alpha, const T* A, usize lda, const T* x,
+                          isize incx, T beta, T* y, isize incy) noexcept;
+template <>
+inline void hwy_symv_hemv<f32>(MatrixUplo uplo, bool ih, bool cs, usize n, f32 alpha, const f32* A, usize lda,
+                               const f32* x, isize incx, f32 beta, f32* y, isize incy) noexcept {
+    HWY_DYNAMIC_DISPATCH(SymvHemvFloat)(uplo, ih, cs, n, alpha, A, lda, x, incx, beta, y, incy);
+}
+template <>
+inline void hwy_symv_hemv<f64>(MatrixUplo uplo, bool ih, bool cs, usize n, f64 alpha, const f64* A, usize lda,
+                               const f64* x, isize incx, f64 beta, f64* y, isize incy) noexcept {
+    HWY_DYNAMIC_DISPATCH(SymvHemvDouble)(uplo, ih, cs, n, alpha, A, lda, x, incx, beta, y, incy);
+}
+template <>
+inline void hwy_symv_hemv<c32>(MatrixUplo uplo, bool ih, bool cs, usize n, c32 alpha, const c32* A, usize lda,
+                               const c32* x, isize incx, c32 beta, c32* y, isize incy) noexcept {
+    HWY_DYNAMIC_DISPATCH(SymvHemvComplexFloat)(uplo, ih, cs, n, alpha, A, lda, x, incx, beta, y, incy);
+}
+template <>
+inline void hwy_symv_hemv<c64>(MatrixUplo uplo, bool ih, bool cs, usize n, c64 alpha, const c64* A, usize lda,
+                               const c64* x, isize incx, c64 beta, c64* y, isize incy) noexcept {
+    HWY_DYNAMIC_DISPATCH(SymvHemvComplexDouble)(uplo, ih, cs, n, alpha, A, lda, x, incx, beta, y, incy);
+}
+
+template <typename T>
+inline void hwy_ger(bool cx, bool cy, usize m, usize n, T alpha, const T* x, isize incx, const T* y, isize incy, T* A,
+                    usize lda) noexcept;
+template <>
+inline void hwy_ger<f32>(bool cx, bool cy, usize m, usize n, f32 alpha, const f32* x, isize incx, const f32* y,
+                         isize incy, f32* A, usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(GerFloat)(cx, cy, m, n, alpha, x, incx, y, incy, A, lda);
+}
+template <>
+inline void hwy_ger<f64>(bool cx, bool cy, usize m, usize n, f64 alpha, const f64* x, isize incx, const f64* y,
+                         isize incy, f64* A, usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(GerDouble)(cx, cy, m, n, alpha, x, incx, y, incy, A, lda);
+}
+template <>
+inline void hwy_ger<c32>(bool cx, bool cy, usize m, usize n, c32 alpha, const c32* x, isize incx, const c32* y,
+                         isize incy, c32* A, usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(GerComplexFloat)(cx, cy, m, n, alpha, x, incx, y, incy, A, lda);
+}
+template <>
+inline void hwy_ger<c64>(bool cx, bool cy, usize m, usize n, c64 alpha, const c64* x, isize incx, const c64* y,
+                         isize incy, c64* A, usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(GerComplexDouble)(cx, cy, m, n, alpha, x, incx, y, incy, A, lda);
+}
+
+template <typename T>
+inline void hwy_syr_her(MatrixUplo uplo, bool ih, bool cx, usize n, T alpha, const T* x, isize incx, T* A,
+                        usize lda) noexcept;
+template <>
+inline void hwy_syr_her<f32>(MatrixUplo uplo, bool ih, bool cx, usize n, f32 alpha, const f32* x, isize incx, f32* A,
+                             usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(SyrHerFloat)(uplo, ih, cx, n, alpha, x, incx, A, lda);
+}
+template <>
+inline void hwy_syr_her<f64>(MatrixUplo uplo, bool ih, bool cx, usize n, f64 alpha, const f64* x, isize incx, f64* A,
+                             usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(SyrHerDouble)(uplo, ih, cx, n, alpha, x, incx, A, lda);
+}
+template <>
+inline void hwy_syr_her<c32>(MatrixUplo uplo, bool ih, bool cx, usize n, c32 alpha, const c32* x, isize incx, c32* A,
+                             usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(SyrHerComplexFloat)(uplo, ih, cx, n, alpha, x, incx, A, lda);
+}
+template <>
+inline void hwy_syr_her<c64>(MatrixUplo uplo, bool ih, bool cx, usize n, c64 alpha, const c64* x, isize incx, c64* A,
+                             usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(SyrHerComplexDouble)(uplo, ih, cx, n, alpha, x, incx, A, lda);
+}
+
+template <typename T>
+inline void hwy_syr2_her2(MatrixUplo uplo, bool ih, bool cxy, usize n, T alpha, const T* x, isize incx, const T* y,
+                          isize incy, T* A, usize lda) noexcept;
+template <>
+inline void hwy_syr2_her2<f32>(MatrixUplo uplo, bool ih, bool cxy, usize n, f32 alpha, const f32* x, isize incx,
+                               const f32* y, isize incy, f32* A, usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(Syr2Her2Float)(uplo, ih, cxy, n, alpha, x, incx, y, incy, A, lda);
+}
+template <>
+inline void hwy_syr2_her2<f64>(MatrixUplo uplo, bool ih, bool cxy, usize n, f64 alpha, const f64* x, isize incx,
+                               const f64* y, isize incy, f64* A, usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(Syr2Her2Double)(uplo, ih, cxy, n, alpha, x, incx, y, incy, A, lda);
+}
+template <>
+inline void hwy_syr2_her2<c32>(MatrixUplo uplo, bool ih, bool cxy, usize n, c32 alpha, const c32* x, isize incx,
+                               const c32* y, isize incy, c32* A, usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(Syr2Her2ComplexFloat)(uplo, ih, cxy, n, alpha, x, incx, y, incy, A, lda);
+}
+template <>
+inline void hwy_syr2_her2<c64>(MatrixUplo uplo, bool ih, bool cxy, usize n, c64 alpha, const c64* x, isize incx,
+                               const c64* y, isize incy, c64* A, usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(Syr2Her2ComplexDouble)(uplo, ih, cxy, n, alpha, x, incx, y, incy, A, lda);
+}
+
+template <typename T>
+inline const T* gather_host_vec(const T* src, usize n, isize inc, bool do_conj, ArenaTemp& scratch) noexcept {
+    if (n == 0 || (inc == 1 && !do_conj)) return src;
+    T* dst = scratch.alloc_slice<T>(n, 64).data();
+    const isize off = blas2_detail::start_offset(n, inc);
+    for (usize i = 0; i < n; ++i) {
+        dst[i] = blas2_detail::conj_if(src[off + as<isize>(i) * inc], do_conj);
+    }
+    return dst;
+}
+
+template <typename T>
+void gemv_mt(bool ta, bool ca, usize m, usize n, T alpha, const T* A, usize lda, const T* x, isize incx, T beta, T* y,
+             isize incy) noexcept {
+    const usize bytes = linalg_detail::saturating_mul(m, linalg_detail::saturating_mul(n, sizeof(T)));
+    const usize out_dim = ta ? n : m;
+    const usize min_out = ta ? 64 : 128;
+    const u32 raw_max_t = (out_dim >= 32) ? as<u32>(out_dim / 16) : 1u;
+    const u32 max_t = keel::min(raw_max_t, u32{8});
+    const u32 nt = (alpha != T(0) && m > 0 && n > 0 && incy > 0 && out_dim >= min_out && bytes >= 768 * 1024)
+                       ? linalg_detail::effective_threads(bytes, 393216, max_t)
+                       : 1u;
+    if (nt <= 1u) {
+        hwy_gemv(ta, ca, m, n, alpha, A, lda, x, incx, beta, y, incy);
+        return;
+    }
+
+    ArenaTemp scratch = keel::get_scratch(nullptr);
+    const usize xlen = ta ? m : n;
+    const T* xp = gather_host_vec(x, xlen, incx, false, scratch);
+    const usize s_align = (!ta || sizeof(T) == 4) ? 16 : 8;
+
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize beg = 0;
+        usize end = 0;
+        linalg_detail::split_aligned_range(out_dim, tid, actual_nt, s_align, beg, end);
+        if (beg >= end) return;
+        const usize cnt = end - beg;
+        if (!ta) {
+            hwy_gemv(false, ca, cnt, n, alpha, A + beg, lda, xp, 1, beta, y + as<isize>(beg) * incy, incy);
+        } else {
+            hwy_gemv(true, ca, m, cnt, alpha, A + beg * lda, lda, xp, 1, beta, y + as<isize>(beg) * incy, incy);
+        }
+    });
+}
+
+template <typename T>
+void symv_hemv_mt(MatrixUplo uplo, bool ih, bool cs, usize n, T alpha, const T* A, usize lda, const T* x, isize incx,
+                  T beta, T* y, isize incy) noexcept {
+    const usize bytes = linalg_detail::saturating_mul(n, linalg_detail::saturating_mul(n, sizeof(T)));
+    const u32 raw_max_t = (n >= 64) ? as<u32>(n / 32) : 1u;
+    const u32 max_t = keel::min(raw_max_t, u32{8});
+    const u32 nt = (alpha != T(0) && n >= 512 && incy > 0 && bytes >= 1536 * 1024)
+                       ? linalg_detail::effective_threads(bytes / 2, 393216, max_t)
+                       : 1u;
+    if (nt <= 1u) {
+        hwy_symv_hemv(uplo, ih, cs, n, alpha, A, lda, x, incx, beta, y, incy);
+        return;
+    }
+
+    ArenaTemp scratch = keel::get_scratch(nullptr);
+    const T* xp = gather_host_vec(x, n, incx, false, scratch);
+    const bool is_upper = (uplo == MatrixUplo::Upper);
+    const bool conj_lo = ih && cs;
+    const bool conj_tr = ih && !cs;
+
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize i0 = 0;
+        usize i1 = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, 16, i0, i1);
+        if (i0 >= i1) return;
+        const usize nb = i1 - i0;
+        T* y_strip = y + as<isize>(i0) * incy;
+
+        hwy_symv_hemv(uplo, ih, cs, nb, alpha, A + i0 + i0 * lda, lda, xp + i0, 1, beta, y_strip, incy);
+
+        if (i0 > 0) {
+            if (is_upper) {
+                hwy_gemv(true, conj_tr, i0, nb, alpha, A + i0 * lda, lda, xp, 1, T(1), y_strip, incy);
+            } else {
+                hwy_gemv(false, conj_lo, nb, i0, alpha, A + i0, lda, xp, 1, T(1), y_strip, incy);
+            }
+        }
+        if (i1 < n) {
+            const usize rem = n - i1;
+            if (is_upper) {
+                hwy_gemv(false, conj_lo, nb, rem, alpha, A + i0 + i1 * lda, lda, xp + i1, 1, T(1), y_strip, incy);
+            } else {
+                hwy_gemv(true, conj_tr, rem, nb, alpha, A + i1 + i0 * lda, lda, xp + i1, 1, T(1), y_strip, incy);
+            }
+        }
+    });
+}
+
+template <typename T>
+void ger_mt(bool cx, bool cy, usize m, usize n, T alpha, const T* x, isize incx, const T* y, isize incy, T* A,
+            usize lda) noexcept {
+    const usize bytes = linalg_detail::saturating_mul(m, linalg_detail::saturating_mul(n, sizeof(T)));
+    const u32 raw_max_t = (n >= 16) ? as<u32>(n / 8) : 1u;
+    const u32 max_t = keel::min(raw_max_t, u32{6});
+    const u32 nt = (alpha != T(0) && m >= 256 && n >= 256 && bytes >= 1536 * 1024)
+                       ? linalg_detail::effective_threads(bytes, 786432, max_t)
+                       : 1u;
+    if (nt <= 1u) {
+        hwy_ger(cx, cy, m, n, alpha, x, incx, y, incy, A, lda);
+        return;
+    }
+
+    ArenaTemp scratch = keel::get_scratch(nullptr);
+    const T* xp = gather_host_vec(x, m, incx, cx, scratch);
+    const T* yp = gather_host_vec(y, n, incy, cy, scratch);
+
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize j0 = 0;
+        usize j1 = 0;
+        linalg_detail::split_range(n, tid, actual_nt, j0, j1);
+        if (j0 < j1) {
+            hwy_ger(false, false, m, j1 - j0, alpha, xp, 1, yp + j0, 1, A + j0 * lda, lda);
+        }
+    });
+}
+
+template <typename T>
+void syr_her_mt(MatrixUplo uplo, bool ih, bool cx, usize n, T alpha, const T* x, isize incx, T* A,
+                usize lda) noexcept {
+    const usize bytes = linalg_detail::saturating_mul(n, linalg_detail::saturating_mul(n, sizeof(T))) / 2;
+    const u32 raw_max_t = (n >= 32) ? as<u32>(n / 16) : 1u;
+    const u32 max_t = keel::min(raw_max_t, u32{6});
+    const u32 nt = (alpha != T(0) && n >= 512 && bytes >= 1024 * 1024)
+                       ? linalg_detail::effective_threads(bytes, 524288, max_t)
+                       : 1u;
+    if (nt <= 1u) {
+        hwy_syr_her(uplo, ih, cx, n, alpha, x, incx, A, lda);
+        return;
+    }
+
+    ArenaTemp scratch = keel::get_scratch(nullptr);
+    const T* xp = gather_host_vec(x, n, incx, cx, scratch);
+    const bool is_upper = (uplo == MatrixUplo::Upper);
+    constexpr usize kBlk = 64;
+    const usize n_blks = (n + kBlk - 1) / kBlk;
+    keel::Atomic<usize> next_blk{0};
+
+    linalg_detail::parallel_team(nt, [&](u32, u32, linalg_detail::TeamBarrier&) noexcept {
+        for (;;) {
+            const usize b = next_blk.fetch_add(1, keel::MemoryOrder::Relaxed);
+            if (b >= n_blks) break;
+            const usize j0 = b * kBlk;
+            const usize nb = (j0 + kBlk <= n) ? kBlk : (n - j0);
+            const usize j1 = j0 + nb;
+            hwy_syr_her(uplo, ih, false, nb, alpha, xp + j0, 1, A + j0 + j0 * lda, lda);
+            if (is_upper && j0 > 0) {
+                hwy_ger(false, ih, j0, nb, alpha, xp, 1, xp + j0, 1, A + j0 * lda, lda);
+            } else if (!is_upper && j1 < n) {
+                hwy_ger(false, ih, n - j1, nb, alpha, xp + j1, 1, xp + j0, 1, A + j1 + j0 * lda, lda);
+            }
+        }
+    });
+}
+
+template <typename T>
+void syr2_her2_mt(MatrixUplo uplo, bool ih, bool cxy, usize n, T alpha, const T* x, isize incx, const T* y, isize incy,
+                 T* A, usize lda) noexcept {
+    const usize bytes = linalg_detail::saturating_mul(n, linalg_detail::saturating_mul(n, sizeof(T)));
+    const u32 raw_max_t = (n >= 32) ? as<u32>(n / 16) : 1u;
+    const u32 max_t = keel::min(raw_max_t, u32{6});
+    const u32 nt = (alpha != T(0) && n >= 512 && bytes >= 2 * 1024 * 1024)
+                       ? linalg_detail::effective_threads(bytes, 1048576, max_t)
+                       : 1u;
+    if (nt <= 1u) {
+        hwy_syr2_her2(uplo, ih, cxy, n, alpha, x, incx, y, incy, A, lda);
+        return;
+    }
+
+    ArenaTemp scratch = keel::get_scratch(nullptr);
+    const T* xp = gather_host_vec(x, n, incx, cxy, scratch);
+    const T* yp = gather_host_vec(y, n, incy, cxy, scratch);
+    const bool is_upper = (uplo == MatrixUplo::Upper);
+    const T alpha_c = (ComplexScalar<T> && ih) ? blas2_detail::conj_if(alpha, true) : alpha;
+    constexpr usize kBlk = 64;
+    const usize n_blks = (n + kBlk - 1) / kBlk;
+    keel::Atomic<usize> next_blk{0};
+
+    linalg_detail::parallel_team(nt, [&](u32, u32, linalg_detail::TeamBarrier&) noexcept {
+        for (;;) {
+            const usize b = next_blk.fetch_add(1, keel::MemoryOrder::Relaxed);
+            if (b >= n_blks) break;
+            const usize j0 = b * kBlk;
+            const usize nb = (j0 + kBlk <= n) ? kBlk : (n - j0);
+            const usize j1 = j0 + nb;
+            hwy_syr2_her2(uplo, ih, false, nb, alpha, xp + j0, 1, yp + j0, 1, A + j0 + j0 * lda, lda);
+            const usize row_off = is_upper ? 0 : j1;
+            const usize row_len = is_upper ? j0 : (n - j1);
+            if (row_len > 0) {
+                for (usize jj = 0; jj < nb; ++jj) {
+                    const T y_c = blas2_detail::conj_if(yp[j0 + jj], ih);
+                    const T x_c = blas2_detail::conj_if(xp[j0 + jj], ih);
+                    T* col = A + row_off + (j0 + jj) * lda;
+                    axpy(row_len, alpha * y_c, xp + row_off, 1, col, 1);
+                    axpy(row_len, alpha_c * x_c, yp + row_off, 1, col, 1);
+                }
+            }
+        }
+    });
+}
+
+} // namespace
+
 #define KEEL_DEFINE_BLAS2_PUBLIC(T, R, NAME)                                                                           \
     void gemv(usize m, usize n, T alpha, const T* A, usize lda, const T* x, isize incx, T beta, T* y,                  \
               isize incy) noexcept {                                                                                   \
-        HWY_DYNAMIC_DISPATCH(Gemv##NAME)(false, false, m, n, alpha, A, lda, x, incx, beta, y, incy);                   \
+        gemv_mt(false, false, m, n, alpha, A, lda, x, incx, beta, y, incy);                                            \
     }                                                                                                                  \
     void gemv(MatrixTranspose trans, usize m, usize n, T alpha, const T* A, usize lda, const T* x, isize incx, T beta, \
               T* y, isize incy) noexcept {                                                                             \
         bool ta = false, ca = false;                                                                                   \
         blas2_detail::decode_trans(MatrixLayout::ColMajor, trans, ComplexScalar<T>, ta, ca);                           \
-        HWY_DYNAMIC_DISPATCH(Gemv##NAME)(ta, ca, m, n, alpha, A, lda, x, incx, beta, y, incy);                         \
+        gemv_mt(ta, ca, m, n, alpha, A, lda, x, incx, beta, y, incy);                                                  \
     }                                                                                                                  \
     void gemv(MatrixLayout layout, MatrixTranspose trans, usize m, usize n, T alpha, const T* A, usize lda,            \
               const T* x, isize incx, T beta, T* y, isize incy) noexcept {                                             \
@@ -2427,26 +2757,26 @@ KEEL_EXPORT_BLAS2_TYPE(ComplexDouble)
         blas2_detail::decode_trans(layout, trans, ComplexScalar<T>, ta, ca);                                           \
         const usize rm = (layout == MatrixLayout::ColMajor) ? m : n;                                                   \
         const usize rn = (layout == MatrixLayout::ColMajor) ? n : m;                                                   \
-        HWY_DYNAMIC_DISPATCH(Gemv##NAME)(ta, ca, rm, rn, alpha, A, lda, x, incx, beta, y, incy);                       \
+        gemv_mt(ta, ca, rm, rn, alpha, A, lda, x, incx, beta, y, incy);                                                \
     }                                                                                                                  \
     void symv(MatrixUplo uplo, usize n, T alpha, const T* A, usize lda, const T* x, isize incx, T beta, T* y,          \
               isize incy) noexcept {                                                                                   \
-        HWY_DYNAMIC_DISPATCH(SymvHemv##NAME)(uplo, false, false, n, alpha, A, lda, x, incx, beta, y, incy);            \
+        symv_hemv_mt(uplo, false, false, n, alpha, A, lda, x, incx, beta, y, incy);                                    \
     }                                                                                                                  \
     void symv(MatrixLayout layout, MatrixUplo uplo, usize n, T alpha, const T* A, usize lda, const T* x, isize incx,   \
               T beta, T* y, isize incy) noexcept {                                                                     \
         const MatrixUplo eu = (layout == MatrixLayout::ColMajor) ? uplo : blas2_detail::flip_uplo(uplo);               \
-        HWY_DYNAMIC_DISPATCH(SymvHemv##NAME)(eu, false, false, n, alpha, A, lda, x, incx, beta, y, incy);              \
+        symv_hemv_mt(eu, false, false, n, alpha, A, lda, x, incx, beta, y, incy);                                      \
     }                                                                                                                  \
     void hemv(MatrixUplo uplo, usize n, T alpha, const T* A, usize lda, const T* x, isize incx, T beta, T* y,          \
               isize incy) noexcept {                                                                                   \
-        HWY_DYNAMIC_DISPATCH(SymvHemv##NAME)(uplo, ComplexScalar<T>, false, n, alpha, A, lda, x, incx, beta, y, incy); \
+        symv_hemv_mt(uplo, ComplexScalar<T>, false, n, alpha, A, lda, x, incx, beta, y, incy);                         \
     }                                                                                                                  \
     void hemv(MatrixLayout layout, MatrixUplo uplo, usize n, T alpha, const T* A, usize lda, const T* x, isize incx,   \
               T beta, T* y, isize incy) noexcept {                                                                     \
         const bool rm = (layout == MatrixLayout::RowMajor);                                                            \
         const MatrixUplo eu = rm ? blas2_detail::flip_uplo(uplo) : uplo;                                               \
-        HWY_DYNAMIC_DISPATCH(SymvHemv##NAME)(eu, ComplexScalar<T>, rm, n, alpha, A, lda, x, incx, beta, y, incy);      \
+        symv_hemv_mt(eu, ComplexScalar<T>, rm, n, alpha, A, lda, x, incx, beta, y, incy);                              \
     }                                                                                                                  \
     void trmv(MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize n, const T* A, usize lda, T* x,           \
               isize incx) noexcept {                                                                                   \
@@ -2477,14 +2807,14 @@ KEEL_EXPORT_BLAS2_TYPE(ComplexDouble)
         HWY_DYNAMIC_DISPATCH(Trsv##NAME)(eu, ta, ca, diag, n, A, lda, x, incx);                                        \
     }                                                                                                                  \
     void ger(usize m, usize n, T alpha, const T* x, isize incx, const T* y, isize incy, T* A, usize lda) noexcept {    \
-        HWY_DYNAMIC_DISPATCH(Ger##NAME)(false, false, m, n, alpha, x, incx, y, incy, A, lda);                          \
+        ger_mt(false, false, m, n, alpha, x, incx, y, incy, A, lda);                                                   \
     }                                                                                                                  \
     void ger(MatrixLayout layout, usize m, usize n, T alpha, const T* x, isize incx, const T* y, isize incy, T* A,     \
              usize lda) noexcept {                                                                                     \
         if (layout == MatrixLayout::ColMajor) {                                                                        \
-            HWY_DYNAMIC_DISPATCH(Ger##NAME)(false, false, m, n, alpha, x, incx, y, incy, A, lda);                      \
+            ger_mt(false, false, m, n, alpha, x, incx, y, incy, A, lda);                                               \
         } else {                                                                                                       \
-            HWY_DYNAMIC_DISPATCH(Ger##NAME)(false, false, n, m, alpha, y, incy, x, incx, A, lda);                      \
+            ger_mt(false, false, n, m, alpha, y, incy, x, incx, A, lda);                                               \
         }                                                                                                              \
     }                                                                                                                  \
     void geru(usize m, usize n, T alpha, const T* x, isize incx, const T* y, isize incy, T* A, usize lda) noexcept {   \
@@ -2495,51 +2825,50 @@ KEEL_EXPORT_BLAS2_TYPE(ComplexDouble)
         ger(layout, m, n, alpha, x, incx, y, incy, A, lda);                                                            \
     }                                                                                                                  \
     void gerc(usize m, usize n, T alpha, const T* x, isize incx, const T* y, isize incy, T* A, usize lda) noexcept {   \
-        HWY_DYNAMIC_DISPATCH(Ger##NAME)(false, ComplexScalar<T>, m, n, alpha, x, incx, y, incy, A, lda);               \
+        ger_mt(false, ComplexScalar<T>, m, n, alpha, x, incx, y, incy, A, lda);                                        \
     }                                                                                                                  \
     void gerc(MatrixLayout layout, usize m, usize n, T alpha, const T* x, isize incx, const T* y, isize incy, T* A,    \
               usize lda) noexcept {                                                                                    \
         if (layout == MatrixLayout::ColMajor) {                                                                        \
-            HWY_DYNAMIC_DISPATCH(Ger##NAME)(false, ComplexScalar<T>, m, n, alpha, x, incx, y, incy, A, lda);           \
+            ger_mt(false, ComplexScalar<T>, m, n, alpha, x, incx, y, incy, A, lda);                                    \
         } else {                                                                                                       \
-            HWY_DYNAMIC_DISPATCH(Ger##NAME)(ComplexScalar<T>, false, n, m, alpha, y, incy, x, incx, A, lda);           \
+            ger_mt(ComplexScalar<T>, false, n, m, alpha, y, incy, x, incx, A, lda);                                    \
         }                                                                                                              \
     }                                                                                                                  \
     void syr(MatrixUplo uplo, usize n, T alpha, const T* x, isize incx, T* A, usize lda) noexcept {                    \
-        HWY_DYNAMIC_DISPATCH(SyrHer##NAME)(uplo, false, false, n, alpha, x, incx, A, lda);                             \
+        syr_her_mt(uplo, false, false, n, alpha, x, incx, A, lda);                                                     \
     }                                                                                                                  \
     void syr(MatrixLayout layout, MatrixUplo uplo, usize n, T alpha, const T* x, isize incx, T* A, usize lda) noexcept { \
         const MatrixUplo eu = (layout == MatrixLayout::ColMajor) ? uplo : blas2_detail::flip_uplo(uplo);               \
-        HWY_DYNAMIC_DISPATCH(SyrHer##NAME)(eu, false, false, n, alpha, x, incx, A, lda);                               \
+        syr_her_mt(eu, false, false, n, alpha, x, incx, A, lda);                                                       \
     }                                                                                                                  \
     void her(MatrixUplo uplo, usize n, R alpha, const T* x, isize incx, T* A, usize lda) noexcept {                    \
-        HWY_DYNAMIC_DISPATCH(SyrHer##NAME)(uplo, ComplexScalar<T>, false, n, T(alpha), x, incx, A, lda);               \
+        syr_her_mt(uplo, ComplexScalar<T>, false, n, T(alpha), x, incx, A, lda);                                       \
     }                                                                                                                  \
     void her(MatrixLayout layout, MatrixUplo uplo, usize n, R alpha, const T* x, isize incx, T* A, usize lda) noexcept { \
         const bool rm = (layout == MatrixLayout::RowMajor);                                                            \
         const MatrixUplo eu = rm ? blas2_detail::flip_uplo(uplo) : uplo;                                               \
-        HWY_DYNAMIC_DISPATCH(SyrHer##NAME)(eu, ComplexScalar<T>, rm, n, T(alpha), x, incx, A, lda);                    \
+        syr_her_mt(eu, ComplexScalar<T>, rm, n, T(alpha), x, incx, A, lda);                                            \
     }                                                                                                                  \
     void syr2(MatrixUplo uplo, usize n, T alpha, const T* x, isize incx, const T* y, isize incy, T* A,                 \
               usize lda) noexcept {                                                                                    \
-        HWY_DYNAMIC_DISPATCH(Syr2Her2##NAME)(uplo, false, false, n, alpha, x, incx, y, incy, A, lda);                  \
+        syr2_her2_mt(uplo, false, false, n, alpha, x, incx, y, incy, A, lda);                                          \
     }                                                                                                                  \
     void syr2(MatrixLayout layout, MatrixUplo uplo, usize n, T alpha, const T* x, isize incx, const T* y, isize incy,  \
               T* A, usize lda) noexcept {                                                                              \
         const MatrixUplo eu = (layout == MatrixLayout::ColMajor) ? uplo : blas2_detail::flip_uplo(uplo);               \
-        HWY_DYNAMIC_DISPATCH(Syr2Her2##NAME)(eu, false, false, n, alpha, x, incx, y, incy, A, lda);                    \
+        syr2_her2_mt(eu, false, false, n, alpha, x, incx, y, incy, A, lda);                                            \
     }                                                                                                                  \
     void her2(MatrixUplo uplo, usize n, T alpha, const T* x, isize incx, const T* y, isize incy, T* A,                 \
               usize lda) noexcept {                                                                                    \
-        HWY_DYNAMIC_DISPATCH(Syr2Her2##NAME)(uplo, ComplexScalar<T>, false, n, alpha, x, incx, y, incy, A, lda);       \
+        syr2_her2_mt(uplo, ComplexScalar<T>, false, n, alpha, x, incx, y, incy, A, lda);                               \
     }                                                                                                                  \
     void her2(MatrixLayout layout, MatrixUplo uplo, usize n, T alpha, const T* x, isize incx, const T* y, isize incy,  \
               T* A, usize lda) noexcept {                                                                              \
         const bool rm = (layout == MatrixLayout::RowMajor);                                                            \
         const MatrixUplo eu = rm ? blas2_detail::flip_uplo(uplo) : uplo;                                               \
-        HWY_DYNAMIC_DISPATCH(Syr2Her2##NAME)(eu, ComplexScalar<T>, rm, n,                                              \
-                                             blas2_detail::conj_if(alpha, rm && ComplexScalar<T>), x, incx, y, incy,   \
-                                             A, lda);                                                                  \
+        syr2_her2_mt(eu, ComplexScalar<T>, rm, n, blas2_detail::conj_if(alpha, rm && ComplexScalar<T>), x, incx, y,    \
+                     incy, A, lda);                                                                                    \
     }                                                                                                                  \
     void gbmv(MatrixTranspose trans, usize m, usize n, usize kl, usize ku, T alpha, const T* A, usize lda, const T* x, \
               isize incx, T beta, T* y, isize incy) noexcept {                                                         \

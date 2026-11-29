@@ -298,7 +298,7 @@ inline void solve_secular_trid_f64(usize K, f64 rho, const f64* d, const f64* z,
     }
 
     constexpr f64 eps = Limits<f64>::kEpsilon;
-    for (usize j = 0; j < K; ++j) {
+    auto solve_j = [&](usize j) noexcept {
         f64 orig = 0.0;
         f64 lo = 0.0;
         f64 hi = 0.0;
@@ -354,15 +354,9 @@ inline void solve_secular_trid_f64(usize K, f64 rho, const f64* d, const f64* z,
                 const f64 del_L = (d[j] - orig) - tau;     // < 0
                 const f64 del_R = (d[j + 1] - orig) - tau; // > 0
                 const f64 c0 = f - del_L * dpsi - del_R * dphi;
-                const f64 a_q = c0;
-                const f64 b_q = c0 * (del_L + del_R) - (psi * 0.0 + dpsi * (del_L * del_L) + dphi * (del_R * del_R));
-                (void)b_q;
-                // 2-pole model: c0 + C1 / (del_L - dtau) + C2 / (del_R - dtau) = 0 with C1 = dpsi * del_L^2, C2 = dphi * del_R^2
-                // Wait: d/dtau of 1/(del - dtau) = +1/(del - dtau)^2, wait at dtau=0 value is C1/del_L + C2/del_R!
-                // Here c0 = f - C1/del_L - C2/del_R = f - dpsi*del_L - dphi*del_R!
+                const f64 aq = c0;
                 const f64 C1 = dpsi * (del_L * del_L);
                 const f64 C2 = dphi * (del_R * del_R);
-                const f64 aq = a_q;
                 const f64 bq = -aq * (del_L + del_R) - C1 - C2;
                 const f64 cq = f * del_L * del_R;
                 const f64 disc = linalg_detail::linalg_max(0.0, bq * bq - 4.0 * aq * cq);
@@ -393,15 +387,18 @@ inline void solve_secular_trid_f64(usize K, f64 rho, const f64* d, const f64* z,
         for (usize i = 0; i < K; ++i) {
             deltas[i + j * K] = (d[i] - orig) - tau;
         }
-    }
+    };
+    linalg_detail::parallel_for(K, 48, [&](usize jb, usize je) noexcept {
+        for (usize j = jb; j < je; ++j) solve_j(j);
+    });
 
     // Gu-Eisenstat z_hat via log-sum-exp so no intermediate product can overflow/underflow
-    for (usize i = 0; i < K; ++i) {
+    auto calc_zhat_i = [&](usize i) noexcept {
         f64 log_ratio = 0.0;
         const f64 self_term = linalg_detail::linalg_max(0.0, -deltas[i + i * K] / rho);
         if (self_term == 0.0) {
             z_hat[i] = 0.0;
-            continue;
+            return;
         }
         log_ratio += keel::log(self_term);
         for (usize j = 0; j < K; ++j) {
@@ -416,7 +413,10 @@ inline void solve_secular_trid_f64(usize K, f64 rho, const f64* d, const f64* z,
             log_ratio += keel::log(ratio);
         }
         z_hat[i] = (log_ratio <= -1000.0) ? 0.0 : keel::exp(0.5 * log_ratio);
-    }
+    };
+    linalg_detail::parallel_for(K, 64, [&](usize ib, usize ie) noexcept {
+        for (usize i = ib; i < ie; ++i) calc_zhat_i(i);
+    });
 }
 
 // Solves SVD secular equation in f64:
@@ -444,7 +444,7 @@ inline void solve_secular_svd_f64(usize K, const f64* ds, const f64* z, f64* sig
     const f64 znorm = keel::sqrt(znorm2);
     constexpr f64 eps = Limits<f64>::kEpsilon;
 
-    for (usize j = 0; j < K; ++j) {
+    auto solve_j = [&](usize j) noexcept {
         f64 orig = 0.0;
         f64 lo = 0.0;
         f64 hi = 0.0;
@@ -551,13 +551,16 @@ inline void solve_secular_svd_f64(usize K, const f64* ds, const f64* z, f64* sig
         for (usize i = 0; i < K; ++i) {
             deltas[i + j * K] = (ds[i] - orig) - tau;
         }
-    }
+    };
+    linalg_detail::parallel_for(K, 48, [&](usize jb, usize je) noexcept {
+        for (usize j = jb; j < je; ++j) solve_j(j);
+    });
 
-    for (usize i = 0; i < K; ++i) {
+    auto calc_zhat_i = [&](usize i) noexcept {
         const f64 self_term = (-deltas[i + i * K]) * (ds[i] + sigmas[i]);
         if (self_term <= 0.0) {
             z_hat[i] = 0.0;
-            continue;
+            return;
         }
         f64 log_ratio = keel::log(self_term);
         for (usize j = 0; j < K; ++j) {
@@ -572,7 +575,10 @@ inline void solve_secular_svd_f64(usize K, const f64* ds, const f64* z, f64* sig
             log_ratio += keel::log(ratio);
         }
         z_hat[i] = (log_ratio <= -1000.0) ? 0.0 : keel::exp(0.5 * log_ratio);
-    }
+    };
+    linalg_detail::parallel_for(K, 64, [&](usize ib, usize ie) noexcept {
+        for (usize i = ib; i < ie; ++i) calc_zhat_i(i);
+    });
 }
 
 } // namespace keel::linalg::eig_detail

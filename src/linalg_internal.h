@@ -2,31 +2,134 @@
 
 #include "keel/atomic.h"
 #include "keel/core.h"
+#include "keel/function_ref.h"
 #include "keel/linalg.h"
-
-#if defined(KEEL_LINALG_WITH_THREADS)
-#include "keel/thread_pool.h"
-#endif
 
 namespace keel::linalg::linalg_detail {
 
+inline constexpr u32 kMaxTeamThreads = 64u;
+
 inline keel::Atomic<usize> g_last_gemm_threads_used{0};
-inline keel::Atomic<u32> g_configured_threads{1u};
+inline keel::Atomic<u32> g_configured_threads{0u};
+
+inline void cpu_pause() noexcept {
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+    __builtin_ia32_pause();
+#elif (defined(__clang__) || defined(__GNUC__)) && (defined(__x86_64__) || defined(__i386__))
+    __builtin_ia32_pause();
+#elif (defined(__clang__) || defined(__GNUC__)) && defined(__aarch64__)
+    __asm__ __volatile__("yield" ::: "memory");
+#elif (defined(__clang__) || defined(__GNUC__))
+    __asm__ __volatile__("" ::: "memory");
+#endif
+}
+
+void team_yield() noexcept;
+
+struct alignas(64) TeamBarrier {
+    keel::Atomic<u32> arrived{0u};
+    alignas(64) keel::Atomic<u32> sense{0u};
+    u32 total = 1u;
+
+    explicit TeamBarrier(u32 n = 1u) noexcept : total((n > 0u) ? n : 1u) {}
+
+    void wait(u32& local_sense) noexcept {
+        if (total <= 1u) return;
+        const u32 next = local_sense ^ 1u;
+        local_sense = next;
+        if (arrived.fetch_add(1u, keel::MemoryOrder::AcqRel) + 1u == total) {
+            arrived.store(0u, keel::MemoryOrder::Relaxed);
+            sense.store(next, keel::MemoryOrder::Release);
+            return;
+        }
+        u32 spins = 0u;
+        while (sense.load(keel::MemoryOrder::Acquire) != next) {
+            cpu_pause();
+            if (++spins >= 16384u) {
+                spins = 0u;
+                team_yield();
+            }
+        }
+    }
+};
+
+[[nodiscard]] bool in_parallel_team() noexcept;
+
+void parallel_team(u32 num_threads, keel::FunctionRef<void(u32 tid, u32 nthreads, TeamBarrier& barrier)> fn) noexcept;
+
+inline void split_range(usize total, u32 idx, u32 parts, usize& beg, usize& end) noexcept {
+    if (parts == 0u || idx >= parts || total == 0) {
+        beg = 0;
+        end = 0;
+        return;
+    }
+    const usize p = as<usize>(parts);
+    const usize i = as<usize>(idx);
+    const usize base = total / p;
+    const usize rem = total % p;
+    beg = i * base + ((i < rem) ? i : rem);
+    end = beg + base + ((i < rem) ? 1 : 0);
+}
+
+inline void split_aligned_range(usize total, u32 idx, u32 parts, usize align, usize& beg, usize& end) noexcept {
+    if (align <= 1) {
+        split_range(total, idx, parts, beg, end);
+        return;
+    }
+    const usize chunks = (total + align - 1) / align;
+    usize cbeg = 0;
+    usize cend = 0;
+    split_range(chunks, idx, parts, cbeg, cend);
+    beg = cbeg * align;
+    end = cend * align;
+    if (beg > total) beg = total;
+    if (end > total) end = total;
+}
+
+[[nodiscard]] inline u32 effective_threads(usize work_units, usize min_units_per_thread, u32 max_cap = 0u) noexcept {
+#if defined(KEEL_LINALG_WITH_THREADS)
+    const u32 cfg = g_configured_threads.load(keel::MemoryOrder::Relaxed);
+    if (cfg == 1u) return 1u;
+    if (min_units_per_thread > 0 && work_units < 2 * min_units_per_thread) return 1u;
+    if (in_parallel_team()) return 1u;
+
+    u32 avail = (cfg == 0u) ? get_num_threads() : cfg;
+    if (avail <= 1u) return 1u;
+    if (avail > kMaxTeamThreads) avail = kMaxTeamThreads;
+    if (max_cap > 0u && max_cap < avail) avail = max_cap;
+    if (min_units_per_thread > 0) {
+        const usize by_work = work_units / min_units_per_thread;
+        if (by_work < as<usize>(avail)) {
+            avail = as<u32>(by_work);
+        }
+    }
+    return (avail > 1u) ? avail : 1u;
+#else
+    (void)work_units;
+    (void)min_units_per_thread;
+    (void)max_cap;
+    return 1u;
+#endif
+}
 
 template <typename F>
-inline void parallel_for(usize n, usize threshold, F&& fn, u32 max_workers = 0) {
+inline void parallel_for(usize n, usize threshold, F&& fn, u32 max_workers = 0u) {
 #if defined(KEEL_LINALG_WITH_THREADS)
     if (n == 0) return;
-    const u32 cfg = g_configured_threads.load(keel::MemoryOrder::Relaxed);
-    if (cfg == 1u) {
+    const usize eff_thresh = (threshold > 0) ? threshold : 1;
+    const u32 nt = effective_threads(n, eff_thresh, max_workers);
+    if (nt <= 1u) {
         fn(as<usize>(0), n);
         return;
     }
-    u32 eff = cfg;
-    if (max_workers > 0u) {
-        eff = (cfg == 0u || max_workers < cfg) ? max_workers : cfg;
-    }
-    keel::parallel_for(n, threshold, keel::forward<F>(fn), eff);
+    parallel_team(nt, [&](u32 tid, u32 actual_nt, TeamBarrier& /*barrier*/) noexcept {
+        usize beg = 0;
+        usize end = 0;
+        split_range(n, tid, actual_nt, beg, end);
+        if (beg < end) {
+            fn(beg, end);
+        }
+    });
 #else
     (void)threshold;
     (void)max_workers;
@@ -34,6 +137,55 @@ inline void parallel_for(usize n, usize threshold, F&& fn, u32 max_workers = 0) 
         fn(as<usize>(0), n);
     }
 #endif
+}
+
+template <typename T>
+[[nodiscard]] inline usize scalar_ops_weight() noexcept {
+    if constexpr (ComplexScalar<T>) {
+        return (sizeof(RealOf<T>) == 4) ? 4 : 8;
+    } else {
+        return (sizeof(T) == 4) ? 1 : 2;
+    }
+}
+
+[[nodiscard]] inline usize saturating_mul(usize a, usize b) noexcept {
+    if (a == 0 || b == 0) return 0;
+    const usize max_val = keel::Limits<usize>::kMax;
+    if (a > max_val / b) return max_val;
+    return a * b;
+}
+
+template <typename T>
+[[nodiscard]] inline usize gemm_work_units(usize m, usize n, usize k) noexcept {
+    return saturating_mul(scalar_ops_weight<T>(), saturating_mul(m, saturating_mul(n, k)));
+}
+
+inline void choose_2d_grid(u32 max_threads, usize m_tiles, usize n_tiles, usize m, usize n,
+                           u32& tm, u32& tn) noexcept {
+    tm = 1u;
+    tn = 1u;
+    if (max_threads <= 1u || m_tiles == 0 || n_tiles == 0) return;
+
+    u32 best_prod = 1u;
+    usize best_imbalance = keel::Limits<usize>::kMax;
+    const u32 max_tm = (m_tiles < as<usize>(max_threads)) ? as<u32>(m_tiles) : max_threads;
+    const u32 max_tn = (n_tiles < as<usize>(max_threads)) ? as<u32>(n_tiles) : max_threads;
+
+    for (u32 ctm = 1u; ctm <= max_tm; ++ctm) {
+        u32 ctn = max_threads / ctm;
+        if (ctn > max_tn) ctn = max_tn;
+        if (ctn == 0u) continue;
+        const u32 prod = ctm * ctn;
+        const usize wm = m / as<usize>(ctm);
+        const usize wn = n / as<usize>(ctn);
+        const usize imb = (wm >= wn) ? (wm - wn) : (wn - wm);
+        if (prod > best_prod || (prod == best_prod && imb < best_imbalance)) {
+            best_prod = prod;
+            best_imbalance = imb;
+            tm = ctm;
+            tn = ctn;
+        }
+    }
 }
 
 template <typename T>

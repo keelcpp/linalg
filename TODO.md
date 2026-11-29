@@ -77,10 +77,10 @@
 - [x] **Матричные функции на 4 типах:** расширить `expm`, `logm`, `sqrtm`, `funm`, `expmv`, `sylvester` (вкл. нативный вещественный Bartels–Stewart) и `gsvd` на `f32, f64, c32, c64`.
 
 ## Этап 8. Финальный (при необходимости): многопоточность поверх готовых `1T`-ядер
-- [ ] Вернуть `get_num_threads()` к авто-настройке по физическим ядрам; реализовать `set_num_threads`.
-- [ ] Внедрить 2D BLIS-параллелизм в `GEMM`/`SYRK`/`TRSM` (однократная параллельная упаковка `B_pack`, распределение `(ic, jr)`, кап по физическим ядрам, калибровка порогов FLOPs).
-- [ ] Добавить параллелизм в крупные `BLAS-2` и поддеревья Divide-and-Conquer (`stedc`, `bdsdc`).
-- [ ] Провести финальное сравнение `keel MT` vs `OpenBLAS MT` на сетке размеров.
+- [x] Вернуть `get_num_threads()` к авто-настройке по физическим ядрам; реализовать `set_num_threads`.
+- [x] Внедрить 2D BLIS-параллелизм в `GEMM`/`SYRK`/`TRSM` (однократная параллельная упаковка `B_pack`, распределение `(ic, jr)`, кап по физическим ядрам, калибровка порогов FLOPs).
+- [x] Добавить параллелизм в крупные `BLAS-2` и поддеревья Divide-and-Conquer (`stedc`, `bdsdc`).
+- [x] Провести финальное сравнение `keel MT` vs `OpenBLAS MT` на сетке размеров.
 
 ---
 
@@ -162,6 +162,28 @@
 | `dgges` / `zgges` | 256 | — | 163.690 / 527.346 ms | 129.540 / 342.399 ms | 79.1% / 64.9% |
 | `sylvester` (`f64`) / `expm_f64` | 128 / 256 | — | 13.822 ms / 4.918 ms | 13.130 ms / — | 95.0% / — |
 
+## Сводка замеров производительности (`MT`, 12 физических ядер Ryzen 9 5900X)
+
+| Операция | Размер $N$ | `OpenBLAS MT` | `keel MT` | Отношение к `OpenBLAS MT` |
+|---|---:|---:|---:|---:|
+| `dgemm` (`f64`) | 1024 / 2048 | 303.9 / 418.9 GF/s (7.065 / 41.012 ms) | 269.3 / 412.0 GF/s (7.973 / 41.695 ms) | 88.6% / **98.4%** |
+| `sgemm` (`f32`) | 2048 | 1035.8 GF/s (16.586 ms) | 650.5 GF/s (26.410 ms) | 62.8% |
+| `cgemm` (`c32`) | 2048 | 1243.7 GF/s (55.253 ms) | 1080.8 GF/s (63.585 ms) | **86.9%** |
+| `zgemm` (`c64`) | 2048 | 465.7 GF/s (147.574 ms) | 459.5 GF/s (149.559 ms) | **98.7%** |
+| `dtrsm` (`f64`) | 1024 / 2048 | 274.7 / 186.1 GF/s | 252.4 / 256.1 GF/s | 91.9% / **137.6%** |
+| `ztrmm` (`c64`) | 1024 | 182.8 GF/s (23.490 ms) | 195.6 GF/s (21.962 ms) | **107.0%** |
+| `ssyrk` / `dsyrk` | 1024 / 2048 | 516.2 / 381.0 GF/s | 399.4 / 248.1 GF/s | 77.4% / 65.1% |
+| `dsymm` (`f64`) | 512 / 1024 | 251.7 / 308.0 GF/s | 206.9 / 212.9 GF/s | 82.2% / 69.1% |
+| `dgemmt` (`f64`) | 512 / 1024 | 19.3 / 24.1 GF/s (6.939 / 44.540 ms) | 145.0 / 187.5 GF/s (0.926 / 5.728 ms) | **749.5%** / **777.6%** |
+| `zhemv` (`c64`) | 1024 | 89.9 GF/s (0.093 ms) | 117.6 GF/s (0.071 ms) | **130.7%** |
+| `la_solve(LU)` | 512 / 1024 | 36.3 / 46.9 GF/s | 41.7 / 78.6 GF/s | **114.8%** / **167.4%** |
+| `dgetrf` / `dpotrf(L)` | 2048 | 182.5 / 167.7 GF/s | 139.9 / 125.1 GF/s | 76.6% / 74.6% |
+| `dgeqrf` (`f64`) | 2048 | 81.2 GF/s (141.128 ms) | 99.5 GF/s (115.082 ms) | **122.6%** |
+| `dormqr(L,T)` / `dgeqp3` | 1024 | 68.5 / 33.6 GF/s | 81.0 / 36.5 GF/s | **118.2%** / **108.6%** |
+| `dgesdd` | 512 / 1024 | 52.877 / 249.235 ms | 50.510 / 257.460 ms | **104.7%** / **96.8%** |
+| `dsyevd` | 512 / 1024 | 16.335 / 76.869 ms | 22.128 / 104.453 ms | 73.8% / 73.6% |
+| `dgehrd` | 512 | 24.6 GF/s (18.222 ms) | 34.4 GF/s (13.012 ms) | **140.0%** |
+
 ---
 
 ## Журнал этапов (Handoff Log)
@@ -207,8 +229,14 @@
   - Реализация оформлена в [`src/qr_internal.h`](src/qr_internal.h), [`src/qr_lq.cpp`](src/qr_lq.cpp) и [`src/lstsq.cpp`](src/lstsq.cpp) поверх BLAS-3 `gemm`/`trmm` (компактный WY `larft`/`larfb`), с без-вычитательной оценкой малого сингулярного числа в `laic1_step` и кэш-дружественным однопроходным обновлением строки `GEMV` + выборочным пересчётом норм в `qr_pivoted_factor`.
   - Дополнены [`tests/test_linalg.cpp`](tests/test_linalg.cpp) (`test_stage6_qr_lstsq_full`), [`tests/verify_reference.py`](tests/verify_reference.py) (**98/98 PASS**) и [`benchmarks/bench_vs_openblas.cpp`](benchmarks/bench_vs_openblas.cpp). Все три сборки (`Release`, `NO_EXCEPTIONS_RTTI=ON`, `WITH_HIGHWAY=OFF`) прошли `ctest` **3/3**.
   - В `1T` против OpenBLAS на `N=1024`: `sgeqrf` **127.4%** (`85.0 GF/s`), `dgeqrf` **121.8%** (`43.4 GF/s`), `zgeqrf` **98.6%** (`51.8 GF/s`), `dorgqr` **114.5%**, `zungqr` **113.1%**, `dormqr(L,T)` **134.9%**, `dgelqf` **99.4%**, `zgelqf` **95.5%**, `dgeqp3` **118.6%**, `zgeqp3` **104.6%**, а также `qr_householder(256)` **122.7%** (`1.447 ms` против `11.25 ms` baseline), `dgels(512)` **102.9%**, `zgels(256)` **123.2%** и `dgelsy(512)` **121.4%**.
-- **2026-11-29 (Этап 7 выполнен):**
+- **2026-11-29 (Этап 7 выполнен, коммит `66ec42c`):**
   - В [`include/keel/linalg/lapack_eigen.h`](include/keel/linalg/lapack_eigen.h), [`include/keel/linalg/lapack_decomp.h`](include/keel/linalg/lapack_decomp.h) и [`include/keel/linalg/matfun.h`](include/keel/linalg/matfun.h) обобщён на `f32, f64, c32, c64` и добавлен полный спектральный и функциональный API Этапа 7: `SvdJob` (`None`/`Thin`/`All`), `svd` / `svd_values` / `svd_thin` / `svd_full` / `svd_truncated` / `pinv` / `matrix_rank` / `matrix_cond` / `null_space` / `orth` / `subspace_angles`, `EigJob` / `EigRange`, `eig_sym` / `eig_herm` / `eig_sym_select` / `eig_herm_select` / `eig_herm_generalized` (типы 1/2/3), `hessenberg_factor` / `hessenberg_generate`, `schur_real` / `schur_complex` / `schur_reorder_real` / `schur_reorder_complex` / `rsf2csf`, `eig_general` (`geev`), `qz_real` / `qz_complex` / `qz_reorder_real` / `qz_reorder_complex` / `qz_eigenvectors_real` / `qz_eigenvectors_complex`, `gsvd`, `expm` / `logm` / `sqrtm` / `funm` / `expmv` / `sylvester`, а также `lsqnonneg` (`f32`/`f64`).
   - Реализация оформлена в [`src/svd.cpp`](src/svd.cpp), [`src/eig_sym.cpp`](src/eig_sym.cpp), [`src/eig_schur.cpp`](src/eig_schur.cpp), [`src/qz.cpp`](src/qz.cpp), [`src/matrix_functions.cpp`](src/matrix_functions.cpp), [`src/special_solvers.cpp`](src/special_solvers.cpp), [`src/eigen_internal.h`](src/eigen_internal.h) и [`src/lstsq.cpp`](src/lstsq.cpp): QR/LQ-сжатие вытянутых матриц + блочная бидиагонализация (`labrd`) + Divide-and-Conquer (`bdsdc`/`bdsqr`) + быстрый путь Якоби (`n <= 32 && m <= 64`), блочная тридиагонализация (`latrd` + `syr2k`/`her2k`) + `stedc`/`sterf`/`stebz`+`stein`, блочный Хессенберг (`lahr2`) + Multi-Shift QR с Aggressive Early Deflation (`laqr0`) + блочный `trevc3`, вещественный и комплексный `QZ` с перестановками, вещественный и комплексный Sylvester (Bartels–Stewart), Паде `[13/13]`/`[7/7]` `expm`, inverse scaling & squaring `logm`, Björck–Hammarling `sqrtm`, Парлетт `funm`, Крылов `expmv` и GSVD Пейджа–Саундерса.
   - Расширены [`tests/test_linalg.cpp`](tests/test_linalg.cpp) (`test_stage7_eigen_svd_matfun_full`, `test_stage7_common_type`, `test_stage7_real_complex_pairs`), [`tests/verify_reference.py`](tests/verify_reference.py) (**111/111 PASS**) и [`benchmarks/bench_vs_openblas.cpp`](benchmarks/bench_vs_openblas.cpp). Все три сборки (`Release`, `NO_EXCEPTIONS_RTTI=ON`, `WITH_HIGHWAY=OFF`) прошли `ctest` **3/3**.
   - В `1T` против OpenBLAS и Stage 0 baseline: `dsyevd(256)` **83.5%** (`4.917 ms`, ~7.3x быстрее `35.97 ms` baseline), `zheevd(256/512)` **123.2% / 131.9%**, `dgesdd(256/512)` **84.6% / 92.5%** (`9.831 ms` на `256`, ~17.6x быстрее `173.21 ms` baseline), `zgesdd(256/512)` **92.0% / 90.0%**, `dgehrd(256/512)` **113.5% / 112.5%** (`30.8 / 30.9 GF/s`), `dgees(128)` **102.0%**, `zgees(128)` **151.9%**, `dgeev(128)` **100.5%**, `zgges(128)` **139.7%**, `sylvester(128)` **95.0%**. Следующий шаг — **Этап 8 (Финальный: многопоточность поверх готовых `1T`-ядер)**.
+- **2026-11-29 (Этап 8 выполнен — все этапы 0–8 завершены):**
+  - В [`include/keel/linalg/types.h`](include/keel/linalg/types.h), [`src/linalg_internal.h`](src/linalg_internal.h) и [`src/blas_common.cpp`](src/blas_common.cpp) возвращена авто-настройка `get_num_threads()` по физическим ядрам (`0u` по умолчанию -> `12` физических ядер на Ryzen 9 5900X 12C/24T по `/proc/cpuinfo` и `thread_siblings_list`), сохранена `set_num_threads(u32)` и реализован пул `LinalgTeamPool` с `TeamBarrier` и окном warm-spin 2 мс + `try_lock` fallback при одновременных внешних потоках.
+  - В [`src/blas3_microkernels_inl.h`](src/blas3_microkernels_inl.h), [`src/blas3_highway.cpp`](src/blas3_highway.cpp), [`src/trsm_syrk_highway.cpp`](src/trsm_syrk_highway.cpp), [`src/blas3_layout_inl.h`](src/blas3_layout_inl.h), [`src/blas3_portable.cpp`](src/blas3_portable.cpp) и [`src/trsm_syrk_portable.cpp`](src/trsm_syrk_portable.cpp) внедрён 2D BLIS-параллелизм с совместной упаковкой `A_pack`/`B_pack`, выровненным `nc_step` при малом хвосте, раздельными `HWY_NOINLINE` `*Single`/`*MtWorker` путями и SROA-исправлением микроядер (`j < kNr`), полностью исключившим деградацию `1T` (`dgemm(256)` = `65.3 GF/s`, `sgemm(512)` = `134.3 GF/s`, `dsymm(512)` = `65.4 GF/s`).
+  - В [`src/blas2_highway.cpp`](src/blas2_highway.cpp), [`src/eigen_internal.h`](src/eigen_internal.h), [`src/eig_sym.cpp`](src/eig_sym.cpp) и [`src/svd.cpp`](src/svd.cpp) добавлен параллелизм для крупных BLAS-2 (`gemv`, `symv`/`hemv`, `ger`, `syr`/`her`, `syr2`/`her2` с по-столбцовым L1-обновлением `axpy`) и секулярных решателей / верхних поддеревьев Divide-and-Conquer (`stedc`, `bdsdc`) с откалиброванными порогами FLOPs и байт.
+  - Расширены [`tests/test_linalg.cpp`](tests/test_linalg.cpp) (`test_stage8_multithreading`) и [`benchmarks/bench_vs_openblas.cpp`](benchmarks/bench_vs_openblas.cpp) (`run_mt_large_bench` для `N = 2048`/`1024`). Пройдены все 4 конфигурации `ctest` (`build`, `build-noexc`, `build-portable`, `build-nothreads` — **3/3 PASSED** в каждой) и эталонная проверка SciPy/NumPy (**111/111 PASS**).
+  - В `MT` (`12` ядер) против `OpenBLAS MT`: `dgemm(2048)` **412.0 GF/s** (**98.4%**), `zgemm(2048)` **459.5 GF/s** (**98.7%**), `cgemm(2048)` **1080.8 GF/s** (**86.9%**), `sgemm(2048)` **650.5 GF/s**, `dtrsm(2048)` **256.1 GF/s** (**137.6%**), `dgemmt(1024)` **187.5 GF/s** (**777.6%**), `ztrmm(1024)` **107.0%**, `zhemv(1024)` **130.7%**, `la_solve(1024)` **167.4%**, `dgeqrf(2048)` **122.6%**, `dgehrd(512)` **140.0%**, `dgesdd(512/1024)` **104.7% / 96.8%**.

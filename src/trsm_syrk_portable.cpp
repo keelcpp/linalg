@@ -372,6 +372,28 @@ void trsm_portable(MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, Matr
 #define KEEL_DEFINE_BLAS3_PORTABLE_SET(T, R)                                                                           \
     void trsm(MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize m, usize n, T alpha,     \
               const T* A, usize lda, T* B, usize ldb) noexcept {                                                       \
+        const usize tdim = (side == MatrixSide::Left) ? m : n;                                                         \
+        const usize odim = (side == MatrixSide::Left) ? n : m;                                                         \
+        const usize work = linalg_detail::gemm_work_units<T>(tdim, tdim, odim) / 2;                                    \
+        const u32 max_t = (odim >= 32) ? as<u32>(odim / 16) : 1u;                                                      \
+        const u32 nt = (odim >= 32) ? linalg_detail::effective_threads(work, 4500000, max_t) : 1u;                      \
+        if (nt > 1u && alpha != T(0)) {                                                                                \
+            const usize calign = (side == MatrixSide::Left) ? 8 : 16;                                                  \
+            linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {       \
+                usize beg = 0;                                                                                         \
+                usize end = 0;                                                                                         \
+                linalg_detail::split_aligned_range(odim, tid, actual_nt, calign, beg, end);                            \
+                if (beg < end) {                                                                                       \
+                    const usize cnt = end - beg;                                                                       \
+                    if (side == MatrixSide::Left) {                                                                    \
+                        trsm_portable(side, uplo, trans, diag, m, cnt, alpha, A, lda, B + beg * ldb, ldb);             \
+                    } else {                                                                                           \
+                        trsm_portable(side, uplo, trans, diag, cnt, n, alpha, A, lda, B + beg, ldb);                   \
+                    }                                                                                                  \
+                }                                                                                                      \
+            });                                                                                                        \
+            return;                                                                                                    \
+        }                                                                                                              \
         trsm_portable(side, uplo, trans, diag, m, n, alpha, A, lda, B, ldb);                                           \
     }                                                                                                                  \
     void trsm(MatrixLayout layout, MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize m,  \
@@ -385,6 +407,28 @@ void trsm_portable(MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, Matr
     }                                                                                                                  \
     void trmm(MatrixSide side, MatrixUplo uplo, MatrixTranspose transa, MatrixDiag diag, usize m, usize n, T alpha,    \
               const T* A, usize lda, T* B, usize ldb) noexcept {                                                       \
+        const usize tdim = (side == MatrixSide::Left) ? m : n;                                                         \
+        const usize odim = (side == MatrixSide::Left) ? n : m;                                                         \
+        const usize work = linalg_detail::gemm_work_units<T>(tdim, tdim, odim) / 2;                                    \
+        const u32 max_t = (odim >= 32) ? as<u32>(odim / 16) : 1u;                                                      \
+        const u32 nt = (odim >= 32) ? linalg_detail::effective_threads(work, 4500000, max_t) : 1u;                      \
+        if (nt > 1u && alpha != T(0)) {                                                                                \
+            const usize calign = (side == MatrixSide::Left) ? 8 : 16;                                                  \
+            linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {       \
+                usize beg = 0;                                                                                         \
+                usize end = 0;                                                                                         \
+                linalg_detail::split_aligned_range(odim, tid, actual_nt, calign, beg, end);                            \
+                if (beg < end) {                                                                                       \
+                    const usize cnt = end - beg;                                                                       \
+                    if (side == MatrixSide::Left) {                                                                    \
+                        trmm_portable(side, uplo, transa, diag, m, cnt, alpha, A, lda, B + beg * ldb, ldb);            \
+                    } else {                                                                                           \
+                        trmm_portable(side, uplo, transa, diag, cnt, n, alpha, A, lda, B + beg, ldb);                  \
+                    }                                                                                                  \
+                }                                                                                                      \
+            });                                                                                                        \
+            return;                                                                                                    \
+        }                                                                                                              \
         trmm_portable(side, uplo, transa, diag, m, n, alpha, A, lda, B, ldb);                                          \
     }                                                                                                                  \
     void trmm(MatrixLayout layout, MatrixSide side, MatrixUplo uplo, MatrixTranspose transa, MatrixDiag diag, usize m, \

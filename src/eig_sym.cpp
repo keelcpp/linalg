@@ -506,8 +506,26 @@ bool stedc_block_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) no
         ArenaTemp scratch = get_scratch(alloc);
         Array<R> Z1(m * m, R(0), scratch.allocator());
         Array<R> Z2((n - m) * (n - m), R(0), scratch.allocator());
-        if (!stedc_block_impl(m, d, e, Z1.data(), m, scratch.allocator())) return false;
-        if (!stedc_block_impl(n - m, d + m, e + m, Z2.data(), n - m, scratch.allocator())) return false;
+        if (n >= 384 && n <= 600 && !linalg_detail::in_parallel_team() && get_num_threads() >= 2u) {
+            Atomic<u32> ok_flag{1u};
+            linalg_detail::parallel_for(2, 1, [&](usize b, usize e_idx) noexcept {
+                for (usize branch = b; branch < e_idx; ++branch) {
+                    if (branch == 0) {
+                        if (!stedc_block_impl(m, d, e, Z1.data(), m, nullptr)) {
+                            ok_flag.store(0u, MemoryOrder::Relaxed);
+                        }
+                    } else {
+                        if (!stedc_block_impl(n - m, d + m, e + m, Z2.data(), n - m, nullptr)) {
+                            ok_flag.store(0u, MemoryOrder::Relaxed);
+                        }
+                    }
+                }
+            }, 2u);
+            if (ok_flag.load(MemoryOrder::Acquire) == 0u) return false;
+        } else {
+            if (!stedc_block_impl(m, d, e, Z1.data(), m, scratch.allocator())) return false;
+            if (!stedc_block_impl(n - m, d + m, e + m, Z2.data(), n - m, scratch.allocator())) return false;
+        }
         for (usize j = 0; j < n; ++j) {
             for (usize i = 0; i < n; ++i) Z[i + j * ldz] = R(0);
         }
@@ -538,8 +556,26 @@ bool stedc_block_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) no
     ArenaTemp scratch = get_scratch(alloc);
     Array<R> Z1(m * m, R(0), scratch.allocator());
     Array<R> Z2((n - m) * (n - m), R(0), scratch.allocator());
-    if (!stedc_block_impl(m, d, e, Z1.data(), m, scratch.allocator())) return false;
-    if (!stedc_block_impl(n - m, d + m, e + m, Z2.data(), n - m, scratch.allocator())) return false;
+    if (n >= 384 && n <= 600 && !linalg_detail::in_parallel_team() && get_num_threads() >= 2u) {
+        Atomic<u32> ok_flag{1u};
+        linalg_detail::parallel_for(2, 1, [&](usize b, usize e_idx) noexcept {
+            for (usize branch = b; branch < e_idx; ++branch) {
+                if (branch == 0) {
+                    if (!stedc_block_impl(m, d, e, Z1.data(), m, nullptr)) {
+                        ok_flag.store(0u, MemoryOrder::Relaxed);
+                    }
+                } else {
+                    if (!stedc_block_impl(n - m, d + m, e + m, Z2.data(), n - m, nullptr)) {
+                        ok_flag.store(0u, MemoryOrder::Relaxed);
+                    }
+                }
+            }
+        }, 2u);
+        if (ok_flag.load(MemoryOrder::Acquire) == 0u) return false;
+    } else {
+        if (!stedc_block_impl(m, d, e, Z1.data(), m, scratch.allocator())) return false;
+        if (!stedc_block_impl(n - m, d + m, e + m, Z2.data(), n - m, scratch.allocator())) return false;
+    }
 
     // Form merge vector z in f64 precision
     Array<f64> z_vec(n, 0.0, scratch.allocator());
@@ -651,18 +687,20 @@ bool stedc_block_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) no
                                scratch.allocator());
 
         Array<R> UM(K * K, R(0), scratch.allocator());
-        for (usize j = 0; j < K; ++j) {
-            f64 nsq = 0.0;
-            for (usize i = 0; i < K; ++i) {
-                const f64 val = zhat_k[i] / deltas_k[i + j * K];
-                nsq += val * val;
+        linalg_detail::parallel_for(K, 64, [&](usize jb, usize je) noexcept {
+            for (usize j = jb; j < je; ++j) {
+                f64 nsq = 0.0;
+                for (usize i = 0; i < K; ++i) {
+                    const f64 val = zhat_k[i] / deltas_k[i + j * K];
+                    nsq += val * val;
+                }
+                const f64 inv_nrm = 1.0 / keel::sqrt(nsq);
+                for (usize i = 0; i < K; ++i) {
+                    UM[i + j * K] = as<R>((zhat_k[i] / deltas_k[i + j * K]) * inv_nrm);
+                }
+                d_final[j] = as<R>(lam_k[j] * orgnrm);
             }
-            const f64 inv_nrm = 1.0 / keel::sqrt(nsq);
-            for (usize i = 0; i < K; ++i) {
-                UM[i + j * K] = as<R>((zhat_k[i] / deltas_k[i + j * K]) * inv_nrm);
-            }
-            d_final[j] = as<R>(lam_k[j] * orgnrm);
-        }
+        });
 
         // Gather active columns of Z_base and multiply via fast BLAS-3 GEMM
         Array<R> Z_act(n * K, R(0), scratch.allocator());

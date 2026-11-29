@@ -5,6 +5,8 @@
 #include "keel/linalg.h"
 #include "keel/math.h"
 #include "keel/string.h"
+#include "keel/thread.h"
+#include "keel/thread_pool.h"
 
 namespace {
 
@@ -5253,13 +5255,16 @@ void test_thread_control_and_types() {
     static_assert(keel::IsSame<keel::linalg::RealOf<keel::c32>, keel::f32>);
     static_assert(keel::IsSame<keel::linalg::RealOf<keel::c64>, keel::f64>);
 
-    CHECK(keel::linalg::get_num_threads() == 1u);
+    CHECK(keel::linalg::get_num_threads() >= 1u);
+    CHECK(keel::linalg::get_num_threads() <= keel::hardware_concurrency());
 
     constexpr keel::usize n = 192;
     keel::Array<keel::f64> A(n * n, 1.0);
     keel::Array<keel::f64> B(n * n, 1.0);
     keel::Array<keel::f64> C(n * n, 0.0);
 
+    keel::linalg::set_num_threads(1u);
+    CHECK(keel::linalg::get_num_threads() == 1u);
     keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                        n, n, n, 1.0, A.data(), n, B.data(), n, 0.0, C.data(), n);
     CHECK(keel::linalg::linalg_last_gemm_threads_used() == 1);
@@ -5270,8 +5275,256 @@ void test_thread_control_and_types() {
                        n, n, n, 1.0, A.data(), n, B.data(), n, 0.0, C.data(), n);
     CHECK(keel::linalg::linalg_last_gemm_threads_used() <= 2);
 
-    keel::linalg::set_num_threads(1u);
-    CHECK(keel::linalg::get_num_threads() == 1u);
+    keel::linalg::set_num_threads(0u);
+    CHECK(keel::linalg::get_num_threads() >= 1u);
+}
+
+void test_stage8_multithreading() {
+    using namespace keel::linalg;
+    const keel::u32 saved_threads = get_num_threads();
+
+    const keel::u32 modes[2] = {4u, 0u};
+    for (keel::usize mi = 0; mi < 2; ++mi) {
+        const keel::u32 mt = modes[mi];
+
+        // 1) GEMM f64 / f32 / c64 / c32 (ColMajor/RowMajor, square/tall/wide)
+        {
+            const keel::usize m = 320, n = 288, k = 256;
+            keel::Array<keel::f64> A(m * k), B(k * n), C1(m * n), Cmt(m * n), C0(m * n);
+            for (keel::usize i = 0; i < A.size(); ++i) A[i] = det_val(i, 1, 801);
+            for (keel::usize i = 0; i < B.size(); ++i) B[i] = det_val(i, 2, 802);
+            for (keel::usize i = 0; i < C0.size(); ++i) C0[i] = det_val(i, 3, 803);
+            keel::mem_copy(C1.data(), C0.data(), C0.size() * sizeof(keel::f64));
+            keel::mem_copy(Cmt.data(), C0.data(), C0.size() * sizeof(keel::f64));
+
+            set_num_threads(1u);
+            gemm(MatrixLayout::ColMajor, MatrixTranspose::NoTrans, MatrixTranspose::Trans, m, n, k,
+                 1.25, A.data(), m, B.data(), n, -0.5, C1.data(), m);
+            set_num_threads(mt);
+            gemm(MatrixLayout::ColMajor, MatrixTranspose::NoTrans, MatrixTranspose::Trans, m, n, k,
+                 1.25, A.data(), m, B.data(), n, -0.5, Cmt.data(), m);
+            CHECK(max_diff(C1.data(), Cmt.data(), C1.size()) < 1e-11);
+
+            // Tall-skinny and short-wide RowMajor f32
+            const keel::usize tm = 600, tn = 48, tk = 192;
+            keel::Array<keel::f32> FA(tm * tk), FB(tk * tn), FC1(tm * tn), FCm(tm * tn);
+            for (keel::usize i = 0; i < FA.size(); ++i) FA[i] = keel::as<keel::f32>(det_val(i, 4, 804));
+            for (keel::usize i = 0; i < FB.size(); ++i) FB[i] = keel::as<keel::f32>(det_val(i, 5, 805));
+            for (keel::usize i = 0; i < FC1.size(); ++i) FC1[i] = FCm[i] = 0.0f;
+
+            set_num_threads(1u);
+            gemm(MatrixLayout::RowMajor, MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, tm, tn, tk,
+                 1.0f, FA.data(), tk, FB.data(), tn, 0.0f, FC1.data(), tn);
+            set_num_threads(mt);
+            gemm(MatrixLayout::RowMajor, MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, tm, tn, tk,
+                 1.0f, FA.data(), tk, FB.data(), tn, 0.0f, FCm.data(), tn);
+            keel::f64 maxf = 0.0;
+            for (keel::usize i = 0; i < FC1.size(); ++i) {
+                const keel::f64 df = keel::abs(keel::as<keel::f64>(FC1[i]) - keel::as<keel::f64>(FCm[i]));
+                if (df > maxf) maxf = df;
+            }
+            CHECK(maxf < 1e-4);
+
+            // Complex c64 ConjTrans x NoTrans & c32 NoTrans x ConjTrans
+            keel::Array<keel::c64> ZA(k * m), ZB(k * n), ZC1(m * n), ZCm(m * n);
+            for (keel::usize i = 0; i < ZA.size(); ++i) ZA[i] = det_cval(i, 1, 806);
+            for (keel::usize i = 0; i < ZB.size(); ++i) ZB[i] = det_cval(i, 2, 807);
+            for (keel::usize i = 0; i < ZC1.size(); ++i) ZC1[i] = ZCm[i] = det_cval(i, 3, 808);
+            const keel::c64 za(0.8, -0.3), zb(0.4, 0.2);
+            set_num_threads(1u);
+            gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, m, n, k, za, ZA.data(), k, ZB.data(), k,
+                 zb, ZC1.data(), m);
+            set_num_threads(mt);
+            gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, m, n, k, za, ZA.data(), k, ZB.data(), k,
+                 zb, ZCm.data(), m);
+            CHECK(max_diff(ZC1.data(), ZCm.data(), ZC1.size()) < 1e-10);
+        }
+
+        // 2) BLAS-3: syrk / herk / syr2k / her2k / gemmt / symm / hemm / trsm / trmm
+        {
+            const keel::usize n = 256, k = 192;
+            keel::Array<keel::f64> A(n * n), B(n * n), C1(n * n), Cmt(n * n);
+            for (keel::usize j = 0; j < n; ++j) {
+                for (keel::usize i = 0; i < n; ++i) {
+                    A[i + j * n] = (i == j) ? 8.0 : (0.05 * det_val(i, j, 811));
+                    B[i + j * n] = det_val(i, j, 812);
+                    C1[i + j * n] = Cmt[i + j * n] = det_val(i, j, 813);
+                }
+            }
+
+            set_num_threads(1u);
+            syrk(MatrixUplo::Upper, MatrixTranspose::NoTrans, n, k, 1.0, A.data(), n, 0.5, C1.data(), n);
+            set_num_threads(mt);
+            syrk(MatrixUplo::Upper, MatrixTranspose::NoTrans, n, k, 1.0, A.data(), n, 0.5, Cmt.data(), n);
+            CHECK(max_diff(C1.data(), Cmt.data(), n * n) < 1e-11);
+
+            for (keel::usize i = 0; i < n * n; ++i) C1[i] = Cmt[i] = det_val(i, 9, 814);
+            set_num_threads(1u);
+            symm(MatrixSide::Left, MatrixUplo::Lower, n, n, 1.1, A.data(), n, B.data(), n, 0.3, C1.data(), n);
+            set_num_threads(mt);
+            symm(MatrixSide::Left, MatrixUplo::Lower, n, n, 1.1, A.data(), n, B.data(), n, 0.3, Cmt.data(), n);
+            CHECK(max_diff(C1.data(), Cmt.data(), n * n) < 1e-10);
+
+            keel::Array<keel::f64> T1(n * n), Tmt(n * n);
+            keel::mem_copy(T1.data(), B.data(), n * n * sizeof(keel::f64));
+            keel::mem_copy(Tmt.data(), B.data(), n * n * sizeof(keel::f64));
+            set_num_threads(1u);
+            trsm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, n, n, 1.3,
+                 A.data(), n, T1.data(), n);
+            set_num_threads(mt);
+            trsm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, n, n, 1.3,
+                 A.data(), n, Tmt.data(), n);
+            CHECK(max_diff(T1.data(), Tmt.data(), n * n) < 1e-10);
+
+            keel::mem_copy(T1.data(), B.data(), n * n * sizeof(keel::f64));
+            keel::mem_copy(Tmt.data(), B.data(), n * n * sizeof(keel::f64));
+            set_num_threads(1u);
+            trsm(MatrixSide::Right, MatrixUplo::Upper, MatrixTranspose::Trans, MatrixDiag::NonUnit, n, n, -0.7,
+                 A.data(), n, T1.data(), n);
+            set_num_threads(mt);
+            trsm(MatrixSide::Right, MatrixUplo::Upper, MatrixTranspose::Trans, MatrixDiag::NonUnit, n, n, -0.7,
+                 A.data(), n, Tmt.data(), n);
+            CHECK(max_diff(T1.data(), Tmt.data(), n * n) < 1e-10);
+
+            keel::Array<keel::c64> ZA(n * n), ZB(n * n), ZC1(n * n), ZCm(n * n);
+            for (keel::usize j = 0; j < n; ++j) {
+                for (keel::usize i = 0; i < n; ++i) {
+                    ZA[i + j * n] = det_cval(i, j, 815);
+                    ZB[i + j * n] = det_cval(i, j, 816);
+                    ZC1[i + j * n] = ZCm[i + j * n] = det_cval(i, j, 817);
+                }
+                ZA[j + j * n] = keel::c64(9.0, 0.0);
+                ZC1[j + j * n] = ZCm[j + j * n] = keel::c64(2.0, 0.3);
+            }
+            set_num_threads(1u);
+            her2k(MatrixUplo::Lower, MatrixTranspose::NoTrans, n, k, keel::c64(0.7, -0.2), ZA.data(), n, ZB.data(), n,
+                  0.4, ZC1.data(), n);
+            set_num_threads(mt);
+            her2k(MatrixUplo::Lower, MatrixTranspose::NoTrans, n, k, keel::c64(0.7, -0.2), ZA.data(), n, ZB.data(), n,
+                  0.4, ZCm.data(), n);
+            CHECK(max_diff(ZC1.data(), ZCm.data(), n * n) < 1e-10);
+
+            keel::Array<keel::c64> ZM1(n * n), ZMm(n * n);
+            keel::mem_copy(ZM1.data(), ZB.data(), n * n * sizeof(keel::c64));
+            keel::mem_copy(ZMm.data(), ZB.data(), n * n * sizeof(keel::c64));
+            set_num_threads(1u);
+            trmm(MatrixSide::Right, MatrixUplo::Lower, MatrixTranspose::ConjTrans, MatrixDiag::Unit, n, n,
+                 keel::c64(0.9, 0.1), ZA.data(), n, ZM1.data(), n);
+            set_num_threads(mt);
+            trmm(MatrixSide::Right, MatrixUplo::Lower, MatrixTranspose::ConjTrans, MatrixDiag::Unit, n, n,
+                 keel::c64(0.9, 0.1), ZA.data(), n, ZMm.data(), n);
+            CHECK(max_diff(ZM1.data(), ZMm.data(), n * n) < 1e-10);
+        }
+
+        // 3) Large BLAS-2: gemv, symv, hemv, ger, syr, her, syr2, her2
+        {
+            const keel::usize n = 640;
+            keel::Array<keel::f64> A(n * n), Am(n * n), x(n * 2), y1(n), ym(n);
+            for (keel::usize i = 0; i < A.size(); ++i) A[i] = det_val(i, 1, 821);
+            for (keel::usize i = 0; i < x.size(); ++i) x[i] = det_val(i, 2, 822);
+            for (keel::usize i = 0; i < n; ++i) y1[i] = ym[i] = det_val(i, 3, 823);
+
+            set_num_threads(1u);
+            gemv(MatrixTranspose::NoTrans, n, n, 1.2, A.data(), n, x.data(), 2, 0.3, y1.data(), 1);
+            set_num_threads(mt);
+            gemv(MatrixTranspose::NoTrans, n, n, 1.2, A.data(), n, x.data(), 2, 0.3, ym.data(), 1);
+            CHECK(max_diff(y1.data(), ym.data(), n) < 1e-11);
+
+            for (keel::usize i = 0; i < n; ++i) y1[i] = ym[i] = det_val(i, 4, 824);
+            set_num_threads(1u);
+            gemv(MatrixTranspose::Trans, n, n, -0.8, A.data(), n, x.data(), 2, 0.6, y1.data(), 1);
+            set_num_threads(mt);
+            gemv(MatrixTranspose::Trans, n, n, -0.8, A.data(), n, x.data(), 2, 0.6, ym.data(), 1);
+            CHECK(max_diff(y1.data(), ym.data(), n) < 1e-11);
+
+            for (keel::usize i = 0; i < n; ++i) y1[i] = ym[i] = det_val(i, 5, 825);
+            set_num_threads(1u);
+            symv(MatrixUplo::Upper, n, 1.1, A.data(), n, x.data(), 1, -0.4, y1.data(), 1);
+            set_num_threads(mt);
+            symv(MatrixUplo::Upper, n, 1.1, A.data(), n, x.data(), 1, -0.4, ym.data(), 1);
+            CHECK(max_diff(y1.data(), ym.data(), n) < 1e-11);
+
+            keel::mem_copy(Am.data(), A.data(), n * n * sizeof(keel::f64));
+            keel::Array<keel::f64> A1(n * n);
+            keel::mem_copy(A1.data(), A.data(), n * n * sizeof(keel::f64));
+            set_num_threads(1u);
+            syr2(MatrixUplo::Lower, n, 0.7, x.data(), 2, y1.data(), 1, A1.data(), n);
+            set_num_threads(mt);
+            syr2(MatrixUplo::Lower, n, 0.7, x.data(), 2, y1.data(), 1, Am.data(), n);
+            CHECK(max_diff(A1.data(), Am.data(), n * n) < 1e-12);
+
+            keel::Array<keel::c64> ZA(n * n), ZAm(n * n), zx(n), zy1(n), zym(n);
+            for (keel::usize i = 0; i < ZA.size(); ++i) ZA[i] = ZAm[i] = det_cval(i, 6, 826);
+            for (keel::usize i = 0; i < n; ++i) {
+                zx[i] = det_cval(i, 7, 827);
+                zy1[i] = zym[i] = det_cval(i, 8, 828);
+            }
+            set_num_threads(1u);
+            hemv(MatrixLayout::RowMajor, MatrixUplo::Lower, n, keel::c64(1.0, -0.5), ZA.data(), n, zx.data(), 1,
+                 keel::c64(0.2, 0.4), zy1.data(), 1);
+            set_num_threads(mt);
+            hemv(MatrixLayout::RowMajor, MatrixUplo::Lower, n, keel::c64(1.0, -0.5), ZAm.data(), n, zx.data(), 1,
+                 keel::c64(0.2, 0.4), zym.data(), 1);
+            CHECK(max_diff(zy1.data(), zym.data(), n) < 1e-10);
+        }
+
+        // 4) LAPACK MT (LU, Cholesky, QR, eig_sym D&C, SVD D&C)
+        {
+            const keel::usize n = 280;
+            keel::Array<keel::f64> A(n * n), eigs1(n), eigsm(n), V1(n * n), Vm(n * n);
+            for (keel::usize j = 0; j < n; ++j) {
+                for (keel::usize i = 0; i <= j; ++i) {
+                    const keel::f64 v = (i == j) ? 10.0 : (0.04 * det_val(i, j, 831));
+                    A[i + j * n] = v;
+                    A[j + i * n] = v;
+                }
+            }
+            set_num_threads(1u);
+            eig_sym(A.data(), n, V1.data(), eigs1.data());
+            set_num_threads(mt);
+            eig_sym(A.data(), n, Vm.data(), eigsm.data());
+            CHECK(max_diff(eigs1.data(), eigsm.data(), n) < 1e-11);
+
+            const keel::usize ns = 260;
+            keel::Array<keel::f64> M(ns * ns), U1(ns * ns), Vt1(ns * ns), S1(ns), Um(ns * ns), Vtm(ns * ns), Sm(ns);
+            for (keel::usize i = 0; i < M.size(); ++i) M[i] = det_val(i, 4, 832);
+            set_num_threads(1u);
+            svd_full(M.data(), ns, ns, U1.data(), S1.data(), Vt1.data());
+            set_num_threads(mt);
+            svd_full(M.data(), ns, ns, Um.data(), Sm.data(), Vtm.data());
+            CHECK(max_diff(S1.data(), Sm.data(), ns) < 1e-11);
+        }
+    }
+
+    // 5) Concurrent external caller threads calling MT GEMM simultaneously
+    {
+        set_num_threads(0u);
+        const keel::usize n = 200;
+        keel::Array<keel::f64> A(n * n), B(n * n), C_ref(n * n, 0.0);
+        for (keel::usize i = 0; i < n * n; ++i) {
+            A[i] = det_val(i, 1, 841);
+            B[i] = det_val(i, 2, 842);
+        }
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0, A.data(), n, B.data(), n, 0.0,
+             C_ref.data(), n);
+
+        keel::Array<keel::f64> C0(n * n, 0.0), C1(n * n, 0.0);
+        auto r0 = keel::Thread::spawn([&]() noexcept {
+            gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0, A.data(), n, B.data(), n, 0.0,
+                 C0.data(), n);
+        });
+        auto r1 = keel::Thread::spawn([&]() noexcept {
+            gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0, A.data(), n, B.data(), n, 0.0,
+                 C1.data(), n);
+        });
+        CHECK(r0.is_ok() && r1.is_ok());
+        if (r0.is_ok()) r0.value().join();
+        if (r1.is_ok()) r1.value().join();
+        CHECK(max_diff(C0.data(), C_ref.data(), n * n) < 1e-11);
+        CHECK(max_diff(C1.data(), C_ref.data(), n * n) < 1e-11);
+    }
+
+    set_num_threads(saved_threads);
 }
 
 } // namespace
@@ -5303,6 +5556,7 @@ int main(int argc, char** argv) {
     test_factor_updates_ldl_balance();
     test_eig_schur_qz();
     test_matrix_functions_and_solvers();
+    test_stage8_multithreading();
 
     if (g_failures == 0) {
         keel::println("All keel::linalg::linalg tests passed.");

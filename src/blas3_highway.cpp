@@ -193,6 +193,185 @@ void GemmRealUnpackedSmall(keel::usize m, keel::usize n, keel::usize k, R alpha,
     }
 }
 
+template <keel::usize kMrVec, keel::usize kNr, RealScalar R>
+HWY_NOINLINE void GemmRealSingle(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n,
+                                 keel::usize k, R alpha, const R* A, keel::usize lda, const R* B, keel::usize ldb,
+                                 R beta, R* C, keel::usize ldc, keel::usize mr) noexcept {
+    constexpr keel::usize nr = kNr;
+    constexpr keel::usize mc_block = GemmBlocking<R>::kMc;
+    constexpr keel::usize kc_block = GemmBlocking<R>::kKc;
+    constexpr keel::usize nc_block = GemmBlocking<R>::kNc;
+
+    const keel::usize kc_alloc = keel::min(k, kc_block);
+    const keel::usize mc_alloc_pad = RoundUpSize<R>(keel::min(m, mc_block), mr);
+    const keel::usize nc_alloc_pad = RoundUpSize<R>(keel::min(n, nc_block), nr);
+
+    keel::ArenaTemp scratch = keel::get_scratch(nullptr);
+    auto a_pack_slice = scratch.alloc_slice<R>(mc_alloc_pad * kc_alloc, 64);
+    auto b_pack_slice = scratch.alloc_slice<R>(kc_alloc * nc_alloc_pad, 64);
+    R* a_pack = a_pack_slice.data();
+    R* b_pack = b_pack_slice.data();
+
+    for (keel::usize jc = 0; jc < n; jc += nc_block) {
+        const keel::usize nc = keel::min(nc_block, n - jc);
+        for (keel::usize pc = 0; pc < k; pc += kc_block) {
+            const keel::usize kc = keel::min(kc_block, k - pc);
+            const R current_beta = (pc == 0) ? beta : R(1);
+
+            const R* b_sub = (transb == MatrixTranspose::NoTrans) ? (B + pc + jc * ldb) : (B + jc + pc * ldb);
+            PackBReal(kc, nc, nr, transb, b_sub, ldb, b_pack);
+
+            for (keel::usize ic = 0; ic < m; ic += mc_block) {
+                const keel::usize mc = keel::min(mc_block, m - ic);
+                const R* a_sub = (transa == MatrixTranspose::NoTrans) ? (A + ic + pc * lda) : (A + pc + ic * lda);
+                PackAReal<kMrVec>(mc, kc, transa, a_sub, lda, a_pack);
+
+                for (keel::usize jr = 0; jr < nc; jr += nr) {
+                    const keel::usize cur_nr = keel::min(nr, nc - jr);
+                    const R* b_tile = b_pack + jr * kc;
+                    for (keel::usize ir = 0; ir < mc; ir += mr) {
+                        const keel::usize cur_mr = keel::min(mr, mc - ir);
+                        const R* a_tile = a_pack + ir * kc;
+                        R* c_tile = C + (ic + ir) + (jc + jr) * ldc;
+                        MicrokernelReal<kMrVec, kNr>(kc, cur_mr, cur_nr, alpha, a_tile, b_tile, current_beta, c_tile,
+                                                     ldc);
+                    }
+                }
+            }
+        }
+    }
+
+    keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+}
+
+template <RealScalar R>
+struct GemmRealMtParams {
+    MatrixTranspose transa;
+    MatrixTranspose transb;
+    keel::usize m;
+    keel::usize n;
+    keel::usize k;
+    R alpha;
+    const R* A;
+    keel::usize lda;
+    const R* B;
+    keel::usize ldb;
+    R beta;
+    R* C;
+    keel::usize ldc;
+    keel::usize mr;
+    keel::usize m_tiles;
+    keel::usize n_tiles;
+    keel::usize m_slab_max;
+    keel::usize nc_step;
+    R* a_pack_slab;
+    R* b_pack_slab;
+    keel::u32 actual_threads;
+    keel::u32 tm;
+    keel::u32 tn;
+};
+
+template <keel::usize kMrVec, keel::usize kNr, RealScalar R>
+HWY_NOINLINE void GemmRealMtWorker(const GemmRealMtParams<R>& p, keel::u32 tid, keel::u32 nt,
+                                   linalg_detail::TeamBarrier& bar) noexcept {
+    constexpr keel::usize nr = kNr;
+    constexpr keel::usize mc_block = GemmBlocking<R>::kMc;
+    constexpr keel::usize kc_block = GemmBlocking<R>::kKc;
+
+    if (tid == 0u) {
+        linalg_detail::g_last_gemm_threads_used.store(as<keel::usize>(nt), keel::MemoryOrder::Relaxed);
+    }
+
+    keel::u32 tm_eff = p.tm;
+    keel::u32 tn_eff = p.tn;
+    if (nt != p.actual_threads) {
+        linalg_detail::choose_2d_grid(nt, p.m_tiles, p.n_tiles, p.m, p.n, tm_eff, tn_eff);
+    }
+    const keel::u32 active_nt = tm_eff * tn_eff;
+    const bool in_grid = (tid < active_nt);
+    const keel::u32 tid_m = in_grid ? (tid / tn_eff) : 0u;
+    const keel::u32 tid_n = in_grid ? (tid % tn_eff) : 0u;
+    keel::u32 sense = 0u;
+
+    for (keel::usize pc = 0; pc < p.k; pc += kc_block) {
+        const keel::usize kc = keel::min(kc_block, p.k - pc);
+        const R current_beta = (pc == 0) ? p.beta : R(1);
+
+        for (keel::usize m0 = 0; m0 < p.m; m0 += p.m_slab_max) {
+            const keel::usize m_cur = keel::min(p.m_slab_max, p.m - m0);
+            const keel::usize m_cur_tiles = (m_cur + p.mr - 1) / p.mr;
+
+            for (keel::usize jc = 0; jc < p.n; jc += p.nc_step) {
+                const keel::usize nc = keel::min(p.nc_step, p.n - jc);
+                const keel::usize n_cur_tiles = (nc + nr - 1) / nr;
+
+                if (jc == 0) {
+                    keel::usize ir_t0 = 0;
+                    keel::usize ir_t1 = 0;
+                    linalg_detail::split_range(m_cur_tiles, tid, nt, ir_t0, ir_t1);
+                    if (ir_t0 < ir_t1) {
+                        const keel::usize ir_off = ir_t0 * p.mr;
+                        const keel::usize mc_pack = keel::min((ir_t1 - ir_t0) * p.mr, m_cur - ir_off);
+                        const R* a_sub = (p.transa == MatrixTranspose::NoTrans)
+                                             ? (p.A + (m0 + ir_off) + pc * p.lda)
+                                             : (p.A + pc + (m0 + ir_off) * p.lda);
+                        PackAReal<kMrVec>(mc_pack, kc, p.transa, a_sub, p.lda, p.a_pack_slab + ir_off * kc);
+                    }
+                }
+
+                {
+                    keel::usize jr_t0 = 0;
+                    keel::usize jr_t1 = 0;
+                    linalg_detail::split_range(n_cur_tiles, tid, nt, jr_t0, jr_t1);
+                    if (jr_t0 < jr_t1) {
+                        const keel::usize jr_off = jr_t0 * nr;
+                        const keel::usize nc_pack = keel::min((jr_t1 - jr_t0) * nr, nc - jr_off);
+                        const R* b_sub = (p.transb == MatrixTranspose::NoTrans)
+                                             ? (p.B + pc + (jc + jr_off) * p.ldb)
+                                             : (p.B + (jc + jr_off) + pc * p.ldb);
+                        PackBReal(kc, nc_pack, nr, p.transb, b_sub, p.ldb, p.b_pack_slab + jr_off * kc);
+                    }
+                }
+
+                bar.wait(sense);
+
+                if (in_grid) {
+                    keel::usize tm_t0 = 0;
+                    keel::usize tm_t1 = 0;
+                    keel::usize tn_t0 = 0;
+                    keel::usize tn_t1 = 0;
+                    linalg_detail::split_range(m_cur_tiles, tid_m, tm_eff, tm_t0, tm_t1);
+                    linalg_detail::split_range(n_cur_tiles, tid_n, tn_eff, tn_t0, tn_t1);
+                    if (tm_t0 < tm_t1 && tn_t0 < tn_t1) {
+                        const keel::usize i_beg = tm_t0 * p.mr;
+                        const keel::usize i_end = keel::min(tm_t1 * p.mr, m_cur);
+                        for (keel::usize ir_blk = i_beg; ir_blk < i_end; ir_blk += mc_block) {
+                            const keel::usize ir_blk_end = keel::min(ir_blk + mc_block, i_end);
+                            for (keel::usize jr_idx = tn_t0; jr_idx < tn_t1; ++jr_idx) {
+                                const keel::usize jr = jr_idx * nr;
+                                const keel::usize cur_nr = keel::min(nr, nc - jr);
+                                const R* b_tile = p.b_pack_slab + jr * kc;
+                                for (keel::usize ir = ir_blk; ir < ir_blk_end; ir += p.mr) {
+                                    const keel::usize cur_mr = keel::min(p.mr, ir_blk_end - ir);
+                                    const R* a_tile = p.a_pack_slab + ir * kc;
+                                    R* c_tile = p.C + (m0 + ir) + (jc + jr) * p.ldc;
+                                    MicrokernelReal<kMrVec, kNr>(kc, cur_mr, cur_nr, p.alpha, a_tile, b_tile,
+                                                                 current_beta, c_tile, p.ldc);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                const bool last_iter = (pc + kc_block >= p.k) && (m0 + p.m_slab_max >= p.m) && (jc + p.nc_step >= p.n);
+                if (!last_iter) {
+                    bar.wait(sense);
+                }
+            }
+        }
+    }
+}
+
 template <RealScalar R>
 void GemmRealKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n, keel::usize k,
                     R alpha, const R* A, keel::usize lda, const R* B, keel::usize ldb, R beta, R* C,
@@ -240,46 +419,46 @@ void GemmRealKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize 
     constexpr keel::usize kc_block = GemmBlocking<R>::kKc;
     constexpr keel::usize nc_block = GemmBlocking<R>::kNc;
 
-    const keel::usize kc_alloc = keel::min(k, kc_block);
-    const keel::usize mc_alloc_pad = RoundUpSize<R>(keel::min(m, mc_block), mr);
-    const keel::usize nc_alloc_pad = RoundUpSize<R>(keel::min(n, nc_block), nr);
+    const keel::usize m_tiles = (m + mr - 1) / mr;
+    const keel::usize n_tiles = (n + nr - 1) / nr;
+    const keel::usize work_units = linalg_detail::gemm_work_units<R>(m, n, k);
+    const keel::u32 max_tile_threads =
+        as<keel::u32>(keel::min(m_tiles * n_tiles, as<keel::usize>(linalg_detail::kMaxTeamThreads)));
+    const keel::u32 req_threads = linalg_detail::effective_threads(work_units, 2000000, max_tile_threads);
 
-    keel::ArenaTemp scratch = keel::get_scratch(nullptr);
-    auto a_pack_slice = scratch.alloc_slice<R>(mc_alloc_pad * kc_alloc, 64);
-    auto b_pack_slice = scratch.alloc_slice<R>(kc_alloc * nc_alloc_pad, 64);
-    R* a_pack = a_pack_slice.data();
-    R* b_pack = b_pack_slice.data();
+    keel::u32 tm = 1u;
+    keel::u32 tn = 1u;
+    if (req_threads > 1u) {
+        linalg_detail::choose_2d_grid(req_threads, m_tiles, n_tiles, m, n, tm, tn);
+    }
+    const keel::u32 actual_threads = tm * tn;
 
-    for (keel::usize jc = 0; jc < n; jc += nc_block) {
-        const keel::usize nc = keel::min(nc_block, n - jc);
-        for (keel::usize pc = 0; pc < k; pc += kc_block) {
-            const keel::usize kc = keel::min(kc_block, k - pc);
-            const R current_beta = (pc == 0) ? beta : R(1);
-
-            const R* b_sub = (transb == MatrixTranspose::NoTrans) ? (B + pc + jc * ldb) : (B + jc + pc * ldb);
-            PackBReal(kc, nc, nr, transb, b_sub, ldb, b_pack);
-
-            for (keel::usize ic = 0; ic < m; ic += mc_block) {
-                const keel::usize mc = keel::min(mc_block, m - ic);
-                const R* a_sub = (transa == MatrixTranspose::NoTrans) ? (A + ic + pc * lda) : (A + pc + ic * lda);
-                PackAReal<kMrVec>(mc, kc, transa, a_sub, lda, a_pack);
-
-                for (keel::usize jr = 0; jr < nc; jr += nr) {
-                    const keel::usize cur_nr = keel::min(nr, nc - jr);
-                    const R* b_tile = b_pack + jr * kc;
-                    for (keel::usize ir = 0; ir < mc; ir += mr) {
-                        const keel::usize cur_mr = keel::min(mr, mc - ir);
-                        const R* a_tile = a_pack + ir * kc;
-                        R* c_tile = C + (ic + ir) + (jc + jr) * ldc;
-                        MicrokernelReal<kMrVec, kNr>(kc, cur_mr, cur_nr, alpha, a_tile, b_tile, current_beta, c_tile,
-                                                     ldc);
-                    }
-                }
-            }
-        }
+    if (actual_threads <= 1u) {
+        GemmRealSingle<kMrVec, kNr, R>(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, mr);
+        return;
     }
 
-    keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+    constexpr keel::usize base_slab = (sizeof(R) == 4) ? 4096 : 2048;
+    const keel::usize m_slab_max = RoundUpSize<R>(keel::max(mc_block * as<keel::usize>(tm), base_slab), mr);
+    const keel::usize nc_step = (n > nc_block && n <= nc_block + nc_block / 4) ? RoundUpSize<R>(n, nr) : nc_block;
+    const keel::usize kc_alloc = keel::min(k, kc_block);
+    const keel::usize m_slab_alloc_pad = RoundUpSize<R>(keel::min(m, m_slab_max), mr);
+    const keel::usize nc_alloc_pad = RoundUpSize<R>(keel::min(n, nc_step), nr);
+
+    keel::ArenaTemp scratch = keel::get_scratch(nullptr);
+    auto a_pack_slice = scratch.alloc_slice<R>(m_slab_alloc_pad * kc_alloc, 64);
+    auto b_pack_slice = scratch.alloc_slice<R>(kc_alloc * nc_alloc_pad, 64);
+
+    const GemmRealMtParams<R> params{
+        transa, transb, m,   n,           k,           alpha,   A,       lda,          B,
+        ldb,    beta,   C,   ldc,         mr,          m_tiles, n_tiles, m_slab_max,   nc_step,
+        a_pack_slice.data(), b_pack_slice.data(), actual_threads, tm, tn,
+    };
+
+    linalg_detail::parallel_team(actual_threads, [&](keel::u32 tid, keel::u32 nt,
+                                                      linalg_detail::TeamBarrier& bar) noexcept {
+        GemmRealMtWorker<kMrVec, kNr, R>(params, tid, nt, bar);
+    });
 }
 
 template <keel::usize kCols, ComplexScalar C>
@@ -500,6 +679,190 @@ void GemmComplexUnpackedSmall(keel::usize m, keel::usize n, keel::usize k, C alp
     }
 }
 
+template <keel::usize kMrRealVec, keel::usize kNr, ComplexScalar C>
+HWY_NOINLINE void GemmComplexSingle(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n,
+                                    keel::usize k, C alpha, const C* A, keel::usize lda, const C* B, keel::usize ldb,
+                                    C beta, C* C_mat, keel::usize ldc, keel::usize mr) noexcept {
+    using R = RealOf<C>;
+    constexpr keel::usize nr = kNr;
+    constexpr keel::usize mc_block = GemmBlocking<C>::kMc;
+    constexpr keel::usize kc_block = GemmBlocking<C>::kKc;
+    constexpr keel::usize nc_block = GemmBlocking<C>::kNc;
+
+    const keel::usize kc_alloc = keel::min(k, kc_block);
+    const keel::usize mc_alloc_pad = RoundUpSize<R>(keel::min(m, mc_block), mr);
+    const keel::usize nc_alloc_pad = RoundUpSize<R>(keel::min(n, nc_block), nr);
+
+    keel::ArenaTemp scratch = keel::get_scratch(nullptr);
+    auto a_pack_slice = scratch.alloc_slice<R>(2 * mc_alloc_pad * kc_alloc, 64);
+    auto b_pack_slice = scratch.alloc_slice<R>(2 * kc_alloc * nc_alloc_pad, 64);
+    R* a_pack = a_pack_slice.data();
+    R* b_pack = b_pack_slice.data();
+
+    for (keel::usize jc = 0; jc < n; jc += nc_block) {
+        const keel::usize nc = keel::min(nc_block, n - jc);
+        for (keel::usize pc = 0; pc < k; pc += kc_block) {
+            const keel::usize kc = keel::min(kc_block, k - pc);
+            const C current_beta = (pc == 0) ? beta : C(R(1), R(0));
+
+            const C* b_sub = (transb == MatrixTranspose::NoTrans) ? (B + pc + jc * ldb) : (B + jc + pc * ldb);
+            PackBComplex(kc, nc, nr, transb, b_sub, ldb, b_pack);
+
+            for (keel::usize ic = 0; ic < m; ic += mc_block) {
+                const keel::usize mc = keel::min(mc_block, m - ic);
+                const C* a_sub = (transa == MatrixTranspose::NoTrans) ? (A + ic + pc * lda) : (A + pc + ic * lda);
+                PackAComplexInterleaved<kMrRealVec>(mc, kc, transa, a_sub, lda, a_pack);
+
+                for (keel::usize jr = 0; jr < nc; jr += nr) {
+                    const keel::usize cur_nr = keel::min(nr, nc - jr);
+                    const R* b_tile = b_pack + 2 * jr * kc;
+                    for (keel::usize ir = 0; ir < mc; ir += mr) {
+                        const keel::usize cur_mr = keel::min(mr, mc - ir);
+                        const R* a_tile = a_pack + 2 * ir * kc;
+                        C* c_tile = C_mat + (ic + ir) + (jc + jr) * ldc;
+                        MicrokernelComplexInterleaved<kMrRealVec, kNr>(kc, cur_mr, cur_nr, &alpha, a_tile, b_tile,
+                                                                       &current_beta, c_tile, ldc);
+                    }
+                }
+            }
+        }
+    }
+
+    keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+}
+
+template <ComplexScalar C>
+struct GemmComplexMtParams {
+    using R = RealOf<C>;
+    MatrixTranspose transa;
+    MatrixTranspose transb;
+    keel::usize m;
+    keel::usize n;
+    keel::usize k;
+    C alpha;
+    const C* A;
+    keel::usize lda;
+    const C* B;
+    keel::usize ldb;
+    C beta;
+    C* C_mat;
+    keel::usize ldc;
+    keel::usize mr;
+    keel::usize m_tiles;
+    keel::usize n_tiles;
+    keel::usize m_slab_max;
+    keel::usize nc_step;
+    R* a_pack_slab;
+    R* b_pack_slab;
+    keel::u32 actual_threads;
+    keel::u32 tm;
+    keel::u32 tn;
+};
+
+template <keel::usize kMrRealVec, keel::usize kNr, ComplexScalar C>
+HWY_NOINLINE void GemmComplexMtWorker(const GemmComplexMtParams<C>& p, keel::u32 tid, keel::u32 nt,
+                                      linalg_detail::TeamBarrier& bar) noexcept {
+    using R = RealOf<C>;
+    constexpr keel::usize nr = kNr;
+    constexpr keel::usize mc_block = GemmBlocking<C>::kMc;
+    constexpr keel::usize kc_block = GemmBlocking<C>::kKc;
+
+    if (tid == 0u) {
+        linalg_detail::g_last_gemm_threads_used.store(as<keel::usize>(nt), keel::MemoryOrder::Relaxed);
+    }
+
+    keel::u32 tm_eff = p.tm;
+    keel::u32 tn_eff = p.tn;
+    if (nt != p.actual_threads) {
+        linalg_detail::choose_2d_grid(nt, p.m_tiles, p.n_tiles, p.m, p.n, tm_eff, tn_eff);
+    }
+    const keel::u32 active_nt = tm_eff * tn_eff;
+    const bool in_grid = (tid < active_nt);
+    const keel::u32 tid_m = in_grid ? (tid / tn_eff) : 0u;
+    const keel::u32 tid_n = in_grid ? (tid % tn_eff) : 0u;
+    keel::u32 sense = 0u;
+
+    for (keel::usize pc = 0; pc < p.k; pc += kc_block) {
+        const keel::usize kc = keel::min(kc_block, p.k - pc);
+        const C current_beta = (pc == 0) ? p.beta : C(R(1), R(0));
+
+        for (keel::usize m0 = 0; m0 < p.m; m0 += p.m_slab_max) {
+            const keel::usize m_cur = keel::min(p.m_slab_max, p.m - m0);
+            const keel::usize m_cur_tiles = (m_cur + p.mr - 1) / p.mr;
+
+            for (keel::usize jc = 0; jc < p.n; jc += p.nc_step) {
+                const keel::usize nc = keel::min(p.nc_step, p.n - jc);
+                const keel::usize n_cur_tiles = (nc + nr - 1) / nr;
+
+                if (jc == 0) {
+                    keel::usize ir_t0 = 0;
+                    keel::usize ir_t1 = 0;
+                    linalg_detail::split_range(m_cur_tiles, tid, nt, ir_t0, ir_t1);
+                    if (ir_t0 < ir_t1) {
+                        const keel::usize ir_off = ir_t0 * p.mr;
+                        const keel::usize mc_pack = keel::min((ir_t1 - ir_t0) * p.mr, m_cur - ir_off);
+                        const C* a_sub = (p.transa == MatrixTranspose::NoTrans)
+                                             ? (p.A + (m0 + ir_off) + pc * p.lda)
+                                             : (p.A + pc + (m0 + ir_off) * p.lda);
+                        PackAComplexInterleaved<kMrRealVec>(mc_pack, kc, p.transa, a_sub, p.lda,
+                                                            p.a_pack_slab + 2 * ir_off * kc);
+                    }
+                }
+
+                {
+                    keel::usize jr_t0 = 0;
+                    keel::usize jr_t1 = 0;
+                    linalg_detail::split_range(n_cur_tiles, tid, nt, jr_t0, jr_t1);
+                    if (jr_t0 < jr_t1) {
+                        const keel::usize jr_off = jr_t0 * nr;
+                        const keel::usize nc_pack = keel::min((jr_t1 - jr_t0) * nr, nc - jr_off);
+                        const C* b_sub = (p.transb == MatrixTranspose::NoTrans)
+                                             ? (p.B + pc + (jc + jr_off) * p.ldb)
+                                             : (p.B + (jc + jr_off) + pc * p.ldb);
+                        PackBComplex(kc, nc_pack, nr, p.transb, b_sub, p.ldb, p.b_pack_slab + 2 * jr_off * kc);
+                    }
+                }
+
+                bar.wait(sense);
+
+                if (in_grid) {
+                    keel::usize tm_t0 = 0;
+                    keel::usize tm_t1 = 0;
+                    keel::usize tn_t0 = 0;
+                    keel::usize tn_t1 = 0;
+                    linalg_detail::split_range(m_cur_tiles, tid_m, tm_eff, tm_t0, tm_t1);
+                    linalg_detail::split_range(n_cur_tiles, tid_n, tn_eff, tn_t0, tn_t1);
+                    if (tm_t0 < tm_t1 && tn_t0 < tn_t1) {
+                        const keel::usize i_beg = tm_t0 * p.mr;
+                        const keel::usize i_end = keel::min(tm_t1 * p.mr, m_cur);
+                        for (keel::usize ir_blk = i_beg; ir_blk < i_end; ir_blk += mc_block) {
+                            const keel::usize ir_blk_end = keel::min(ir_blk + mc_block, i_end);
+                            for (keel::usize jr_idx = tn_t0; jr_idx < tn_t1; ++jr_idx) {
+                                const keel::usize jr = jr_idx * nr;
+                                const keel::usize cur_nr = keel::min(nr, nc - jr);
+                                const R* b_tile = p.b_pack_slab + 2 * jr * kc;
+                                for (keel::usize ir = ir_blk; ir < ir_blk_end; ir += p.mr) {
+                                    const keel::usize cur_mr = keel::min(p.mr, ir_blk_end - ir);
+                                    const R* a_tile = p.a_pack_slab + 2 * ir * kc;
+                                    C* c_tile = p.C_mat + (m0 + ir) + (jc + jr) * p.ldc;
+                                    MicrokernelComplexInterleaved<kMrRealVec, kNr>(kc, cur_mr, cur_nr, &p.alpha, a_tile,
+                                                                                   b_tile, &current_beta, c_tile,
+                                                                                   p.ldc);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                const bool last_iter = (pc + kc_block >= p.k) && (m0 + p.m_slab_max >= p.m) && (jc + p.nc_step >= p.n);
+                if (!last_iter) {
+                    bar.wait(sense);
+                }
+            }
+        }
+    }
+}
+
 template <ComplexScalar C>
 void GemmComplexKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n, keel::usize k,
                        C alpha, const C* A, keel::usize lda, const C* B, keel::usize ldb, C beta, C* C_mat,
@@ -571,46 +934,46 @@ void GemmComplexKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usi
     constexpr keel::usize kc_block = GemmBlocking<C>::kKc;
     constexpr keel::usize nc_block = GemmBlocking<C>::kNc;
 
-    const keel::usize kc_alloc = keel::min(k, kc_block);
-    const keel::usize mc_alloc_pad = RoundUpSize<R>(keel::min(m, mc_block), mr);
-    const keel::usize nc_alloc_pad = RoundUpSize<R>(keel::min(n, nc_block), nr);
+    const keel::usize m_tiles = (m + mr - 1) / mr;
+    const keel::usize n_tiles = (n + nr - 1) / nr;
+    const keel::usize work_units = linalg_detail::gemm_work_units<C>(m, n, k);
+    const keel::u32 max_tile_threads =
+        as<keel::u32>(keel::min(m_tiles * n_tiles, as<keel::usize>(linalg_detail::kMaxTeamThreads)));
+    const keel::u32 req_threads = linalg_detail::effective_threads(work_units, 2000000, max_tile_threads);
 
-    keel::ArenaTemp scratch = keel::get_scratch(nullptr);
-    auto a_pack_slice = scratch.alloc_slice<R>(2 * mc_alloc_pad * kc_alloc, 64);
-    auto b_pack_slice = scratch.alloc_slice<R>(2 * kc_alloc * nc_alloc_pad, 64);
-    R* a_pack = a_pack_slice.data();
-    R* b_pack = b_pack_slice.data();
+    keel::u32 tm = 1u;
+    keel::u32 tn = 1u;
+    if (req_threads > 1u) {
+        linalg_detail::choose_2d_grid(req_threads, m_tiles, n_tiles, m, n, tm, tn);
+    }
+    const keel::u32 actual_threads = tm * tn;
 
-    for (keel::usize jc = 0; jc < n; jc += nc_block) {
-        const keel::usize nc = keel::min(nc_block, n - jc);
-        for (keel::usize pc = 0; pc < k; pc += kc_block) {
-            const keel::usize kc = keel::min(kc_block, k - pc);
-            const C current_beta = (pc == 0) ? beta : C(R(1), R(0));
-
-            const C* b_sub = (transb == MatrixTranspose::NoTrans) ? (B + pc + jc * ldb) : (B + jc + pc * ldb);
-            PackBComplex(kc, nc, nr, transb, b_sub, ldb, b_pack);
-
-            for (keel::usize ic = 0; ic < m; ic += mc_block) {
-                const keel::usize mc = keel::min(mc_block, m - ic);
-                const C* a_sub = (transa == MatrixTranspose::NoTrans) ? (A + ic + pc * lda) : (A + pc + ic * lda);
-                PackAComplexInterleaved<kMrRealVec>(mc, kc, transa, a_sub, lda, a_pack);
-
-                for (keel::usize jr = 0; jr < nc; jr += nr) {
-                    const keel::usize cur_nr = keel::min(nr, nc - jr);
-                    const R* b_tile = b_pack + 2 * jr * kc;
-                    for (keel::usize ir = 0; ir < mc; ir += mr) {
-                        const keel::usize cur_mr = keel::min(mr, mc - ir);
-                        const R* a_tile = a_pack + 2 * ir * kc;
-                        C* c_tile = C_mat + (ic + ir) + (jc + jr) * ldc;
-                        MicrokernelComplexInterleaved<kMrRealVec, kNr>(kc, cur_mr, cur_nr, &alpha, a_tile, b_tile,
-                                                                       &current_beta, c_tile, ldc);
-                    }
-                }
-            }
-        }
+    if (actual_threads <= 1u) {
+        GemmComplexSingle<kMrRealVec, kNr, C>(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C_mat, ldc, mr);
+        return;
     }
 
-    keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+    constexpr keel::usize base_slab = (sizeof(C) == 8) ? 2048 : 1024;
+    const keel::usize m_slab_max = RoundUpSize<R>(keel::max(mc_block * as<keel::usize>(tm), base_slab), mr);
+    const keel::usize nc_step = (n > nc_block && n <= nc_block + nc_block / 4) ? RoundUpSize<R>(n, nr) : nc_block;
+    const keel::usize kc_alloc = keel::min(k, kc_block);
+    const keel::usize m_slab_alloc_pad = RoundUpSize<R>(keel::min(m, m_slab_max), mr);
+    const keel::usize nc_alloc_pad = RoundUpSize<R>(keel::min(n, nc_step), nr);
+
+    keel::ArenaTemp scratch = keel::get_scratch(nullptr);
+    auto a_pack_slice = scratch.alloc_slice<R>(2 * m_slab_alloc_pad * kc_alloc, 64);
+    auto b_pack_slice = scratch.alloc_slice<R>(2 * kc_alloc * nc_alloc_pad, 64);
+
+    const GemmComplexMtParams<C> params{
+        transa, transb, m,     n,           k,           alpha,   A,       lda,          B,
+        ldb,    beta,   C_mat, ldc,         mr,          m_tiles, n_tiles, m_slab_max,   nc_step,
+        a_pack_slice.data(), b_pack_slice.data(), actual_threads, tm, tn,
+    };
+
+    linalg_detail::parallel_team(actual_threads, [&](keel::u32 tid, keel::u32 nt,
+                                                      linalg_detail::TeamBarrier& bar) noexcept {
+        GemmComplexMtWorker<kMrRealVec, kNr, C>(params, tid, nt, bar);
+    });
 }
 
 void GemmFloatKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n, keel::usize k,

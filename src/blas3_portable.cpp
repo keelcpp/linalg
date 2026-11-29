@@ -41,9 +41,11 @@ void gemm_portable(MatrixTranspose transa, MatrixTranspose transb,
     const bool conj_a   = (transa == MatrixTranspose::ConjTrans);
     const bool conj_b   = (transb == MatrixTranspose::ConjTrans);
 
-    constexpr keel::usize kParallelThreshold = 256;
+    constexpr keel::usize kParallelThreshold = 32;
+    const keel::usize work_units = keel::linalg::linalg_detail::gemm_work_units<T>(m, n, k);
+    const keel::u32 req_t = (work_units >= 2000000) ? keel::linalg::linalg_detail::effective_threads(n, kParallelThreshold) : 1u;
     keel::Atomic<keel::usize> active_threads{0};
-    keel::linalg::linalg_detail::parallel_for(n, kParallelThreshold, [&](keel::usize j_start, keel::usize j_end) {
+    auto eval_cols = [&](keel::usize j_start, keel::usize j_end) {
         active_threads.fetch_add(1, keel::MemoryOrder::Relaxed);
         for (keel::usize j = j_start; j < j_end; ++j) {
             for (keel::usize i = 0; i < m; ++i) {
@@ -80,7 +82,12 @@ void gemm_portable(MatrixTranspose transa, MatrixTranspose transb,
                 }
             }
         }
-    });
+    };
+    if (req_t > 1u) {
+        keel::linalg::linalg_detail::parallel_for(n, kParallelThreshold, eval_cols);
+    } else {
+        eval_cols(0, n);
+    }
 
     // Update global atomic for test determinism check
     keel::linalg::linalg_detail::g_last_gemm_threads_used.store(active_threads.load());

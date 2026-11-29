@@ -115,7 +115,7 @@ struct NnlsStats {
     bool converged;
 };
 
-/// Configure maximum worker threads used by `keel::linalg` kernels (`0` selects hardware concurrency, `1` runs single-threaded).
+/// Configure maximum worker threads used by `keel::linalg` kernels (`0` selects physical CPU cores automatically, `1` runs single-threaded).
 void set_num_threads(u32 num_threads) noexcept;
 
 /// Returns effective worker thread count configured for `keel::linalg`.

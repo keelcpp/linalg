@@ -25,25 +25,40 @@ inline void scale_triangle_col_major(MatrixUplo uplo, usize n, T beta, T* C, usi
     const bool beta_one = (beta == T(1));
     if (beta_one && !force_real_diag) return;
 
-    for (usize j = 0; j < n; ++j) {
-        const usize i_beg = is_upper ? 0 : j;
-        const usize i_end = is_upper ? (j + 1) : n;
-        T* col = C + j * ldc;
-        if (beta_zero) {
-            for (usize i = i_beg; i < i_end; ++i) {
-                col[i] = T(0);
-            }
-        } else {
-            for (usize i = i_beg; i < i_end; ++i) {
-                if (!beta_one) col[i] *= beta;
-            }
-            if constexpr (ComplexScalar<T>) {
-                if (force_real_diag) {
-                    using R = RealOf<T>;
-                    col[j] = T(col[j].real(), R(0));
+    auto run_cols = [&](usize j_beg, usize j_end) noexcept {
+        for (usize j = j_beg; j < j_end; ++j) {
+            const usize i_beg = is_upper ? 0 : j;
+            const usize i_end = is_upper ? (j + 1) : n;
+            T* col = C + j * ldc;
+            if (beta_zero) {
+                for (usize i = i_beg; i < i_end; ++i) {
+                    col[i] = T(0);
+                }
+            } else {
+                for (usize i = i_beg; i < i_end; ++i) {
+                    if (!beta_one) col[i] *= beta;
+                }
+                if constexpr (ComplexScalar<T>) {
+                    if (force_real_diag) {
+                        using R = RealOf<T>;
+                        col[j] = T(col[j].real(), R(0));
+                    }
                 }
             }
         }
+    };
+    const usize bytes_tri = ((n * n) / 2) * sizeof(T);
+    const u32 nt = (bytes_tri >= 512 * 1024 && n >= 128)
+                       ? linalg_detail::effective_threads(bytes_tri, 131072, as<u32>(n / 16))
+                       : 1u;
+    if (nt > 1u) {
+        linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+            usize j0 = 0, j1 = 0;
+            linalg_detail::split_range(n, tid, actual_nt, j0, j1);
+            run_cols(j0, j1);
+        });
+    } else {
+        run_cols(0, n);
     }
 }
 

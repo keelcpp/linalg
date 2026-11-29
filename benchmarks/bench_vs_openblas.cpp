@@ -3430,6 +3430,259 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
     }
 }
 
+void run_mt_large_bench(const OpenBlasApi& ob) {
+    const usize n = 2048;
+    const i32 ni = as<i32>(n);
+    const f64 dn = as<f64>(n);
+
+    // sgemm, dgemm, cgemm, zgemm @ N=2048
+    {
+        Array<f32> A(n * n), B(n * n), Ck(n * n, 0.0f), Co(n * n, 0.0f);
+        fill_rand_f32(A.data(), n * n, 301);
+        fill_rand_f32(B.data(), n * n, 302);
+        const f64 kt = measure_sec([&]() {
+            keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0f, A.data(), n,
+                               B.data(), n, 0.0f, Ck.data(), n);
+        }, 2u);
+        f64 ot = 0.0, err = 0.0;
+        if (ob.cblas_sgemm) {
+            ot = measure_sec([&]() {
+                ob.cblas_sgemm(kCblasColMajor, kCblasNoTrans, kCblasNoTrans, ni, ni, ni, 1.0f, A.data(), ni,
+                               B.data(), ni, 0.0f, Co.data(), ni);
+            }, 2u);
+            err = max_abs_diff_f32(Ck.data(), Co.data(), n * n);
+        }
+        const f64 flops = 2.0 * dn * dn * dn;
+        print_row("sgemm", n, kt * 1e3, flops / kt * 1e-9, ob.cblas_sgemm != nullptr, ot * 1e3,
+                  (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+    }
+    {
+        Array<f64> A(n * n), B(n * n), Ck(n * n, 0.0), Co(n * n, 0.0);
+        fill_rand_f64(A.data(), n * n, 303);
+        fill_rand_f64(B.data(), n * n, 304);
+        const f64 kt = measure_sec([&]() {
+            keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0, A.data(), n,
+                               B.data(), n, 0.0, Ck.data(), n);
+        }, 2u);
+        f64 ot = 0.0, err = 0.0;
+        if (ob.cblas_dgemm) {
+            ot = measure_sec([&]() {
+                ob.cblas_dgemm(kCblasColMajor, kCblasNoTrans, kCblasNoTrans, ni, ni, ni, 1.0, A.data(), ni,
+                               B.data(), ni, 0.0, Co.data(), ni);
+            }, 2u);
+            err = max_abs_diff_f64(Ck.data(), Co.data(), n * n);
+        }
+        const f64 flops = 2.0 * dn * dn * dn;
+        print_row("dgemm", n, kt * 1e3, flops / kt * 1e-9, ob.cblas_dgemm != nullptr, ot * 1e3,
+                  (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+
+        // dtrsm & dsyrk @ N=2048
+        Array<f64> T(n * n), Xk(n * n), Xo(n * n);
+        fill_diag_dom_f64(T.data(), n, 305);
+        for (usize j = 0; j < n; ++j) T[j + j * n] += 8.0;
+        const f64 kt_trsm = measure_sec([&]() {
+            mem_copy(Xk.data(), B.data(), n * n * sizeof(f64));
+            keel::linalg::trsm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::NonUnit,
+                               n, n, 1.0, T.data(), n, Xk.data(), n);
+        }, 2u);
+        f64 ot_trsm = 0.0, err_trsm = 0.0;
+        if (ob.cblas_dtrsm) {
+            ot_trsm = measure_sec([&]() {
+                mem_copy(Xo.data(), B.data(), n * n * sizeof(f64));
+                ob.cblas_dtrsm(kCblasColMajor, kCblasLeft, kCblasLower, kCblasNoTrans, kCblasNonUnit, ni, ni, 1.0,
+                               T.data(), ni, Xo.data(), ni);
+            }, 2u);
+            err_trsm = max_abs_diff_f64(Xk.data(), Xo.data(), n * n);
+        }
+        print_row("dtrsm", n, kt_trsm * 1e3, (dn * dn * dn) / kt_trsm * 1e-9, ob.cblas_dtrsm != nullptr,
+                  ot_trsm * 1e3, (ot_trsm > 0.0) ? (dn * dn * dn) / ot_trsm * 1e-9 : 0.0, err_trsm);
+
+        const f64 kt_syrk = measure_sec([&]() {
+            keel::linalg::syrk(MatrixUplo::Lower, MatrixTranspose::NoTrans, n, n, 1.0, A.data(), n, 0.0, Xk.data(), n);
+        }, 2u);
+        f64 ot_syrk = 0.0, err_syrk = 0.0;
+        if (ob.cblas_dsyrk) {
+            ot_syrk = measure_sec([&]() {
+                ob.cblas_dsyrk(kCblasColMajor, kCblasLower, kCblasNoTrans, ni, ni, 1.0, A.data(), ni, 0.0, Xo.data(),
+                               ni);
+            }, 2u);
+            for (usize j = 0; j < n; ++j)
+                for (usize i = j; i < n; ++i) {
+                    const f64 df = keel::abs(Xk[i + j * n] - Xo[i + j * n]);
+                    if (df > err_syrk) err_syrk = df;
+                }
+        }
+        print_row("dsyrk", n, kt_syrk * 1e3, (dn * dn * dn) / kt_syrk * 1e-9, ob.cblas_dsyrk != nullptr,
+                  ot_syrk * 1e3, (ot_syrk > 0.0) ? (dn * dn * dn) / ot_syrk * 1e-9 : 0.0, err_syrk);
+
+        // dpotrf, dgetrf, dgeqrf @ N=2048
+        Array<f64> Spd(n * n);
+        fill_spd_f64(Spd.data(), n, 306);
+        const f64 kt_po = measure_sec([&]() {
+            mem_copy(Xk.data(), Spd.data(), n * n * sizeof(f64));
+            (void)keel::linalg::cholesky_factor(MatrixUplo::Lower, n, Xk.data(), n);
+        }, 2u);
+        f64 ot_po = 0.0, err_po = 0.0;
+        if (ob.dpotrf) {
+            i32 info = 0;
+            ot_po = measure_sec([&]() {
+                mem_copy(Xo.data(), Spd.data(), n * n * sizeof(f64));
+                ob.dpotrf("L", &ni, Xo.data(), &ni, &info, 1);
+            }, 2u);
+            for (usize j = 0; j < n; ++j)
+                for (usize i = j; i < n; ++i) {
+                    const f64 df = keel::abs(Xk[i + j * n] - Xo[i + j * n]);
+                    if (df > err_po) err_po = df;
+                }
+        }
+        print_row("dpotrf(L)", n, kt_po * 1e3, (dn * dn * dn / 3.0) / kt_po * 1e-9, ob.dpotrf != nullptr,
+                  ot_po * 1e3, (ot_po > 0.0) ? (dn * dn * dn / 3.0) / ot_po * 1e-9 : 0.0, err_po);
+
+        Array<i32> ipiv(n);
+        Array<i32> piv_k(n);
+        const f64 kt_ge = measure_sec([&]() {
+            mem_copy(Xk.data(), T.data(), n * n * sizeof(f64));
+            (void)keel::linalg::lu_factor(Xk.data(), n, piv_k.data(), n, n);
+        }, 2u);
+        f64 ot_ge = 0.0, err_ge = 0.0;
+        if (ob.dgetrf) {
+            i32 info = 0;
+            ot_ge = measure_sec([&]() {
+                mem_copy(Xo.data(), T.data(), n * n * sizeof(f64));
+                ob.dgetrf(&ni, &ni, Xo.data(), &ni, ipiv.data(), &info);
+            }, 2u);
+            err_ge = max_abs_diff_f64(Xk.data(), Xo.data(), n * n);
+        }
+        print_row("dgetrf", n, kt_ge * 1e3, (2.0 / 3.0 * dn * dn * dn) / kt_ge * 1e-9, ob.dgetrf != nullptr,
+                  ot_ge * 1e3, (ot_ge > 0.0) ? (2.0 / 3.0 * dn * dn * dn) / ot_ge * 1e-9 : 0.0, err_ge);
+
+        Array<f64> tau(n), to(n);
+        const f64 kt_qr = measure_sec([&]() {
+            mem_copy(Xk.data(), A.data(), n * n * sizeof(f64));
+            (void)keel::linalg::qr_factor(n, n, Xk.data(), n, tau.data());
+        }, 1u);
+        f64 ot_qr = 0.0, err_qr = 0.0;
+        if (ob.dgeqrf) {
+            i32 info = 0, q = -1;
+            f64 wopt = 0.0;
+            ob.dgeqrf(&ni, &ni, Xo.data(), &ni, to.data(), &wopt, &q, &info);
+            Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+            const i32 lw = as<i32>(work.size());
+            ot_qr = measure_sec([&]() {
+                mem_copy(Xo.data(), A.data(), n * n * sizeof(f64));
+                ob.dgeqrf(&ni, &ni, Xo.data(), &ni, to.data(), work.data(), &lw, &info);
+            }, 1u);
+            for (usize j = 0; j < n; ++j)
+                for (usize i = 0; i <= j; ++i) {
+                    const f64 df = keel::abs(Xk[i + j * n] - Xo[i + j * n]);
+                    if (df > err_qr) err_qr = df;
+                }
+        }
+        print_row("dgeqrf", n, kt_qr * 1e3, (4.0 / 3.0 * dn * dn * dn) / kt_qr * 1e-9, ob.dgeqrf != nullptr,
+                  ot_qr * 1e3, (ot_qr > 0.0) ? (4.0 / 3.0 * dn * dn * dn) / ot_qr * 1e-9 : 0.0, err_qr);
+    }
+    {
+        Array<c32> A(n * n), B(n * n), Ck(n * n, c32(0.0f, 0.0f)), Co(n * n, c32(0.0f, 0.0f));
+        fill_c32_mat(A.data(), n, 307);
+        fill_c32_mat(B.data(), n, 308);
+        const c32 one(1.0f, 0.0f), zero(0.0f, 0.0f);
+        const f64 kt = measure_sec([&]() {
+            keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one, A.data(), n,
+                               B.data(), n, zero, Ck.data(), n);
+        }, 1u);
+        f64 ot = 0.0, err = 0.0;
+        if (ob.cblas_cgemm) {
+            ot = measure_sec([&]() {
+                ob.cblas_cgemm(kCblasColMajor, kCblasNoTrans, kCblasNoTrans, ni, ni, ni, &one, A.data(), ni,
+                               B.data(), ni, &zero, Co.data(), ni);
+            }, 1u);
+            err = max_abs_diff_c32(Ck.data(), Co.data(), n * n);
+        }
+        const f64 flops = 8.0 * dn * dn * dn;
+        print_row("cgemm", n, kt * 1e3, flops / kt * 1e-9, ob.cblas_cgemm != nullptr, ot * 1e3,
+                  (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+    }
+    {
+        Array<c64> A(n * n), B(n * n), Ck(n * n, c64(0.0, 0.0)), Co(n * n, c64(0.0, 0.0));
+        fill_cmat(A.data(), n, 309);
+        fill_cmat(B.data(), n, 310);
+        const c64 one(1.0, 0.0), zero(0.0, 0.0);
+        const f64 kt = measure_sec([&]() {
+            keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one, A.data(), n,
+                               B.data(), n, zero, Ck.data(), n);
+        }, 1u);
+        f64 ot = 0.0, err = 0.0;
+        if (ob.cblas_zgemm) {
+            ot = measure_sec([&]() {
+                ob.cblas_zgemm(kCblasColMajor, kCblasNoTrans, kCblasNoTrans, ni, ni, ni, &one, A.data(), ni,
+                               B.data(), ni, &zero, Co.data(), ni);
+            }, 1u);
+            err = max_abs_diff_c64(Ck.data(), Co.data(), n * n);
+        }
+        const f64 flops = 8.0 * dn * dn * dn;
+        print_row("zgemm", n, kt * 1e3, flops / kt * 1e-9, ob.cblas_zgemm != nullptr, ot * 1e3,
+                  (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+    }
+
+    // dsyevd & dgesdd @ N=1024
+    {
+        const usize ne = 1024;
+        const i32 nei = as<i32>(ne);
+        Array<f64> A(ne * ne), Ak(ne * ne), Ao(ne * ne), wk(ne), wo(ne);
+        fill_rand_f64(A.data(), ne * ne, 311);
+        for (usize j = 0; j < ne; ++j)
+            for (usize i = 0; i <= j; ++i) {
+                const f64 v = (i == j) ? (10.0 + A[i + j * ne]) : A[i + j * ne];
+                A[i + j * ne] = v;
+                A[j + i * ne] = v;
+            }
+        const f64 kt_ev = measure_sec([&]() {
+            mem_copy(Ak.data(), A.data(), ne * ne * sizeof(f64));
+            (void)keel::linalg::eig_herm(EigJob::Vec, MatrixUplo::Lower, ne, Ak.data(), ne, wk.data());
+        }, 1u);
+        f64 ot_ev = 0.0, err_ev = 0.0;
+        if (ob.dsyevd) {
+            i32 info = 0, q = -1, liw = 0;
+            f64 lw = 0.0;
+            ob.dsyevd("V", "U", &nei, Ao.data(), &nei, wo.data(), &lw, &q, &liw, &q, &info, 1, 1);
+            Array<f64> work(as<usize>(lw) > 0 ? as<usize>(lw) : ne * 64);
+            Array<i32> iwork(liw > 0 ? as<usize>(liw) : ne * 8);
+            const i32 lwi = as<i32>(work.size()), liwi = as<i32>(iwork.size());
+            ot_ev = measure_sec([&]() {
+                mem_copy(Ao.data(), A.data(), ne * ne * sizeof(f64));
+                ob.dsyevd("V", "U", &nei, Ao.data(), &nei, wo.data(), work.data(), &lwi, iwork.data(), &liwi,
+                          &info, 1, 1);
+            }, 1u);
+            err_ev = max_abs_diff_f64(wk.data(), wo.data(), ne);
+        }
+        print_row("dsyevd", ne, kt_ev * 1e3, 0.0, ob.dsyevd != nullptr, ot_ev * 1e3, 0.0, err_ev);
+
+        Array<f64> M(ne * ne), U(ne * ne), Vt(ne * ne), sk(ne), so(ne);
+        fill_rand_f64(M.data(), ne * ne, 312);
+        const f64 kt_sv = measure_sec([&]() {
+            mem_copy(Ak.data(), M.data(), ne * ne * sizeof(f64));
+            (void)keel::linalg::svd(SvdJob::Thin, ne, ne, Ak.data(), ne, sk.data(), U.data(), ne, Vt.data(), ne);
+        }, 1u);
+        f64 ot_sv = 0.0, err_sv = 0.0;
+        if (ob.dgesdd) {
+            i32 info = 0, q = -1;
+            f64 lw = 0.0;
+            Array<i32> iwork(8 * ne);
+            ob.dgesdd("S", &nei, &nei, Ao.data(), &nei, so.data(), U.data(), &nei, Vt.data(), &nei, &lw, &q,
+                      iwork.data(), &info, 1);
+            Array<f64> work(as<usize>(lw) > 0 ? as<usize>(lw) : ne * 64);
+            const i32 lwi = as<i32>(work.size());
+            ot_sv = measure_sec([&]() {
+                mem_copy(Ao.data(), M.data(), ne * ne * sizeof(f64));
+                ob.dgesdd("S", &nei, &nei, Ao.data(), &nei, so.data(), U.data(), &nei, Vt.data(), &nei,
+                          work.data(), &lwi, iwork.data(), &info, 1);
+            }, 1u);
+            err_sv = max_abs_diff_f64(sk.data(), so.data(), ne);
+        }
+        print_row("dgesdd", ne, kt_sv * 1e3, 0.0, ob.dgesdd != nullptr, ot_sv * 1e3, 0.0, err_sv);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3469,5 +3722,8 @@ int main(int argc, char** argv) {
     run_gemv_bench(ob, quick);
     run_blas3_bench(ob, quick);
     run_lapack_bench(ob, quick);
+    if (!quick && eff_threads > 1u) {
+        run_mt_large_bench(ob);
+    }
     return 0;
 }

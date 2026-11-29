@@ -252,7 +252,7 @@ HWY_INLINE void MicrokernelReal(keel::usize kc, keel::usize cur_mr, keel::usize 
         }
     } else if (mr <= 64) {
         alignas(64) R tmp_c[64 * kNr];
-        for (keel::usize j = 0; j < cur_nr; ++j) {
+        for (keel::usize j = 0; j < kNr; ++j) {
             for (keel::usize v = 0; v < kMrVec; ++v) {
                 hn::Store(acc[j * kMrVec + v], d, tmp_c + j * mr + v * N);
             }
@@ -553,7 +553,7 @@ HWY_INLINE void MicrokernelComplexInterleaved(keel::usize kc, keel::usize cur_mr
             return;
         } else if (mr_cplx <= 64) {
             alignas(64) C tmp_c[64 * kNr];
-            for (keel::usize j = 0; j < cur_nr; ++j) {
+            for (keel::usize j = 0; j < kNr; ++j) {
                 R* dst_r = reinterpret_cast<R*>(tmp_c + j * mr_cplx);
                 for (keel::usize v = 0; v < kMrRealVec; ++v) {
                     const keel::usize idx = j * kMrRealVec + v;
