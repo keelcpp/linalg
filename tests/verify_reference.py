@@ -101,11 +101,32 @@ def main():
         if proc.returncode != 0:
             raise RuntimeError(f"test_linalg --dump-ref failed:\n{proc.stdout}\n{proc.stderr}")
 
-        # 1. GEMM
+        # 1. GEMM (f64, f32, c64, c32 + RowMajor ConjTrans x Trans)
         A = load_mat_f64(os.path.join(tmp, "gemm_A.bin"), 73, 59)
         B = load_mat_f64(os.path.join(tmp, "gemm_B.bin"), 59, 67)
         C = load_mat_f64(os.path.join(tmp, "gemm_C.bin"), 73, 67)
-        assert_close("numpy:gemm_73x67x59", C, 1.3 * (A @ B), 1e-12, results)
+        assert_close("numpy:dgemm_73x67x59", C, 1.3 * (A @ B), 1e-12, results)
+
+        Af = np.fromfile(os.path.join(tmp, "gemm_Af.bin"), dtype="<f4").reshape((73, 59), order="F")
+        Bf = np.fromfile(os.path.join(tmp, "gemm_Bf.bin"), dtype="<f4").reshape((59, 67), order="F")
+        Cf = np.fromfile(os.path.join(tmp, "gemm_Cf.bin"), dtype="<f4").reshape((73, 67), order="F")
+        assert_close("numpy:sgemm_73x67x59", Cf, np.float32(1.3) * (Af @ Bf), 1e-5, results)
+
+        Ac = load_mat_c64(os.path.join(tmp, "gemm_Ac.bin"), 73, 59)
+        Bc = load_mat_c64(os.path.join(tmp, "gemm_Bc.bin"), 59, 67)
+        Cc = load_mat_c64(os.path.join(tmp, "gemm_Cc.bin"), 73, 67)
+        alpha_z = 1.25 - 0.5j
+        assert_close("numpy:zgemm_73x67x59", Cc, alpha_z * (Ac @ Bc), 1e-12, results)
+
+        Ac_rm = np.fromfile(os.path.join(tmp, "gemm_Ac.bin"), dtype="<c16").reshape((59, 73), order="C")
+        Bc_rm = np.fromfile(os.path.join(tmp, "gemm_Bc.bin"), dtype="<c16").reshape((67, 59), order="C")
+        Cc_rm = np.fromfile(os.path.join(tmp, "gemm_Cc_rm.bin"), dtype="<c16").reshape((73, 67), order="C")
+        assert_close("numpy:zgemm_row_conjtrans", Cc_rm, alpha_z * (Ac_rm.conj().T @ Bc_rm.T), 1e-12, results)
+
+        Acf = np.fromfile(os.path.join(tmp, "gemm_Acf.bin"), dtype="<c8").reshape((73, 59), order="F")
+        Bcf = np.fromfile(os.path.join(tmp, "gemm_Bcf.bin"), dtype="<c8").reshape((59, 67), order="F")
+        Ccf = np.fromfile(os.path.join(tmp, "gemm_Ccf.bin"), dtype="<c8").reshape((73, 67), order="F")
+        assert_close("numpy:cgemm_73x67x59", Ccf, np.complex64(alpha_z) * (Acf @ Bcf), 1e-5, results)
 
         # 2. Linear solve, complex inv, tall least squares
         sA = load_mat_f64(os.path.join(tmp, "solve_A.bin"), 140, 140)

@@ -1666,7 +1666,7 @@ bool write_bin(keel::StringRef dir, keel::StringRef name, const T* ptr, keel::us
 }
 
 keel::i32 dump_reference(keel::StringRef dir) {
-    // 1. Real & complex GEMM
+        // 1. Real & complex GEMM (f32, f64, c32, c64 + RowMajor ConjTrans)
     {
         const keel::usize m = 73, n = 67, k = 59;
         keel::Array<keel::f64> A(m * k), B(k * n), C(m * n, 0.0);
@@ -1677,6 +1677,46 @@ keel::i32 dump_reference(keel::StringRef dir) {
         if (!write_bin(dir, "gemm_A.bin", A.data(), A.size())) return 2;
         if (!write_bin(dir, "gemm_B.bin", B.data(), B.size())) return 2;
         if (!write_bin(dir, "gemm_C.bin", C.data(), C.size())) return 2;
+
+        keel::Array<keel::f32> Af(m * k), Bf(k * n), Cf(m * n, 0.0f);
+        for (keel::usize i = 0; i < Af.size(); ++i) Af[i] = keel::as<keel::f32>(A[i]);
+        for (keel::usize i = 0; i < Bf.size(); ++i) Bf[i] = keel::as<keel::f32>(B[i]);
+        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                           m, n, k, 1.3f, Af.data(), m, Bf.data(), k, 0.0f, Cf.data(), m);
+        if (!write_bin(dir, "gemm_Af.bin", Af.data(), Af.size())) return 2;
+        if (!write_bin(dir, "gemm_Bf.bin", Bf.data(), Bf.size())) return 2;
+        if (!write_bin(dir, "gemm_Cf.bin", Cf.data(), Cf.size())) return 2;
+
+        keel::Array<keel::c64> Ac(m * k), Bc(k * n), Cc(m * n, keel::c64(0.0, 0.0));
+        for (keel::usize i = 0; i < Ac.size(); ++i) Ac[i] = det_cval(i, 3, 903);
+        for (keel::usize i = 0; i < Bc.size(); ++i) Bc[i] = det_cval(i, 4, 904);
+        const keel::c64 alpha_z(1.25, -0.5);
+        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                           m, n, k, alpha_z, Ac.data(), m, Bc.data(), k, keel::c64(0.0, 0.0), Cc.data(), m);
+        if (!write_bin(dir, "gemm_Ac.bin", Ac.data(), Ac.size())) return 2;
+        if (!write_bin(dir, "gemm_Bc.bin", Bc.data(), Bc.size())) return 2;
+        if (!write_bin(dir, "gemm_Cc.bin", Cc.data(), Cc.size())) return 2;
+
+        // RowMajor ConjTrans x Trans: A_rm stored as (k x m), B_rm stored as (n x k), C_rm stored as (m x n)
+        keel::Array<keel::c64> Cc_rm(m * n, keel::c64(0.0, 0.0));
+        keel::linalg::gemm(keel::linalg::MatrixLayout::RowMajor, keel::linalg::MatrixTranspose::ConjTrans,
+                           keel::linalg::MatrixTranspose::Trans, m, n, k, alpha_z, Ac.data(), m, Bc.data(), k,
+                           keel::c64(0.0, 0.0), Cc_rm.data(), n);
+        if (!write_bin(dir, "gemm_Cc_rm.bin", Cc_rm.data(), Cc_rm.size())) return 2;
+
+        keel::Array<keel::c32> Acf(m * k), Bcf(k * n), Ccf(m * n, keel::c32(0.0f, 0.0f));
+        for (keel::usize i = 0; i < Acf.size(); ++i) {
+            Acf[i] = keel::c32(keel::as<keel::f32>(Ac[i].real()), keel::as<keel::f32>(Ac[i].imag()));
+        }
+        for (keel::usize i = 0; i < Bcf.size(); ++i) {
+            Bcf[i] = keel::c32(keel::as<keel::f32>(Bc[i].real()), keel::as<keel::f32>(Bc[i].imag()));
+        }
+        const keel::c32 alpha_c(1.25f, -0.5f);
+        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                           m, n, k, alpha_c, Acf.data(), m, Bcf.data(), k, keel::c32(0.0f, 0.0f), Ccf.data(), m);
+        if (!write_bin(dir, "gemm_Acf.bin", Acf.data(), Acf.size())) return 2;
+        if (!write_bin(dir, "gemm_Bcf.bin", Bcf.data(), Bcf.size())) return 2;
+        if (!write_bin(dir, "gemm_Ccf.bin", Ccf.data(), Ccf.size())) return 2;
     }
 
     // 2. Square real solve (n = 140), complex inv (n = 18), tall QR solve (24x6)
@@ -1926,6 +1966,201 @@ keel::i32 dump_reference(keel::StringRef dir) {
     return 0;
 }
 
+template <typename T>
+T make_scalar_val(keel::usize a, keel::usize b, keel::u64 seed) {
+    using R = keel::linalg::RealOf<T>;
+    if constexpr (keel::linalg::ComplexScalar<T>) {
+        return T(keel::as<R>(det_val(a, b, seed)), keel::as<R>(det_val(a + 7, b + 11, seed + 13)));
+    } else {
+        return keel::as<R>(det_val(a, b, seed));
+    }
+}
+
+template <typename T>
+void gemm_reference_naive(keel::linalg::MatrixLayout layout, keel::linalg::MatrixTranspose transa,
+                          keel::linalg::MatrixTranspose transb, keel::usize m, keel::usize n, keel::usize k,
+                          T alpha, const T* A, keel::usize lda, const T* B, keel::usize ldb, T beta, T* C,
+                          keel::usize ldc) {
+    using R = keel::linalg::RealOf<T>;
+    const bool row_major = (layout == keel::linalg::MatrixLayout::RowMajor);
+    auto at_mat = [&](const T* mat, keel::usize ld, keel::usize r, keel::usize c) -> T {
+        return row_major ? mat[r * ld + c] : mat[r + c * ld];
+    };
+    auto set_c = [&](keel::usize r, keel::usize c, T val) {
+        if (row_major) {
+            C[r * ldc + c] = val;
+        } else {
+            C[r + c * ldc] = val;
+        }
+    };
+    auto op_val = [&](const T* mat, keel::usize ld, keel::linalg::MatrixTranspose tr, keel::usize r, keel::usize c) -> T {
+        T v = (tr == keel::linalg::MatrixTranspose::NoTrans) ? at_mat(mat, ld, r, c) : at_mat(mat, ld, c, r);
+        if constexpr (keel::linalg::ComplexScalar<T>) {
+            if (tr == keel::linalg::MatrixTranspose::ConjTrans) return keel::conj(v);
+        }
+        return v;
+    };
+
+    const bool beta_zero = (beta == T(0));
+    if (k == 0 || alpha == T(0)) {
+        for (keel::usize i = 0; i < m; ++i) {
+            for (keel::usize j = 0; j < n; ++j) {
+                set_c(i, j, beta_zero ? T(0) : (beta * at_mat(C, ldc, i, j)));
+            }
+        }
+        return;
+    }
+
+    for (keel::usize i = 0; i < m; ++i) {
+        for (keel::usize j = 0; j < n; ++j) {
+            keel::c64 acc64(0.0, 0.0);
+            for (keel::usize p = 0; p < k; ++p) {
+                const T av = op_val(A, lda, transa, i, p);
+                const T bv = op_val(B, ldb, transb, p, j);
+                if constexpr (keel::linalg::ComplexScalar<T>) {
+                    const keel::c64 a64(keel::as<keel::f64>(av.real()), keel::as<keel::f64>(av.imag()));
+                    const keel::c64 b64(keel::as<keel::f64>(bv.real()), keel::as<keel::f64>(bv.imag()));
+                    acc64 += a64 * b64;
+                } else {
+                    acc64 += keel::c64(keel::as<keel::f64>(av) * keel::as<keel::f64>(bv), 0.0);
+                }
+            }
+            T sum{};
+            if constexpr (keel::linalg::ComplexScalar<T>) {
+                sum = T(keel::as<R>(acc64.real()), keel::as<R>(acc64.imag()));
+            } else {
+                sum = keel::as<R>(acc64.real());
+            }
+            if (beta_zero) {
+                set_c(i, j, alpha * sum);
+            } else {
+                set_c(i, j, beta * at_mat(C, ldc, i, j) + alpha * sum);
+            }
+        }
+    }
+}
+
+template <typename T>
+void test_gemm_type_suite(keel::f64 tol) {
+    using namespace keel::linalg;
+    using R = RealOf<T>;
+    const MatrixLayout layouts[2] = {MatrixLayout::ColMajor, MatrixLayout::RowMajor};
+    const MatrixTranspose trans_modes[3] = {
+        MatrixTranspose::NoTrans,
+        MatrixTranspose::Trans,
+        MatrixTranspose::ConjTrans,
+    };
+
+    const T alpha_gen = [&]() {
+        if constexpr (ComplexScalar<T>) return T(R(1.25), R(-0.5));
+        else return R(1.35);
+    }();
+    const T beta_gen = [&]() {
+        if constexpr (ComplexScalar<T>) return T(R(-0.75), R(0.25));
+        else return R(-0.65);
+    }();
+
+    // All 9 transpose combinations x both layouts x small/tail/unpacked shapes + padded leading dimensions
+    for (keel::usize li = 0; li < 2; ++li) {
+        const MatrixLayout layout = layouts[li];
+        const keel::usize m = 19, n = 17, k = 23;
+        const keel::usize pad = 5;
+        for (keel::usize ta_i = 0; ta_i < 3; ++ta_i) {
+            for (keel::usize tb_i = 0; tb_i < 3; ++tb_i) {
+                const MatrixTranspose ta = trans_modes[ta_i];
+                const MatrixTranspose tb = trans_modes[tb_i];
+                const keel::usize a_rows = (ta == MatrixTranspose::NoTrans) ? m : k;
+                const keel::usize a_cols = (ta == MatrixTranspose::NoTrans) ? k : m;
+                const keel::usize b_rows = (tb == MatrixTranspose::NoTrans) ? k : n;
+                const keel::usize b_cols = (tb == MatrixTranspose::NoTrans) ? n : k;
+                const keel::usize lda = ((layout == MatrixLayout::ColMajor) ? a_rows : a_cols) + pad;
+                const keel::usize ldb = ((layout == MatrixLayout::ColMajor) ? b_rows : b_cols) + pad;
+                const keel::usize ldc = ((layout == MatrixLayout::ColMajor) ? m : n) + pad;
+                const keel::usize a_sz = lda * (((layout == MatrixLayout::ColMajor) ? a_cols : a_rows) + 1);
+                const keel::usize b_sz = ldb * (((layout == MatrixLayout::ColMajor) ? b_cols : b_rows) + 1);
+                const keel::usize c_sz = ldc * (((layout == MatrixLayout::ColMajor) ? n : m) + 1);
+
+                keel::Array<T> A(a_sz), B(b_sz), C_got(c_sz), C_ref(c_sz);
+                for (keel::usize i = 0; i < a_sz; ++i) A[i] = make_scalar_val<T>(i, ta_i, 1201 + li * 10);
+                for (keel::usize i = 0; i < b_sz; ++i) B[i] = make_scalar_val<T>(i, tb_i, 1301 + li * 10);
+                for (keel::usize i = 0; i < c_sz; ++i) {
+                    const T v = make_scalar_val<T>(i, ta_i + tb_i, 1401);
+                    C_got[i] = v;
+                    C_ref[i] = v;
+                }
+
+                gemm(layout, ta, tb, m, n, k, alpha_gen, A.data(), lda, B.data(), ldb, beta_gen, C_got.data(), ldc);
+                gemm_reference_naive(layout, ta, tb, m, n, k, alpha_gen, A.data(), lda, B.data(), ldb, beta_gen,
+                                     C_ref.data(), ldc);
+
+                for (keel::usize i = 0; i < c_sz; ++i) {
+                    CHECK(keel::abs(C_got[i] - C_ref[i]) <= tol * 40.0);
+                }
+            }
+        }
+    }
+
+    // Odd/skinny/multi-block sizes + NaN-in-C when beta == 0
+    struct ShapeCase { keel::usize m; keel::usize n; keel::usize k; };
+    const ShapeCase shapes[] = {
+        {0, 5, 3},
+        {5, 0, 3},
+        {5, 4, 0},
+        {1, 1, 1},
+        {1, 13, 19},
+        {17, 1, 23},
+        {7, 9, 11},
+        {32, 32, 32},
+        {63, 65, 67},
+        {150, 130, 270},
+    };
+    const T nan_c = []() {
+        if constexpr (ComplexScalar<T>) {
+            return T(keel::Limits<R>::quiet_nan(), keel::Limits<R>::quiet_nan());
+        } else {
+            return keel::Limits<R>::quiet_nan();
+        }
+    }();
+
+    for (keel::usize si = 0; si < sizeof(shapes) / sizeof(shapes[0]); ++si) {
+        const keel::usize m = shapes[si].m;
+        const keel::usize n = shapes[si].n;
+        const keel::usize k = shapes[si].k;
+        const MatrixTranspose ta = (si % 2 == 0) ? MatrixTranspose::NoTrans : MatrixTranspose::ConjTrans;
+        const MatrixTranspose tb = (si % 3 == 0) ? MatrixTranspose::Trans : MatrixTranspose::NoTrans;
+        const keel::usize lda = (ta == MatrixTranspose::NoTrans) ? keel::max<keel::usize>(1, m) : keel::max<keel::usize>(1, k);
+        const keel::usize ldb = (tb == MatrixTranspose::NoTrans) ? keel::max<keel::usize>(1, k) : keel::max<keel::usize>(1, n);
+        const keel::usize ldc = keel::max<keel::usize>(1, m);
+
+        const keel::usize a_cols = (ta == MatrixTranspose::NoTrans) ? k : m;
+        const keel::usize b_cols = (tb == MatrixTranspose::NoTrans) ? n : k;
+        keel::Array<T> A(keel::max<keel::usize>(1, lda * a_cols));
+        keel::Array<T> B(keel::max<keel::usize>(1, ldb * b_cols));
+        keel::Array<T> C_nan(keel::max<keel::usize>(1, ldc * n), nan_c);
+        keel::Array<T> C_ref(keel::max<keel::usize>(1, ldc * n), T(0));
+        for (keel::usize i = 0; i < A.size(); ++i) A[i] = make_scalar_val<T>(i, si, 1500);
+        for (keel::usize i = 0; i < B.size(); ++i) B[i] = make_scalar_val<T>(i, si, 1600);
+
+        const T alpha_cur = (si == 7) ? T(0) : alpha_gen;
+        gemm(ta, tb, m, n, k, alpha_cur, A.data(), lda, B.data(), ldb, T(0), C_nan.data(), ldc);
+        gemm_reference_naive(MatrixLayout::ColMajor, ta, tb, m, n, k, alpha_cur, A.data(), lda, B.data(), ldb, T(0),
+                             C_ref.data(), ldc);
+        for (keel::usize j = 0; j < n; ++j) {
+            for (keel::usize i = 0; i < m; ++i) {
+                CHECK(keel::is_finite(keel::abs(C_nan[i + j * ldc])));
+                CHECK(keel::abs(C_nan[i + j * ldc] - C_ref[i + j * ldc]) <= tol * 150.0);
+            }
+        }
+    }
+}
+
+void test_gemm_stage2_full() {
+    test_gemm_type_suite<keel::f32>(1e-5);
+    test_gemm_type_suite<keel::f64>(1e-12);
+    test_gemm_type_suite<keel::c32>(1e-5);
+    test_gemm_type_suite<keel::c64>(1e-12);
+}
+
 void test_thread_control_and_types() {
     static_assert(!keel::linalg::ScalarTraits<keel::f32>::kIsComplex);
     static_assert(!keel::linalg::ScalarTraits<keel::f64>::kIsComplex);
@@ -1967,6 +2202,7 @@ int main(int argc, char** argv) {
     test_blas1_full();
     test_blas2();
     test_gemm();
+    test_gemm_stage2_full();
     test_complex_gram_hermitian();
     test_complex_gemv_and_small_gemm();
     test_trsm_and_syrk();

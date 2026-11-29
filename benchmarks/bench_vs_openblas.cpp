@@ -19,6 +19,8 @@ using namespace keel::linalg;
 
 constexpr i32 kCblasColMajor = 102;
 constexpr i32 kCblasNoTrans = 111;
+constexpr i32 kCblasTrans = 112;
+constexpr i32 kCblasConjTrans = 113;
 constexpr i32 kCblasUpper = 121;
 constexpr i32 kCblasNonUnit = 131;
 constexpr i32 kCblasLeft = 141;
@@ -50,8 +52,12 @@ struct OpenBlasApi {
     void (*cblas_zdrot)(i32 n, void* x, i32 incx, void* y, i32 incy, f64 c, f64 s) = nullptr;
     void (*cblas_dgemv)(i32 order, i32 trans, i32 m, i32 n, f64 alpha, const f64* a, i32 lda, const f64* x,
                         i32 incx, f64 beta, f64* y, i32 incy) = nullptr;
+    void (*cblas_sgemm)(i32 order, i32 ta, i32 tb, i32 m, i32 n, i32 k, f32 alpha, const f32* a, i32 lda,
+                        const f32* b, i32 ldb, f32 beta, f32* c, i32 ldc) = nullptr;
     void (*cblas_dgemm)(i32 order, i32 ta, i32 tb, i32 m, i32 n, i32 k, f64 alpha, const f64* a, i32 lda,
                         const f64* b, i32 ldb, f64 beta, f64* c, i32 ldc) = nullptr;
+    void (*cblas_cgemm)(i32 order, i32 ta, i32 tb, i32 m, i32 n, i32 k, const void* alpha, const void* a, i32 lda,
+                        const void* b, i32 ldb, const void* beta, void* c, i32 ldc) = nullptr;
     void (*cblas_zgemm)(i32 order, i32 ta, i32 tb, i32 m, i32 n, i32 k, const void* alpha, const void* a, i32 lda,
                         const void* b, i32 ldb, const void* beta, void* c, i32 ldc) = nullptr;
     void (*cblas_dtrsm)(i32 order, i32 side, i32 uplo, i32 ta, i32 diag, i32 m, i32 n, f64 alpha, const f64* a,
@@ -169,7 +175,9 @@ bool try_load_openblas(OpenBlasApi& api, StringRef explicit_path, u32 threads) {
         api.cblas_drot = resolve_sym<decltype(api.cblas_drot)>(api.lib, "cblas_drot");
         api.cblas_zdrot = resolve_sym<decltype(api.cblas_zdrot)>(api.lib, "cblas_zdrot");
         api.cblas_dgemv = resolve_sym<decltype(api.cblas_dgemv)>(api.lib, "cblas_dgemv");
+        api.cblas_sgemm = resolve_sym<decltype(api.cblas_sgemm)>(api.lib, "cblas_sgemm");
         api.cblas_dgemm = p_dgemm;
+        api.cblas_cgemm = resolve_sym<decltype(api.cblas_cgemm)>(api.lib, "cblas_cgemm");
         api.cblas_zgemm = resolve_sym<decltype(api.cblas_zgemm)>(api.lib, "cblas_zgemm");
         api.cblas_dtrsm = resolve_sym<decltype(api.cblas_dtrsm)>(api.lib, "cblas_dtrsm");
         api.cblas_dsyrk = resolve_sym<decltype(api.cblas_dsyrk)>(api.lib, "cblas_dsyrk");
@@ -216,6 +224,15 @@ void fill_spd_f64(f64* dst, usize n, u64 seed) {
     }
 }
 
+void fill_rand_f32(f32* dst, usize count, u64 seed) {
+    u64 s = seed;
+    for (usize i = 0; i < count; ++i) {
+        s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+        const u64 mant = (s >> 11) & 0x1FFFFFFFFFFFFFULL;
+        dst[i] = as<f32>((as<f64>(mant) / as<f64>(1ULL << 53)) - 0.5);
+    }
+}
+
 void fill_cmat(c64* dst, usize n, u64 seed) {
     u64 s = seed;
     for (usize i = 0; i < n * n; ++i) {
@@ -230,10 +247,44 @@ void fill_cmat(c64* dst, usize n, u64 seed) {
     }
 }
 
+void fill_c32_mat(c32* dst, usize n, u64 seed) {
+    u64 s = seed;
+    for (usize i = 0; i < n * n; ++i) {
+        s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+        const f32 re = as<f32>((as<f64>((s >> 11) & 0x1FFFFFFFFFFFFFULL) / as<f64>(1ULL << 53)) - 0.5);
+        s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+        const f32 im = as<f32>((as<f64>((s >> 11) & 0x1FFFFFFFFFFFFFULL) / as<f64>(1ULL << 53)) - 0.5);
+        dst[i] = c32(re, im);
+    }
+    for (usize i = 0; i < n; ++i) {
+        dst[i + i * n] += c32(as<f32>(n) + 2.0f, 0.0f);
+    }
+}
+
+f64 max_abs_diff_f32(const f32* a, const f32* b, usize count) {
+    f64 m = 0.0;
+    for (usize i = 0; i < count; ++i) {
+        const f64 d = keel::abs(as<f64>(a[i]) - as<f64>(b[i]));
+        if (d > m) m = d;
+    }
+    return m;
+}
+
 f64 max_abs_diff_f64(const f64* a, const f64* b, usize count) {
     f64 m = 0.0;
     for (usize i = 0; i < count; ++i) {
         const f64 d = keel::abs(a[i] - b[i]);
+        if (d > m) m = d;
+    }
+    return m;
+}
+
+f64 max_abs_diff_c32(const c32* a, const c32* b, usize count) {
+    f64 m = 0.0;
+    for (usize i = 0; i < count; ++i) {
+        const f64 dr = as<f64>(a[i].real()) - as<f64>(b[i].real());
+        const f64 di = as<f64>(a[i].imag()) - as<f64>(b[i].imag());
+        const f64 d = keel::hypot(dr, di);
         if (d > m) m = d;
     }
     return m;
@@ -542,6 +593,37 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
     const usize sizes[] = {8, 32, 64, 128, 256, 512, 1024};
     const usize count = quick ? 6 : 7;
 
+    // sgemm
+    for (usize si = 0; si < count; ++si) {
+        const usize n = sizes[si];
+        const u32 reps = (n <= 32) ? 3000u : (n <= 64) ? 800u : (n <= 128) ? 200u : (n <= 256) ? 50u : (n <= 512) ? 12u : 3u;
+        Array<f32> A(n * n), B(n * n), C(n * n, 0.0f), C_ob(n * n, 0.0f);
+        fill_rand_f32(A.data(), n * n, 37 + si);
+        fill_rand_f32(B.data(), n * n, 38 + si);
+
+        const f64 kt = measure_sec(
+            [&]() {
+                keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0f, A.data(), n,
+                                   B.data(), n, 0.0f, C.data(), n);
+            },
+            reps);
+        f64 ot = 0.0;
+        f64 err = 0.0;
+        if (ob.cblas_sgemm) {
+            const i32 ni = as<i32>(n);
+            ot = measure_sec(
+                [&]() {
+                    ob.cblas_sgemm(kCblasColMajor, kCblasNoTrans, kCblasNoTrans, ni, ni, ni, 1.0f, A.data(), ni,
+                                   B.data(), ni, 0.0f, C_ob.data(), ni);
+                },
+                reps);
+            err = max_abs_diff_f32(C.data(), C_ob.data(), n * n);
+        }
+        const f64 flops = 2.0 * as<f64>(n) * as<f64>(n) * as<f64>(n);
+        print_row("sgemm", n, kt * 1e3, flops / kt * 1e-9, ob.cblas_sgemm != nullptr, ot * 1e3,
+                  (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+    }
+
     // dgemm
     for (usize si = 0; si < count; ++si) {
         const usize n = sizes[si];
@@ -570,6 +652,73 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
         }
         const f64 flops = 2.0 * as<f64>(n) * as<f64>(n) * as<f64>(n);
         print_row("dgemm", n, kt * 1e3, flops / kt * 1e-9, ob.cblas_dgemm != nullptr, ot * 1e3,
+                  (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+    }
+
+    // dgemm (NoTrans x Trans)
+    {
+        const usize nt_sizes[] = {256, 512};
+        for (usize si = 0; si < 2; ++si) {
+            const usize n = nt_sizes[si];
+            const u32 reps = (n <= 256) ? 25u : 6u;
+            Array<f64> A(n * n), B(n * n), C(n * n, 0.0), C_ob(n * n, 0.0);
+            fill_rand_f64(A.data(), n * n, 45 + si);
+            fill_rand_f64(B.data(), n * n, 46 + si);
+
+            const f64 kt = measure_sec(
+                [&]() {
+                    keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::Trans, n, n, n, 1.0, A.data(), n,
+                                       B.data(), n, 0.0, C.data(), n);
+                },
+                reps);
+            f64 ot = 0.0;
+            f64 err = 0.0;
+            if (ob.cblas_dgemm) {
+                const i32 ni = as<i32>(n);
+                ot = measure_sec(
+                    [&]() {
+                        ob.cblas_dgemm(kCblasColMajor, kCblasNoTrans, kCblasTrans, ni, ni, ni, 1.0, A.data(), ni,
+                                       B.data(), ni, 0.0, C_ob.data(), ni);
+                    },
+                    reps);
+                err = max_abs_diff_f64(C.data(), C_ob.data(), n * n);
+            }
+            const f64 flops = 2.0 * as<f64>(n) * as<f64>(n) * as<f64>(n);
+            print_row("dgemm(NT)", n, kt * 1e3, flops / kt * 1e-9, ob.cblas_dgemm != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+    }
+
+    // cgemm
+    for (usize si = 0; si < count; ++si) {
+        const usize n = sizes[si];
+        const u32 reps = (n <= 32) ? 1500u : (n <= 64) ? 400u : (n <= 128) ? 80u : (n <= 256) ? 20u : (n <= 512) ? 5u : 2u;
+        Array<c32> A(n * n), B(n * n), C(n * n, c32(0.0f, 0.0f)), C_ob(n * n, c32(0.0f, 0.0f));
+        fill_c32_mat(A.data(), n, 49 + si);
+        fill_c32_mat(B.data(), n, 50 + si);
+        const c32 one(1.0f, 0.0f);
+        const c32 zero(0.0f, 0.0f);
+
+        const f64 kt = measure_sec(
+            [&]() {
+                keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one, A.data(), n,
+                                   B.data(), n, zero, C.data(), n);
+            },
+            reps);
+        f64 ot = 0.0;
+        f64 err = 0.0;
+        if (ob.cblas_cgemm) {
+            const i32 ni = as<i32>(n);
+            ot = measure_sec(
+                [&]() {
+                    ob.cblas_cgemm(kCblasColMajor, kCblasNoTrans, kCblasNoTrans, ni, ni, ni, &one, A.data(), ni,
+                                   B.data(), ni, &zero, C_ob.data(), ni);
+                },
+                reps);
+            err = max_abs_diff_c32(C.data(), C_ob.data(), n * n);
+        }
+        const f64 flops = 8.0 * as<f64>(n) * as<f64>(n) * as<f64>(n);
+        print_row("cgemm", n, kt * 1e3, flops / kt * 1e-9, ob.cblas_cgemm != nullptr, ot * 1e3,
                   (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
     }
 
@@ -604,6 +753,42 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
         const f64 flops = 8.0 * as<f64>(n) * as<f64>(n) * as<f64>(n);
         print_row("zgemm", n, kt * 1e3, flops / kt * 1e-9, ob.cblas_zgemm != nullptr, ot * 1e3,
                   (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+    }
+
+    // zgemm (ConjTrans x NoTrans)
+    {
+        const usize nt_sizes[] = {256, 512};
+        for (usize si = 0; si < 2; ++si) {
+            const usize n = nt_sizes[si];
+            const u32 reps = (n <= 256) ? 12u : 3u;
+            Array<c64> A(n * n), B(n * n), C(n * n, c64(0.0, 0.0)), C_ob(n * n, c64(0.0, 0.0));
+            fill_cmat(A.data(), n, 55 + si);
+            fill_cmat(B.data(), n, 56 + si);
+            const c64 one(1.0, 0.0);
+            const c64 zero(0.0, 0.0);
+
+            const f64 kt = measure_sec(
+                [&]() {
+                    keel::linalg::gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, n, n, n, one, A.data(),
+                                       n, B.data(), n, zero, C.data(), n);
+                },
+                reps);
+            f64 ot = 0.0;
+            f64 err = 0.0;
+            if (ob.cblas_zgemm) {
+                const i32 ni = as<i32>(n);
+                ot = measure_sec(
+                    [&]() {
+                        ob.cblas_zgemm(kCblasColMajor, kCblasConjTrans, kCblasNoTrans, ni, ni, ni, &one, A.data(), ni,
+                                       B.data(), ni, &zero, C_ob.data(), ni);
+                    },
+                    reps);
+                err = max_abs_diff_c64(C.data(), C_ob.data(), n * n);
+            }
+            const f64 flops = 8.0 * as<f64>(n) * as<f64>(n) * as<f64>(n);
+            print_row("zgemm(CN)", n, kt * 1e3, flops / kt * 1e-9, ob.cblas_zgemm != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
     }
 
     // dtrsm & dsyrk

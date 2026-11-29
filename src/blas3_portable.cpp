@@ -10,8 +10,8 @@ namespace keel::linalg {
 
 template <typename T>
 static constexpr bool is_complex_type_v = false;
-template <>
-constexpr bool is_complex_type_v<keel::c64> = true;
+template <typename U>
+constexpr bool is_complex_type_v<keel::Complex<U>> = true;
 
 // Basic portable GEMM implementation with optional threading
 template <typename T>
@@ -427,9 +427,25 @@ void syrk_generic(MatrixUplo uplo, MatrixTranspose trans,
 }
 
 void gemm(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n, keel::usize k,
+          f32 alpha, const f32 *A, keel::usize lda,
+          const f32 *B, keel::usize ldb,
+          f32 beta, f32 *C, keel::usize ldc) noexcept
+{
+    gemm_portable(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+}
+
+void gemm(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n, keel::usize k,
           f64 alpha, const f64 *A, keel::usize lda,
           const f64 *B, keel::usize ldb,
           f64 beta, f64 *C, keel::usize ldc) noexcept
+{
+    gemm_portable(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+}
+
+void gemm(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n, keel::usize k,
+          keel::c32 alpha, const keel::c32 *A, keel::usize lda,
+          const keel::c32 *B, keel::usize ldb,
+          keel::c32 beta, keel::c32 *C, keel::usize ldc) noexcept
 {
     gemm_portable(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
 }
@@ -440,6 +456,48 @@ void gemm(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::u
           keel::c64 beta, keel::c64 *C, keel::usize ldc) noexcept
 {
     gemm_portable(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+}
+
+template <typename T>
+static void gemm_layout_portable(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb,
+                                 keel::usize m, keel::usize n, keel::usize k,
+                                 T alpha, const T *A, keel::usize lda,
+                                 const T *B, keel::usize ldb,
+                                 T beta, T *C, keel::usize ldc) noexcept
+{
+    if (layout == MatrixLayout::ColMajor) {
+        gemm(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+    } else {
+        gemm(transb, transa, n, m, k, alpha, B, ldb, A, lda, beta, C, ldc);
+    }
+}
+
+void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n,
+          keel::usize k, f32 alpha, const f32 *A, keel::usize lda, const f32 *B, keel::usize ldb, f32 beta, f32 *C,
+          keel::usize ldc) noexcept
+{
+    gemm_layout_portable(layout, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+}
+
+void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n,
+          keel::usize k, f64 alpha, const f64 *A, keel::usize lda, const f64 *B, keel::usize ldb, f64 beta, f64 *C,
+          keel::usize ldc) noexcept
+{
+    gemm_layout_portable(layout, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+}
+
+void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n,
+          keel::usize k, keel::c32 alpha, const keel::c32 *A, keel::usize lda, const keel::c32 *B, keel::usize ldb,
+          keel::c32 beta, keel::c32 *C, keel::usize ldc) noexcept
+{
+    gemm_layout_portable(layout, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+}
+
+void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n,
+          keel::usize k, keel::c64 alpha, const keel::c64 *A, keel::usize lda, const keel::c64 *B, keel::usize ldb,
+          keel::c64 beta, keel::c64 *C, keel::usize ldc) noexcept
+{
+    gemm_layout_portable(layout, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
 }
 
 void trsm(MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag,

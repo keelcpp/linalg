@@ -5,17 +5,43 @@
 namespace keel::linalg {
 
 // ============================================================================
-// BLAS Level 3 (Matrix-Matrix Operations, Column-Major)
+// BLAS Level 3 (Matrix-Matrix Operations)
 // ============================================================================
 
-/// General matrix-matrix multiply: C = alpha * op(A) * op(B) + beta * C (f64).
+/// General matrix-matrix multiply (column-major): C = alpha * op(A) * op(B) + beta * C (f32).
+/// op(A) is (m x k), op(B) is (k x n), C is (m x n).
+void gemm(MatrixTranspose transa, MatrixTranspose transb, usize m, usize n, usize k, f32 alpha, const f32* A, usize lda,
+          const f32* B, usize ldb, f32 beta, f32* C, usize ldc) noexcept;
+
+/// General matrix-matrix multiply (column-major): C = alpha * op(A) * op(B) + beta * C (f64).
 /// op(A) is (m x k), op(B) is (k x n), C is (m x n).
 void gemm(MatrixTranspose transa, MatrixTranspose transb, usize m, usize n, usize k, f64 alpha, const f64* A, usize lda,
           const f64* B, usize ldb, f64 beta, f64* C, usize ldc) noexcept;
 
-/// General matrix-matrix multiply: C = alpha * op(A) * op(B) + beta * C (c64).
+/// General matrix-matrix multiply (column-major): C = alpha * op(A) * op(B) + beta * C (c32).
+void gemm(MatrixTranspose transa, MatrixTranspose transb, usize m, usize n, usize k, c32 alpha, const c32* A, usize lda,
+          const c32* B, usize ldb, c32 beta, c32* C, usize ldc) noexcept;
+
+/// General matrix-matrix multiply (column-major): C = alpha * op(A) * op(B) + beta * C (c64).
 void gemm(MatrixTranspose transa, MatrixTranspose transb, usize m, usize n, usize k, c64 alpha, const c64* A, usize lda,
           const c64* B, usize ldb, c64 beta, c64* C, usize ldc) noexcept;
+
+/// General matrix-matrix multiply with explicit layout (ColMajor or RowMajor):
+/// C = alpha * op(A) * op(B) + beta * C (f32).
+void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb, usize m, usize n, usize k, f32 alpha,
+          const f32* A, usize lda, const f32* B, usize ldb, f32 beta, f32* C, usize ldc) noexcept;
+
+/// General matrix-matrix multiply with explicit layout (f64).
+void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb, usize m, usize n, usize k, f64 alpha,
+          const f64* A, usize lda, const f64* B, usize ldb, f64 beta, f64* C, usize ldc) noexcept;
+
+/// General matrix-matrix multiply with explicit layout (c32).
+void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb, usize m, usize n, usize k, c32 alpha,
+          const c32* A, usize lda, const c32* B, usize ldb, c32 beta, c32* C, usize ldc) noexcept;
+
+/// General matrix-matrix multiply with explicit layout (c64).
+void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb, usize m, usize n, usize k, c64 alpha,
+          const c64* A, usize lda, const c64* B, usize ldb, c64 beta, c64* C, usize ldc) noexcept;
 
 /// Triangular matrix solve: op(A) * X = alpha * B (Left) or X * op(A) = alpha * B (Right) (f64).
 void trsm(MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize m, usize n, f64 alpha,
