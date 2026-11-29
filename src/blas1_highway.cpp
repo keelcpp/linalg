@@ -92,14 +92,23 @@ void ScalComplexVec(usize n, C alpha, C* x) {
     const usize count = n * 2;
     R* ptr = reinterpret_cast<R*>(x);
     usize i = 0;
-    if (lanes >= 2 && lanes <= 64) {
-        alignas(64) R ai_signs[64];
-        for (usize k = 0; k < lanes; k += 2) {
-            ai_signs[k + 0] = -alpha.imag();
-            ai_signs[k + 1] = alpha.imag();
-        }
+    if (lanes >= 2) {
         const auto v_ar = hn::Set(d, alpha.real());
-        const auto v_ai = hn::Load(d, ai_signs);
+        const auto v_ai = hn::OddEven(hn::Set(d, alpha.imag()), hn::Set(d, -alpha.imag()));
+        for (; i + 4 * lanes <= count; i += 4 * lanes) {
+            const auto v0 = hn::LoadU(d, ptr + i + 0 * lanes);
+            const auto v1 = hn::LoadU(d, ptr + i + 1 * lanes);
+            const auto v2 = hn::LoadU(d, ptr + i + 2 * lanes);
+            const auto v3 = hn::LoadU(d, ptr + i + 3 * lanes);
+            const auto r0 = hn::MulAdd(hn::Reverse2(d, v0), v_ai, hn::Mul(v0, v_ar));
+            const auto r1 = hn::MulAdd(hn::Reverse2(d, v1), v_ai, hn::Mul(v1, v_ar));
+            const auto r2 = hn::MulAdd(hn::Reverse2(d, v2), v_ai, hn::Mul(v2, v_ar));
+            const auto r3 = hn::MulAdd(hn::Reverse2(d, v3), v_ai, hn::Mul(v3, v_ar));
+            hn::StoreU(r0, d, ptr + i + 0 * lanes);
+            hn::StoreU(r1, d, ptr + i + 1 * lanes);
+            hn::StoreU(r2, d, ptr + i + 2 * lanes);
+            hn::StoreU(r3, d, ptr + i + 3 * lanes);
+        }
         for (; i + 2 * lanes <= count; i += 2 * lanes) {
             const auto v0 = hn::LoadU(d, ptr + i + 0 * lanes);
             const auto v1 = hn::LoadU(d, ptr + i + 1 * lanes);
@@ -119,27 +128,82 @@ void ScalComplexVec(usize n, C alpha, C* x) {
 }
 
 template <RealScalar R>
-void AxpyRealVec(usize n, R alpha, const R* x, R* y) {
-    if (n == 0 || alpha == R(0)) return;
+HWY_NOINLINE void AxpyRealOverlapFallback(usize n, R alpha, const R* x, R* y) {
     const hn::ScalableTag<R> d;
     const usize lanes = hn::Lanes(d);
     const auto va = hn::Set(d, alpha);
     usize i = 0;
-    for (; i + 4 * lanes <= n; i += 4 * lanes) {
-        hn::StoreU(hn::MulAdd(hn::LoadU(d, x + i + 0 * lanes), va, hn::LoadU(d, y + i + 0 * lanes)), d,
-                   y + i + 0 * lanes);
-        hn::StoreU(hn::MulAdd(hn::LoadU(d, x + i + 1 * lanes), va, hn::LoadU(d, y + i + 1 * lanes)), d,
-                   y + i + 1 * lanes);
-        hn::StoreU(hn::MulAdd(hn::LoadU(d, x + i + 2 * lanes), va, hn::LoadU(d, y + i + 2 * lanes)), d,
-                   y + i + 2 * lanes);
-        hn::StoreU(hn::MulAdd(hn::LoadU(d, x + i + 3 * lanes), va, hn::LoadU(d, y + i + 3 * lanes)), d,
-                   y + i + 3 * lanes);
+    for (; i + lanes <= n; i += lanes) {
+        hn::StoreU(hn::MulAdd(hn::LoadU(d, x + i), va, hn::LoadU(d, y + i)), d, y + i);
+    }
+    for (; i < n; ++i) y[i] += alpha * x[i];
+}
+
+template <RealScalar R>
+void AxpyRealVec(usize n, R alpha, const R* x, R* y) {
+    if (n == 0 || alpha == R(0)) return;
+    if (x == y) {
+        ScalRealVec(n, R(1) + alpha, y);
+        return;
+    }
+    const bool disjoint = (reinterpret_cast<usize>(x + n) <= reinterpret_cast<usize>(y)) ||
+                          (reinterpret_cast<usize>(y + n) <= reinterpret_cast<usize>(x));
+    if (!disjoint) {
+        AxpyRealOverlapFallback(n, alpha, x, y);
+        return;
+    }
+    const hn::ScalableTag<R> d;
+    const usize lanes = hn::Lanes(d);
+    const auto va = hn::Set(d, alpha);
+    usize i = 0;
+    const usize mis = reinterpret_cast<usize>(y) & usize{31};
+    if (mis != 0 && (mis % sizeof(R)) == 0 && n >= 8 * lanes) {
+        const usize peel = (usize{32} - mis) / sizeof(R);
+#if defined(__clang__)
+#pragma clang loop vectorize(disable) unroll(disable)
+#endif
+        for (; i < peel; ++i) y[i] += alpha * x[i];
+    }
+    if (n - i >= 4 * lanes) {
+        usize blocks4 = (n - i) / (4 * lanes);
+        const R* __restrict__ xp = x + i;
+        R* __restrict__ yp = y + i;
+        i += blocks4 * 4 * lanes;
+        for (; blocks4 > 0; --blocks4, xp += 4 * lanes, yp += 4 * lanes) {
+            auto vy0 = hn::LoadU(d, yp + 0 * lanes);
+            auto vy1 = hn::LoadU(d, yp + 1 * lanes);
+            auto vy2 = hn::LoadU(d, yp + 2 * lanes);
+            auto vy3 = hn::LoadU(d, yp + 3 * lanes);
+            const auto vx0 = hn::LoadU(d, xp + 0 * lanes);
+            const auto vx1 = hn::LoadU(d, xp + 1 * lanes);
+            const auto vx2 = hn::LoadU(d, xp + 2 * lanes);
+            const auto vx3 = hn::LoadU(d, xp + 3 * lanes);
+            vy0 = hn::MulAdd(vx0, va, vy0);
+            vy1 = hn::MulAdd(vx1, va, vy1);
+            vy2 = hn::MulAdd(vx2, va, vy2);
+            vy3 = hn::MulAdd(vx3, va, vy3);
+            hn::StoreU(vy0, d, yp + 0 * lanes);
+            hn::StoreU(vy1, d, yp + 1 * lanes);
+            hn::StoreU(vy2, d, yp + 2 * lanes);
+            hn::StoreU(vy3, d, yp + 3 * lanes);
+        }
     }
     for (; i + lanes <= n; i += lanes) {
         hn::StoreU(hn::MulAdd(hn::LoadU(d, x + i), va, hn::LoadU(d, y + i)), d, y + i);
     }
     for (; i < n; ++i) {
         y[i] += alpha * x[i];
+    }
+}
+
+template <ComplexScalar C, bool ConjX>
+HWY_NOINLINE void AxpyComplexOverlapFallback(usize n, C alpha, const C* x, C* y) {
+    for (usize c = 0; c < n; ++c) {
+        if constexpr (ConjX) {
+            y[c] += alpha * keel::conj(x[c]);
+        } else {
+            y[c] += alpha * x[c];
+        }
     }
 }
 
@@ -151,51 +215,110 @@ void AxpyComplexVec(usize n, C alpha, const C* x, C* y) {
         AxpyRealVec(n * 2, alpha.real(), reinterpret_cast<const R*>(x), reinterpret_cast<R*>(y));
         return;
     }
+    if (x == y && !ConjX) {
+        ScalComplexVec(n, C(R(1) + alpha.real(), alpha.imag()), y);
+        return;
+    }
+    const bool disjoint = (reinterpret_cast<usize>(x + n) <= reinterpret_cast<usize>(y)) ||
+                          (reinterpret_cast<usize>(y + n) <= reinterpret_cast<usize>(x));
+    if (!disjoint) {
+        AxpyComplexOverlapFallback<C, ConjX>(n, alpha, x, y);
+        return;
+    }
     const hn::ScalableTag<R> d;
     const usize lanes = hn::Lanes(d);
-    const usize count = n * 2;
-    const R* xp = reinterpret_cast<const R*>(x);
-    R* yp = reinterpret_cast<R*>(y);
-    usize i = 0;
-    if (lanes >= 2 && lanes <= 64) {
-        alignas(64) R same_arr[64];
-        alignas(64) R cross_arr[64];
-        for (usize k = 0; k < lanes; k += 2) {
-            if constexpr (ConjX) {
-                same_arr[k + 0] = alpha.real();
-                same_arr[k + 1] = -alpha.real();
-                cross_arr[k + 0] = alpha.imag();
-                cross_arr[k + 1] = alpha.imag();
-            } else {
-                same_arr[k + 0] = alpha.real();
-                same_arr[k + 1] = alpha.real();
-                cross_arr[k + 0] = -alpha.imag();
-                cross_arr[k + 1] = alpha.imag();
-            }
+    usize c_idx = 0;
+    const usize mis = reinterpret_cast<usize>(y) & usize{31};
+    if constexpr (sizeof(C) == 16) {
+        if (mis == usize{16} && n >= 4 * lanes) {
+            y[0] += ConjX ? (alpha * keel::conj(x[0])) : (alpha * x[0]);
+            c_idx = 1;
         }
-        const auto v_same = hn::Load(d, same_arr);
-        const auto v_cross = hn::Load(d, cross_arr);
-        for (; i + 2 * lanes <= count; i += 2 * lanes) {
-            const auto vx0 = hn::LoadU(d, xp + i + 0 * lanes);
-            const auto vx1 = hn::LoadU(d, xp + i + 1 * lanes);
-            auto vy0 = hn::LoadU(d, yp + i + 0 * lanes);
-            auto vy1 = hn::LoadU(d, yp + i + 1 * lanes);
-            vy0 = hn::MulAdd(vx0, v_same, vy0);
-            vy1 = hn::MulAdd(vx1, v_same, vy1);
-            vy0 = hn::MulAdd(hn::Reverse2(d, vx0), v_cross, vy0);
-            vy1 = hn::MulAdd(hn::Reverse2(d, vx1), v_cross, vy1);
-            hn::StoreU(vy0, d, yp + i + 0 * lanes);
-            hn::StoreU(vy1, d, yp + i + 1 * lanes);
-        }
-        for (; i + lanes <= count; i += lanes) {
-            const auto vx0 = hn::LoadU(d, xp + i);
-            auto vy0 = hn::LoadU(d, yp + i);
-            vy0 = hn::MulAdd(vx0, v_same, vy0);
-            vy0 = hn::MulAdd(hn::Reverse2(d, vx0), v_cross, vy0);
-            hn::StoreU(vy0, d, yp + i);
+    } else if (mis != 0 && (mis % sizeof(C)) == 0 && n >= 4 * lanes) {
+        const usize peel = (usize{32} - mis) / sizeof(C);
+#if defined(__clang__)
+#pragma clang loop vectorize(disable) unroll(disable)
+#endif
+        for (; c_idx < peel; ++c_idx) {
+            y[c_idx] += ConjX ? (alpha * keel::conj(x[c_idx])) : (alpha * x[c_idx]);
         }
     }
-    for (usize c = i / 2; c < n; ++c) {
+    const usize rem = (n - c_idx) * 2;
+    const R* __restrict__ xrp = reinterpret_cast<const R*>(x + c_idx);
+    R* __restrict__ yrp = reinterpret_cast<R*>(y + c_idx);
+    usize i = 0;
+    if (lanes >= 2) {
+        const auto v_same = ConjX ? hn::OddEven(hn::Set(d, -alpha.real()), hn::Set(d, alpha.real()))
+                                  : hn::Set(d, alpha.real());
+        const auto v_cross = ConjX ? hn::Set(d, alpha.imag())
+                                   : hn::OddEven(hn::Set(d, alpha.imag()), hn::Set(d, -alpha.imag()));
+        if (rem >= 8 * lanes) {
+            usize blocks8 = rem / (8 * lanes);
+            i = blocks8 * 8 * lanes;
+            for (; blocks8 > 0; --blocks8, xrp += 8 * lanes, yrp += 8 * lanes) {
+                const auto vx0 = hn::LoadU(d, xrp + 0 * lanes);
+                const auto vx1 = hn::LoadU(d, xrp + 1 * lanes);
+                const auto vx2 = hn::LoadU(d, xrp + 2 * lanes);
+                const auto vx3 = hn::LoadU(d, xrp + 3 * lanes);
+                auto vy0 = hn::LoadU(d, yrp + 0 * lanes);
+                auto vy1 = hn::LoadU(d, yrp + 1 * lanes);
+                auto vy2 = hn::LoadU(d, yrp + 2 * lanes);
+                auto vy3 = hn::LoadU(d, yrp + 3 * lanes);
+                vy0 = hn::MulAdd(hn::Reverse2(d, vx0), v_cross, hn::MulAdd(vx0, v_same, vy0));
+                vy1 = hn::MulAdd(hn::Reverse2(d, vx1), v_cross, hn::MulAdd(vx1, v_same, vy1));
+                vy2 = hn::MulAdd(hn::Reverse2(d, vx2), v_cross, hn::MulAdd(vx2, v_same, vy2));
+                vy3 = hn::MulAdd(hn::Reverse2(d, vx3), v_cross, hn::MulAdd(vx3, v_same, vy3));
+                hn::StoreU(vy0, d, yrp + 0 * lanes);
+                hn::StoreU(vy1, d, yrp + 1 * lanes);
+                hn::StoreU(vy2, d, yrp + 2 * lanes);
+                hn::StoreU(vy3, d, yrp + 3 * lanes);
+                const auto vx4 = hn::LoadU(d, xrp + 4 * lanes);
+                const auto vx5 = hn::LoadU(d, xrp + 5 * lanes);
+                const auto vx6 = hn::LoadU(d, xrp + 6 * lanes);
+                const auto vx7 = hn::LoadU(d, xrp + 7 * lanes);
+                auto vy4 = hn::LoadU(d, yrp + 4 * lanes);
+                auto vy5 = hn::LoadU(d, yrp + 5 * lanes);
+                auto vy6 = hn::LoadU(d, yrp + 6 * lanes);
+                auto vy7 = hn::LoadU(d, yrp + 7 * lanes);
+                vy4 = hn::MulAdd(hn::Reverse2(d, vx4), v_cross, hn::MulAdd(vx4, v_same, vy4));
+                vy5 = hn::MulAdd(hn::Reverse2(d, vx5), v_cross, hn::MulAdd(vx5, v_same, vy5));
+                vy6 = hn::MulAdd(hn::Reverse2(d, vx6), v_cross, hn::MulAdd(vx6, v_same, vy6));
+                vy7 = hn::MulAdd(hn::Reverse2(d, vx7), v_cross, hn::MulAdd(vx7, v_same, vy7));
+                hn::StoreU(vy4, d, yrp + 4 * lanes);
+                hn::StoreU(vy5, d, yrp + 5 * lanes);
+                hn::StoreU(vy6, d, yrp + 6 * lanes);
+                hn::StoreU(vy7, d, yrp + 7 * lanes);
+            }
+        }
+        if (rem - i >= 4 * lanes) {
+            const auto vx0 = hn::LoadU(d, xrp + 0 * lanes);
+            const auto vx1 = hn::LoadU(d, xrp + 1 * lanes);
+            const auto vx2 = hn::LoadU(d, xrp + 2 * lanes);
+            const auto vx3 = hn::LoadU(d, xrp + 3 * lanes);
+            auto vy0 = hn::LoadU(d, yrp + 0 * lanes);
+            auto vy1 = hn::LoadU(d, yrp + 1 * lanes);
+            auto vy2 = hn::LoadU(d, yrp + 2 * lanes);
+            auto vy3 = hn::LoadU(d, yrp + 3 * lanes);
+            vy0 = hn::MulAdd(hn::Reverse2(d, vx0), v_cross, hn::MulAdd(vx0, v_same, vy0));
+            vy1 = hn::MulAdd(hn::Reverse2(d, vx1), v_cross, hn::MulAdd(vx1, v_same, vy1));
+            vy2 = hn::MulAdd(hn::Reverse2(d, vx2), v_cross, hn::MulAdd(vx2, v_same, vy2));
+            vy3 = hn::MulAdd(hn::Reverse2(d, vx3), v_cross, hn::MulAdd(vx3, v_same, vy3));
+            hn::StoreU(vy0, d, yrp + 0 * lanes);
+            hn::StoreU(vy1, d, yrp + 1 * lanes);
+            hn::StoreU(vy2, d, yrp + 2 * lanes);
+            hn::StoreU(vy3, d, yrp + 3 * lanes);
+            xrp += 4 * lanes;
+            yrp += 4 * lanes;
+            i += 4 * lanes;
+        }
+        for (; i + lanes <= rem; i += lanes, xrp += lanes, yrp += lanes) {
+            const auto vx0 = hn::LoadU(d, xrp);
+            auto vy0 = hn::LoadU(d, yrp);
+            vy0 = hn::MulAdd(hn::Reverse2(d, vx0), v_cross, hn::MulAdd(vx0, v_same, vy0));
+            hn::StoreU(vy0, d, yrp);
+        }
+    }
+    for (usize c = c_idx + i / 2; c < n; ++c) {
         if constexpr (ConjX) {
             y[c] += alpha * keel::conj(x[c]);
         } else {
@@ -277,17 +400,9 @@ void AxpbyComplexVec(usize n, C alpha, const C* x, C beta, C* y) {
     const R* xp = reinterpret_cast<const R*>(x);
     R* yp = reinterpret_cast<R*>(y);
     usize i = 0;
-    if (lanes >= 2 && lanes <= 64) {
-        alignas(64) R ai_signs[64];
-        alignas(64) R bi_signs[64];
-        for (usize k = 0; k < lanes; k += 2) {
-            ai_signs[k + 0] = -alpha.imag();
-            ai_signs[k + 1] = alpha.imag();
-            bi_signs[k + 0] = -beta.imag();
-            bi_signs[k + 1] = beta.imag();
-        }
+    if (lanes >= 2) {
         const auto v_ar = hn::Set(d, alpha.real());
-        const auto v_ai = hn::Load(d, ai_signs);
+        const auto v_ai = hn::OddEven(hn::Set(d, alpha.imag()), hn::Set(d, -alpha.imag()));
         if (b0) {
             for (; i + lanes <= count; i += lanes) {
                 const auto vx = hn::LoadU(d, xp + i);
@@ -296,7 +411,7 @@ void AxpbyComplexVec(usize n, C alpha, const C* x, C beta, C* y) {
             }
         } else {
             const auto v_br = hn::Set(d, beta.real());
-            const auto v_bi = hn::Load(d, bi_signs);
+            const auto v_bi = hn::OddEven(hn::Set(d, beta.imag()), hn::Set(d, -beta.imag()));
             for (; i + lanes <= count; i += lanes) {
                 const auto vx = hn::LoadU(d, xp + i);
                 const auto vy = hn::LoadU(d, yp + i);
@@ -317,21 +432,46 @@ R DotRealVec(usize n, const R* x, const R* y) {
     if (n == 0) return R(0);
     const hn::ScalableTag<R> d;
     const usize lanes = hn::Lanes(d);
+    R peel_sum = R(0);
+    usize i = 0;
+    const usize mis = reinterpret_cast<usize>(x) & usize{31};
+    if (mis != 0 && (mis % sizeof(R)) == 0 && n >= 8 * lanes) {
+        const usize peel = (usize{32} - mis) / sizeof(R);
+#if defined(__clang__)
+#pragma clang loop vectorize(disable) unroll(disable)
+#endif
+        for (; i < peel; ++i) peel_sum += x[i] * y[i];
+    }
     auto acc0 = hn::Zero(d);
     auto acc1 = hn::Zero(d);
     auto acc2 = hn::Zero(d);
     auto acc3 = hn::Zero(d);
-    usize i = 0;
-    for (; i + 4 * lanes <= n; i += 4 * lanes) {
-        acc0 = hn::MulAdd(hn::LoadU(d, x + i + 0 * lanes), hn::LoadU(d, y + i + 0 * lanes), acc0);
-        acc1 = hn::MulAdd(hn::LoadU(d, x + i + 1 * lanes), hn::LoadU(d, y + i + 1 * lanes), acc1);
-        acc2 = hn::MulAdd(hn::LoadU(d, x + i + 2 * lanes), hn::LoadU(d, y + i + 2 * lanes), acc2);
-        acc3 = hn::MulAdd(hn::LoadU(d, x + i + 3 * lanes), hn::LoadU(d, y + i + 3 * lanes), acc3);
+    auto acc4 = hn::Zero(d);
+    auto acc5 = hn::Zero(d);
+    auto acc6 = hn::Zero(d);
+    auto acc7 = hn::Zero(d);
+    if (n - i >= 8 * lanes) {
+        usize blocks = (n - i) / (8 * lanes);
+        const R* xp = x + i;
+        const R* yp = y + i;
+        i += blocks * 8 * lanes;
+        for (; blocks > 0; --blocks, xp += 8 * lanes, yp += 8 * lanes) {
+            acc0 = hn::MulAdd(hn::LoadU(d, xp + 0 * lanes), hn::LoadU(d, yp + 0 * lanes), acc0);
+            acc1 = hn::MulAdd(hn::LoadU(d, xp + 1 * lanes), hn::LoadU(d, yp + 1 * lanes), acc1);
+            acc2 = hn::MulAdd(hn::LoadU(d, xp + 2 * lanes), hn::LoadU(d, yp + 2 * lanes), acc2);
+            acc3 = hn::MulAdd(hn::LoadU(d, xp + 3 * lanes), hn::LoadU(d, yp + 3 * lanes), acc3);
+            acc4 = hn::MulAdd(hn::LoadU(d, xp + 4 * lanes), hn::LoadU(d, yp + 4 * lanes), acc4);
+            acc5 = hn::MulAdd(hn::LoadU(d, xp + 5 * lanes), hn::LoadU(d, yp + 5 * lanes), acc5);
+            acc6 = hn::MulAdd(hn::LoadU(d, xp + 6 * lanes), hn::LoadU(d, yp + 6 * lanes), acc6);
+            acc7 = hn::MulAdd(hn::LoadU(d, xp + 7 * lanes), hn::LoadU(d, yp + 7 * lanes), acc7);
+        }
     }
+    acc0 = hn::Add(hn::Add(hn::Add(acc0, acc4), hn::Add(acc1, acc5)),
+                   hn::Add(hn::Add(acc2, acc6), hn::Add(acc3, acc7)));
     for (; i + lanes <= n; i += lanes) {
         acc0 = hn::MulAdd(hn::LoadU(d, x + i), hn::LoadU(d, y + i), acc0);
     }
-    R total = hn::ReduceSum(d, hn::Add(hn::Add(acc0, acc1), hn::Add(acc2, acc3)));
+    R total = peel_sum + hn::ReduceSum(d, acc0);
     for (; i < n; ++i) {
         total += x[i] * y[i];
     }
@@ -380,53 +520,13 @@ C DotComplexVec(usize n, const C* x, const C* y) {
     if (n == 0) return C(R(0), R(0));
     const hn::ScalableTag<R> d;
     const usize lanes = hn::Lanes(d);
-    const usize count = n * 2;
-    const R* xp = reinterpret_cast<const R*>(x);
-    const R* yp = reinterpret_cast<const R*>(y);
-    R sum_rr = R(0);
-    R sum_ii = R(0);
-    R sum_ri = R(0);
-    R sum_ir = R(0);
-    usize i = 0;
-    if (lanes >= 2 && lanes <= 64) {
-        auto same0 = hn::Zero(d);
-        auto same1 = hn::Zero(d);
-        auto cross0 = hn::Zero(d);
-        auto cross1 = hn::Zero(d);
-        for (; i + 2 * lanes <= count; i += 2 * lanes) {
-            const auto vx0 = hn::LoadU(d, xp + i + 0 * lanes);
-            const auto vy0 = hn::LoadU(d, yp + i + 0 * lanes);
-            same0 = hn::MulAdd(vx0, vy0, same0);
-            cross0 = hn::MulAdd(vx0, hn::Reverse2(d, vy0), cross0);
-            const auto vx1 = hn::LoadU(d, xp + i + 1 * lanes);
-            const auto vy1 = hn::LoadU(d, yp + i + 1 * lanes);
-            same1 = hn::MulAdd(vx1, vy1, same1);
-            cross1 = hn::MulAdd(vx1, hn::Reverse2(d, vy1), cross1);
-        }
-        for (; i + lanes <= count; i += lanes) {
-            const auto vx0 = hn::LoadU(d, xp + i);
-            const auto vy0 = hn::LoadU(d, yp + i);
-            same0 = hn::MulAdd(vx0, vy0, same0);
-            cross0 = hn::MulAdd(vx0, hn::Reverse2(d, vy0), cross0);
-        }
-        alignas(64) R same_buf[64];
-        alignas(64) R cross_buf[64];
-        hn::Store(hn::Add(same0, same1), d, same_buf);
-        hn::Store(hn::Add(cross0, cross1), d, cross_buf);
-        for (usize k = 0; k < lanes; k += 2) {
-            sum_rr += same_buf[k + 0];
-            sum_ii += same_buf[k + 1];
-            sum_ri += cross_buf[k + 0];
-            sum_ir += cross_buf[k + 1];
-        }
-    }
-    R re = ConjX ? (sum_rr + sum_ii) : (sum_rr - sum_ii);
-    R im = ConjX ? (sum_ri - sum_ir) : (sum_ri + sum_ir);
-    for (usize c = i / 2; c < n; ++c) {
-        const R xr = x[c].real();
-        const R xi = x[c].imag();
-        const R yr = y[c].real();
-        const R yi = y[c].imag();
+    R re = R(0);
+    R im = R(0);
+    usize c_idx = 0;
+    const usize mis = reinterpret_cast<usize>(x) & usize{31};
+    auto add_peel = [&](usize c) HWY_ATTR {
+        const R xr = x[c].real(), xi = x[c].imag();
+        const R yr = y[c].real(), yi = y[c].imag();
         if constexpr (ConjX) {
             re += xr * yr + xi * yi;
             im += xr * yi - xi * yr;
@@ -434,6 +534,65 @@ C DotComplexVec(usize n, const C* x, const C* y) {
             re += xr * yr - xi * yi;
             im += xr * yi + xi * yr;
         }
+    };
+    if constexpr (sizeof(C) == 16) {
+        if (mis == usize{16} && n >= 4 * lanes) {
+            add_peel(0);
+            c_idx = 1;
+        }
+    } else if (mis != 0 && (mis % sizeof(C)) == 0 && n >= 4 * lanes) {
+        const usize peel = (usize{32} - mis) / sizeof(C);
+#if defined(__clang__)
+#pragma clang loop vectorize(disable) unroll(disable)
+#endif
+        for (; c_idx < peel; ++c_idx) add_peel(c_idx);
+    }
+    const usize rem = (n - c_idx) * 2;
+    const R* xp = reinterpret_cast<const R*>(x + c_idx);
+    const R* yp = reinterpret_cast<const R*>(y + c_idx);
+    usize i = 0;
+    if (lanes >= 2) {
+        auto same0 = hn::Zero(d), same1 = hn::Zero(d), same2 = hn::Zero(d), same3 = hn::Zero(d);
+        auto cross0 = hn::Zero(d), cross1 = hn::Zero(d), cross2 = hn::Zero(d), cross3 = hn::Zero(d);
+        if (rem >= 4 * lanes) {
+            usize blocks = rem / (4 * lanes);
+            const R* xp_b = xp;
+            const R* yp_b = yp;
+            i = blocks * 4 * lanes;
+            for (; blocks > 0; --blocks, xp_b += 4 * lanes, yp_b += 4 * lanes) {
+                const auto vx0 = hn::LoadU(d, xp_b + 0 * lanes), vy0 = hn::LoadU(d, yp_b + 0 * lanes);
+                const auto vx1 = hn::LoadU(d, xp_b + 1 * lanes), vy1 = hn::LoadU(d, yp_b + 1 * lanes);
+                const auto vx2 = hn::LoadU(d, xp_b + 2 * lanes), vy2 = hn::LoadU(d, yp_b + 2 * lanes);
+                const auto vx3 = hn::LoadU(d, xp_b + 3 * lanes), vy3 = hn::LoadU(d, yp_b + 3 * lanes);
+                same0 = hn::MulAdd(vx0, vy0, same0);
+                cross0 = hn::MulAdd(vx0, hn::Reverse2(d, vy0), cross0);
+                same1 = hn::MulAdd(vx1, vy1, same1);
+                cross1 = hn::MulAdd(vx1, hn::Reverse2(d, vy1), cross1);
+                same2 = hn::MulAdd(vx2, vy2, same2);
+                cross2 = hn::MulAdd(vx2, hn::Reverse2(d, vy2), cross2);
+                same3 = hn::MulAdd(vx3, vy3, same3);
+                cross3 = hn::MulAdd(vx3, hn::Reverse2(d, vy3), cross3);
+            }
+        }
+        for (; i + lanes <= rem; i += lanes) {
+            const auto vx0 = hn::LoadU(d, xp + i);
+            const auto vy0 = hn::LoadU(d, yp + i);
+            same0 = hn::MulAdd(vx0, vy0, same0);
+            cross0 = hn::MulAdd(vx0, hn::Reverse2(d, vy0), cross0);
+        }
+        const auto same_all = hn::Add(hn::Add(same0, same1), hn::Add(same2, same3));
+        const auto cross_all = hn::Add(hn::Add(cross0, cross1), hn::Add(cross2, cross3));
+        const auto alt_sign = hn::OddEven(hn::Set(d, R(-1)), hn::Set(d, R(1)));
+        if constexpr (ConjX) {
+            re += hn::ReduceSum(d, same_all);
+            im += hn::ReduceSum(d, hn::Mul(cross_all, alt_sign));
+        } else {
+            re += hn::ReduceSum(d, hn::Mul(same_all, alt_sign));
+            im += hn::ReduceSum(d, cross_all);
+        }
+    }
+    for (usize c = c_idx + i / 2; c < n; ++c) {
+        add_peel(c);
     }
     return C(re, im);
 }
@@ -512,21 +671,45 @@ R AsumRealVec(usize count, const R* x) {
     if (count == 0) return R(0);
     const hn::ScalableTag<R> d;
     const usize lanes = hn::Lanes(d);
+    R peel_sum = R(0);
+    usize i = 0;
+    const usize mis = reinterpret_cast<usize>(x) & usize{31};
+    if (mis != 0 && (mis % sizeof(R)) == 0 && count >= 8 * lanes) {
+        const usize peel = (usize{32} - mis) / sizeof(R);
+#if defined(__clang__)
+#pragma clang loop vectorize(disable) unroll(disable)
+#endif
+        for (; i < peel; ++i) peel_sum += keel::abs(x[i]);
+    }
     auto a0 = hn::Zero(d);
     auto a1 = hn::Zero(d);
     auto a2 = hn::Zero(d);
     auto a3 = hn::Zero(d);
-    usize i = 0;
-    for (; i + 4 * lanes <= count; i += 4 * lanes) {
-        a0 = hn::Add(a0, hn::Abs(hn::LoadU(d, x + i + 0 * lanes)));
-        a1 = hn::Add(a1, hn::Abs(hn::LoadU(d, x + i + 1 * lanes)));
-        a2 = hn::Add(a2, hn::Abs(hn::LoadU(d, x + i + 2 * lanes)));
-        a3 = hn::Add(a3, hn::Abs(hn::LoadU(d, x + i + 3 * lanes)));
+    auto a4 = hn::Zero(d);
+    auto a5 = hn::Zero(d);
+    auto a6 = hn::Zero(d);
+    auto a7 = hn::Zero(d);
+    if (count - i >= 8 * lanes) {
+        usize blocks = (count - i) / (8 * lanes);
+        const R* xp = x + i;
+        i += blocks * 8 * lanes;
+        for (; blocks > 0; --blocks, xp += 8 * lanes) {
+            a0 = hn::Add(a0, hn::Abs(hn::LoadU(d, xp + 0 * lanes)));
+            a1 = hn::Add(a1, hn::Abs(hn::LoadU(d, xp + 1 * lanes)));
+            a2 = hn::Add(a2, hn::Abs(hn::LoadU(d, xp + 2 * lanes)));
+            a3 = hn::Add(a3, hn::Abs(hn::LoadU(d, xp + 3 * lanes)));
+            a4 = hn::Add(a4, hn::Abs(hn::LoadU(d, xp + 4 * lanes)));
+            a5 = hn::Add(a5, hn::Abs(hn::LoadU(d, xp + 5 * lanes)));
+            a6 = hn::Add(a6, hn::Abs(hn::LoadU(d, xp + 6 * lanes)));
+            a7 = hn::Add(a7, hn::Abs(hn::LoadU(d, xp + 7 * lanes)));
+        }
     }
+    a0 = hn::Add(hn::Add(hn::Add(a0, a4), hn::Add(a1, a5)),
+                 hn::Add(hn::Add(a2, a6), hn::Add(a3, a7)));
     for (; i + lanes <= count; i += lanes) {
         a0 = hn::Add(a0, hn::Abs(hn::LoadU(d, x + i)));
     }
-    R total = hn::ReduceSum(d, hn::Add(hn::Add(a0, a1), hn::Add(a2, a3)));
+    R total = peel_sum + hn::ReduceSum(d, a0);
     for (; i < count; ++i) {
         total += keel::abs(x[i]);
     }
