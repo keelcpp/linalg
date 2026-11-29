@@ -679,28 +679,30 @@ void RotComplexVec(usize n, C* x, C* y, RealOf<C> c, C s) {
     R* xp = reinterpret_cast<R*>(x);
     R* yp = reinterpret_cast<R*>(y);
     usize i = 0;
-    if (lanes >= 2 && lanes <= 64) {
-        alignas(64) R si_arr[64];
-        alignas(64) R sr_neg_arr[64];
-        for (usize k = 0; k < lanes; k += 2) {
-            si_arr[k + 0] = -s.imag();
-            si_arr[k + 1] = s.imag();
-            sr_neg_arr[k + 0] = -s.real();
-            sr_neg_arr[k + 1] = -s.real();
-        }
+    if (lanes >= 2) {
         const auto vc = hn::Set(d, c);
         const auto vsr = hn::Set(d, s.real());
-        const auto vsi = hn::Load(d, si_arr);
-        const auto vnsr = hn::Load(d, sr_neg_arr);
+        const auto vnsr = hn::Set(d, -s.real());
+        const auto vsi = hn::OddEven(hn::Set(d, s.imag()), hn::Set(d, -s.imag()));
         // -conj(s) = (-sr, +si) -> real part: -sr*xr - si*xi, imag part: -sr*xi + si*xr
-        // so cross term multiplier is [-si, +si] == si_arr as well!
+        // so cross term multiplier is [-si, +si] == vsi as well!
+        for (; i + 2 * lanes <= count; i += 2 * lanes) {
+            const auto vx0 = hn::LoadU(d, xp + i);
+            const auto vy0 = hn::LoadU(d, yp + i);
+            const auto vx1 = hn::LoadU(d, xp + i + lanes);
+            const auto vy1 = hn::LoadU(d, yp + i + lanes);
+            hn::StoreU(hn::MulAdd(hn::Reverse2(d, vy0), vsi, hn::MulAdd(vy0, vsr, hn::Mul(vx0, vc))), d, xp + i);
+            hn::StoreU(hn::MulAdd(hn::Reverse2(d, vx0), vsi, hn::MulAdd(vx0, vnsr, hn::Mul(vy0, vc))), d, yp + i);
+            hn::StoreU(hn::MulAdd(hn::Reverse2(d, vy1), vsi, hn::MulAdd(vy1, vsr, hn::Mul(vx1, vc))), d,
+                       xp + i + lanes);
+            hn::StoreU(hn::MulAdd(hn::Reverse2(d, vx1), vsi, hn::MulAdd(vx1, vnsr, hn::Mul(vy1, vc))), d,
+                       yp + i + lanes);
+        }
         for (; i + lanes <= count; i += lanes) {
             const auto vx = hn::LoadU(d, xp + i);
             const auto vy = hn::LoadU(d, yp + i);
-            const auto nx = hn::MulAdd(hn::Reverse2(d, vy), vsi, hn::MulAdd(vy, vsr, hn::Mul(vx, vc)));
-            const auto ny = hn::MulAdd(hn::Reverse2(d, vx), vsi, hn::MulAdd(vx, vnsr, hn::Mul(vy, vc)));
-            hn::StoreU(nx, d, xp + i);
-            hn::StoreU(ny, d, yp + i);
+            hn::StoreU(hn::MulAdd(hn::Reverse2(d, vy), vsi, hn::MulAdd(vy, vsr, hn::Mul(vx, vc))), d, xp + i);
+            hn::StoreU(hn::MulAdd(hn::Reverse2(d, vx), vsi, hn::MulAdd(vx, vnsr, hn::Mul(vy, vc))), d, yp + i);
         }
     }
     const C s_conj = keel::conj(s);
@@ -1550,6 +1552,463 @@ void SecularSvdUvmF64Kernel(usize K, f64 orgnrm, const f64* ds, const f64* z, f6
     SecularSvdUvmImpl<f64>(K, orgnrm, ds, z, s_final, UM, VM, work_f64);
 }
 
+template <RealScalar T>
+void Larfx3RightImpl(usize m, T* col0, T* col1, T* col2, T tau, T v0, T v1, T v2) {
+    if (tau == T(0) || m == 0) return;
+    const T t0 = tau * v0;
+    const T t1 = tau * v1;
+    const T t2 = tau * v2;
+    const hn::ScalableTag<T> d;
+    const usize lanes = hn::Lanes(d);
+    const auto vv0 = hn::Set(d, v0);
+    const auto vv1 = hn::Set(d, v1);
+    const auto vv2 = hn::Set(d, v2);
+    const auto vt0 = hn::Set(d, t0);
+    const auto vt1 = hn::Set(d, t1);
+    const auto vt2 = hn::Set(d, t2);
+    usize i = 0;
+    for (; i + 2 * lanes <= m; i += 2 * lanes) {
+        const auto a0 = hn::LoadU(d, col0 + i);
+        const auto a1 = hn::LoadU(d, col1 + i);
+        const auto a2 = hn::LoadU(d, col2 + i);
+        const auto b0 = hn::LoadU(d, col0 + i + lanes);
+        const auto b1 = hn::LoadU(d, col1 + i + lanes);
+        const auto b2 = hn::LoadU(d, col2 + i + lanes);
+        const auto dot_a = hn::MulAdd(vv2, a2, hn::MulAdd(vv1, a1, hn::Mul(vv0, a0)));
+        const auto dot_b = hn::MulAdd(vv2, b2, hn::MulAdd(vv1, b1, hn::Mul(vv0, b0)));
+        hn::StoreU(hn::NegMulAdd(dot_a, vt0, a0), d, col0 + i);
+        hn::StoreU(hn::NegMulAdd(dot_a, vt1, a1), d, col1 + i);
+        hn::StoreU(hn::NegMulAdd(dot_a, vt2, a2), d, col2 + i);
+        hn::StoreU(hn::NegMulAdd(dot_b, vt0, b0), d, col0 + i + lanes);
+        hn::StoreU(hn::NegMulAdd(dot_b, vt1, b1), d, col1 + i + lanes);
+        hn::StoreU(hn::NegMulAdd(dot_b, vt2, b2), d, col2 + i + lanes);
+    }
+    for (; i + lanes <= m; i += lanes) {
+        const auto a0 = hn::LoadU(d, col0 + i);
+        const auto a1 = hn::LoadU(d, col1 + i);
+        const auto a2 = hn::LoadU(d, col2 + i);
+        const auto dot_a = hn::MulAdd(vv2, a2, hn::MulAdd(vv1, a1, hn::Mul(vv0, a0)));
+        hn::StoreU(hn::NegMulAdd(dot_a, vt0, a0), d, col0 + i);
+        hn::StoreU(hn::NegMulAdd(dot_a, vt1, a1), d, col1 + i);
+        hn::StoreU(hn::NegMulAdd(dot_a, vt2, a2), d, col2 + i);
+    }
+    for (; i < m; ++i) {
+        const T c0 = col0[i], c1 = col1[i], c2 = col2[i];
+        const T dot = v0 * c0 + v1 * c1 + v2 * c2;
+        col0[i] = c0 - dot * t0;
+        col1[i] = c1 - dot * t1;
+        col2[i] = c2 - dot * t2;
+    }
+}
+
+template <RealScalar T>
+void Larfx3LeftImpl(usize ncols, T* row_base, usize ldm, T tau, T v0, T v1, T v2) {
+    if (tau == T(0) || ncols == 0) return;
+    const T t0 = tau * v0;
+    const T t1 = tau * v1;
+    const T t2 = tau * v2;
+    usize j = 0;
+    for (; j + 4 <= ncols; j += 4) {
+        T* p0 = row_base + j * ldm;
+        T* p1 = p0 + ldm;
+        T* p2 = p1 + ldm;
+        T* p3 = p2 + ldm;
+        const T d0 = v0 * p0[0] + v1 * p0[1] + v2 * p0[2];
+        const T d1 = v0 * p1[0] + v1 * p1[1] + v2 * p1[2];
+        const T d2 = v0 * p2[0] + v1 * p2[1] + v2 * p2[2];
+        const T d3 = v0 * p3[0] + v1 * p3[1] + v2 * p3[2];
+        p0[0] -= d0 * t0;
+        p0[1] -= d0 * t1;
+        p0[2] -= d0 * t2;
+        p1[0] -= d1 * t0;
+        p1[1] -= d1 * t1;
+        p1[2] -= d1 * t2;
+        p2[0] -= d2 * t0;
+        p2[1] -= d2 * t1;
+        p2[2] -= d2 * t2;
+        p3[0] -= d3 * t0;
+        p3[1] -= d3 * t1;
+        p3[2] -= d3 * t2;
+    }
+    for (; j < ncols; ++j) {
+        T* p = row_base + j * ldm;
+        const T d = v0 * p[0] + v1 * p[1] + v2 * p[2];
+        p[0] -= d * t0;
+        p[1] -= d * t1;
+        p[2] -= d * t2;
+    }
+}
+
+void Larfx3RightF32Kernel(usize m, f32* col0, f32* col1, f32* col2, f32 tau, f32 v0, f32 v1, f32 v2) {
+    Larfx3RightImpl<f32>(m, col0, col1, col2, tau, v0, v1, v2);
+}
+void Larfx3RightF64Kernel(usize m, f64* col0, f64* col1, f64* col2, f64 tau, f64 v0, f64 v1, f64 v2) {
+    Larfx3RightImpl<f64>(m, col0, col1, col2, tau, v0, v1, v2);
+}
+void Larfx3LeftF32Kernel(usize ncols, f32* row_base, usize ldm, f32 tau, f32 v0, f32 v1, f32 v2) {
+    Larfx3LeftImpl<f32>(ncols, row_base, ldm, tau, v0, v1, v2);
+}
+void Larfx3LeftF64Kernel(usize ncols, f64* row_base, usize ldm, f64 tau, f64 v0, f64 v1, f64 v2) {
+    Larfx3LeftImpl<f64>(ncols, row_base, ldm, tau, v0, v1, v2);
+}
+
+template <ComplexScalar C>
+void Zlarfx2LeftImpl(usize ncols, C* row_base, usize ldm, RealOf<C> c, C s) {
+    using R = RealOf<C>;
+    const R sr = s.real();
+    const R si = s.imag();
+    if (ncols == 0 || (c == R(1) && sr == R(0) && si == R(0))) return;
+
+    R* base = reinterpret_cast<R*>(row_base);
+    const usize stride = usize{2} * ldm;
+    usize j = 0;
+    for (; j + 4 <= ncols; j += 4) {
+        R* p0 = base + j * stride;
+        R* p1 = p0 + stride;
+        R* p2 = p1 + stride;
+        R* p3 = p2 + stride;
+
+        const R a0 = p0[0], b0 = p0[1], d0 = p0[2], e0 = p0[3];
+        const R a1 = p1[0], b1 = p1[1], d1 = p1[2], e1 = p1[3];
+        const R a2 = p2[0], b2 = p2[1], d2 = p2[2], e2 = p2[3];
+        const R a3 = p3[0], b3 = p3[1], d3 = p3[2], e3 = p3[3];
+
+        p0[0] = c * a0 + sr * d0 - si * e0;
+        p0[1] = c * b0 + sr * e0 + si * d0;
+        p0[2] = c * d0 - sr * a0 - si * b0;
+        p0[3] = c * e0 + si * a0 - sr * b0;
+
+        p1[0] = c * a1 + sr * d1 - si * e1;
+        p1[1] = c * b1 + sr * e1 + si * d1;
+        p1[2] = c * d1 - sr * a1 - si * b1;
+        p1[3] = c * e1 + si * a1 - sr * b1;
+
+        p2[0] = c * a2 + sr * d2 - si * e2;
+        p2[1] = c * b2 + sr * e2 + si * d2;
+        p2[2] = c * d2 - sr * a2 - si * b2;
+        p2[3] = c * e2 + si * a2 - sr * b2;
+
+        p3[0] = c * a3 + sr * d3 - si * e3;
+        p3[1] = c * b3 + sr * e3 + si * d3;
+        p3[2] = c * d3 - sr * a3 - si * b3;
+        p3[3] = c * e3 + si * a3 - sr * b3;
+    }
+    for (; j < ncols; ++j) {
+        R* p = base + j * stride;
+        const R a = p[0], b = p[1], d = p[2], e = p[3];
+        p[0] = c * a + sr * d - si * e;
+        p[1] = c * b + sr * e + si * d;
+        p[2] = c * d - sr * a - si * b;
+        p[3] = c * e + si * a - sr * b;
+    }
+}
+
+void Zlarfx2LeftC32Kernel(usize ncols, c32* row_base, usize ldm, f32 c, c32 s) {
+    Zlarfx2LeftImpl<c32>(ncols, row_base, ldm, c, s);
+}
+void Zlarfx2LeftC64Kernel(usize ncols, c64* row_base, usize ldm, f64 c, c64 s) {
+    Zlarfx2LeftImpl<c64>(ncols, row_base, ldm, c, s);
+}
+
+template <ComplexScalar C>
+inline bool MakeGivensCFast(C f, C g, RealOf<C>& c, C& s) noexcept {
+    using R = RealOf<C>;
+    const R fr = f.real(), fi = f.imag();
+    const R gr = g.real(), gi = g.imag();
+    if (gr == R(0) && gi == R(0)) {
+        c = R(1);
+        s = C(R(0), R(0));
+        return false;
+    }
+    const R f2 = fr * fr + fi * fi;
+    const R g2 = gr * gr + gi * gi;
+    const R fg2 = f2 + g2;
+    constexpr R kLo = IsSame<R, f32> ? R(1e-16f) : R(1e-140);
+    constexpr R kHi = IsSame<R, f32> ? R(1e+16f) : R(1e+140);
+    if (f2 >= kLo && fg2 <= kHi) {
+        const R d_inv = R(1) / keel::sqrt(f2 * fg2);
+        c = f2 * d_inv;
+        s = C((fr * gr + fi * gi) * d_inv, (fi * gr - fr * gi) * d_inv);
+        return true;
+    }
+    const R sf = linalg_detail::linalg_max(keel::abs(fr), keel::abs(fi));
+    const R sg = linalg_detail::linalg_max(keel::abs(gr), keel::abs(gi));
+    const R scale = linalg_detail::linalg_max(sf, sg);
+    if (scale == R(0)) {
+        c = R(1);
+        s = C(R(0), R(0));
+        return false;
+    }
+    if (sf == R(0)) {
+        c = R(0);
+        const R grs = gr / sg, gis = gi / sg;
+        const R inv_g = R(1) / keel::sqrt(grs * grs + gis * gis);
+        s = C(grs * inv_g, -gis * inv_g);
+        return true;
+    }
+    const R fr1 = fr / sf, fi1 = fi / sf;
+    const R fn = keel::sqrt(fr1 * fr1 + fi1 * fi1);
+    const C phase(fr1 / fn, fi1 / fn);
+    const R fs = (sf / scale) * fn;
+    const R grs = gr / scale, gis = gi / scale;
+    const R nrm = keel::sqrt(fs * fs + grs * grs + gis * gis);
+    c = fs / nrm;
+    const R inv_nrm = R(1) / nrm;
+    s = phase * C(grs * inv_nrm, -gis * inv_nrm);
+    return true;
+}
+
+template <ComplexScalar C>
+inline RealOf<C> Cabs1Fast(C z) noexcept {
+    return keel::abs(z.real()) + keel::abs(z.imag());
+}
+
+template <ComplexScalar C>
+inline bool MakeReflector3CFast(C x0, C x1, C x2, RealOf<C>& w0, C& w1, C& w2, C& beta) noexcept {
+    using R = RealOf<C>;
+    const R scl = Cabs1Fast(x0) + Cabs1Fast(x1) + Cabs1Fast(x2);
+    if (scl == R(0)) {
+        w0 = R(0);
+        w1 = C(R(0), R(0));
+        w2 = C(R(0), R(0));
+        beta = C(R(0), R(0));
+        return false;
+    }
+    const C y0 = x0 / scl, y1 = x1 / scl, y2 = x2 / scl;
+    const R a0_2 = y0.real() * y0.real() + y0.imag() * y0.imag();
+    const R tail2 = y1.real() * y1.real() + y1.imag() * y1.imag() + y2.real() * y2.real() + y2.imag() * y2.imag();
+    if (tail2 == R(0)) {
+        w0 = R(0);
+        w1 = C(R(0), R(0));
+        w2 = C(R(0), R(0));
+        beta = x0;
+        return false;
+    }
+    const R nrm2 = a0_2 + tail2;
+    const R nrm = keel::sqrt(nrm2);
+    const R abs_y0 = keel::sqrt(a0_2);
+    const R nf = R(1) / keel::sqrt(nrm2 + abs_y0 * nrm);
+    w0 = (abs_y0 + nrm) * nf;
+    if (abs_y0 > R(0)) {
+        const R inv_ay0 = R(1) / abs_y0;
+        const C conj_phase(y0.real() * inv_ay0, -y0.imag() * inv_ay0);
+        w1 = (conj_phase * y1) * nf;
+        w2 = (conj_phase * y2) * nf;
+        beta = C(-scl * nrm * y0.real() * inv_ay0, -scl * nrm * y0.imag() * inv_ay0);
+    } else {
+        w1 = y1 * nf;
+        w2 = y2 * nf;
+        beta = C(-scl * nrm, R(0));
+    }
+    return true;
+}
+
+template <ComplexScalar C>
+void Zlarfx3LeftImpl(usize ncols, C* row_base, usize ldm, RealOf<C> w0, C w1, C w2) {
+    using R = RealOf<C>;
+    if (ncols == 0 || w0 == R(0)) return;
+    const R w1r = w1.real(), w1i = w1.imag();
+    const R w2r = w2.real(), w2i = w2.imag();
+    R* base = reinterpret_cast<R*>(row_base);
+    const usize stride = usize{2} * ldm;
+    usize j = 0;
+    for (; j + 4 <= ncols; j += 4) {
+        R* p0 = base + j * stride;
+        R* p1 = p0 + stride;
+        R* p2 = p1 + stride;
+        R* p3 = p2 + stride;
+
+        const R dr0 = w0 * p0[0] + w1r * p0[2] + w1i * p0[3] + w2r * p0[4] + w2i * p0[5];
+        const R di0 = w0 * p0[1] + w1r * p0[3] - w1i * p0[2] + w2r * p0[5] - w2i * p0[4];
+        const R dr1 = w0 * p1[0] + w1r * p1[2] + w1i * p1[3] + w2r * p1[4] + w2i * p1[5];
+        const R di1 = w0 * p1[1] + w1r * p1[3] - w1i * p1[2] + w2r * p1[5] - w2i * p1[4];
+        const R dr2 = w0 * p2[0] + w1r * p2[2] + w1i * p2[3] + w2r * p2[4] + w2i * p2[5];
+        const R di2 = w0 * p2[1] + w1r * p2[3] - w1i * p2[2] + w2r * p2[5] - w2i * p2[4];
+        const R dr3 = w0 * p3[0] + w1r * p3[2] + w1i * p3[3] + w2r * p3[4] + w2i * p3[5];
+        const R di3 = w0 * p3[1] + w1r * p3[3] - w1i * p3[2] + w2r * p3[5] - w2i * p3[4];
+
+        p0[0] -= w0 * dr0;
+        p0[1] -= w0 * di0;
+        p0[2] -= w1r * dr0 - w1i * di0;
+        p0[3] -= w1r * di0 + w1i * dr0;
+        p0[4] -= w2r * dr0 - w2i * di0;
+        p0[5] -= w2r * di0 + w2i * dr0;
+
+        p1[0] -= w0 * dr1;
+        p1[1] -= w0 * di1;
+        p1[2] -= w1r * dr1 - w1i * di1;
+        p1[3] -= w1r * di1 + w1i * dr1;
+        p1[4] -= w2r * dr1 - w2i * di1;
+        p1[5] -= w2r * di1 + w2i * dr1;
+
+        p2[0] -= w0 * dr2;
+        p2[1] -= w0 * di2;
+        p2[2] -= w1r * dr2 - w1i * di2;
+        p2[3] -= w1r * di2 + w1i * dr2;
+        p2[4] -= w2r * dr2 - w2i * di2;
+        p2[5] -= w2r * di2 + w2i * dr2;
+
+        p3[0] -= w0 * dr3;
+        p3[1] -= w0 * di3;
+        p3[2] -= w1r * dr3 - w1i * di3;
+        p3[3] -= w1r * di3 + w1i * dr3;
+        p3[4] -= w2r * dr3 - w2i * di3;
+        p3[5] -= w2r * di3 + w2i * dr3;
+    }
+    for (; j < ncols; ++j) {
+        R* p = base + j * stride;
+        const R dr = w0 * p[0] + w1r * p[2] + w1i * p[3] + w2r * p[4] + w2i * p[5];
+        const R di = w0 * p[1] + w1r * p[3] - w1i * p[2] + w2r * p[5] - w2i * p[4];
+        p[0] -= w0 * dr;
+        p[1] -= w0 * di;
+        p[2] -= w1r * dr - w1i * di;
+        p[3] -= w1r * di + w1i * dr;
+        p[4] -= w2r * dr - w2i * di;
+        p[5] -= w2r * di + w2i * dr;
+    }
+}
+
+template <ComplexScalar C>
+void Zlarfx3RightImpl(usize m, C* col0, C* col1, C* col2, RealOf<C> w0, C w1, C w2) {
+    using R = RealOf<C>;
+    if (m == 0 || w0 == R(0)) return;
+    const hn::ScalableTag<R> d;
+    const usize lanes = hn::Lanes(d);
+    const usize count = usize{2} * m;
+    R* xp0 = reinterpret_cast<R*>(col0);
+    R* xp1 = reinterpret_cast<R*>(col1);
+    R* xp2 = reinterpret_cast<R*>(col2);
+    usize i = 0;
+    if (lanes >= 2) {
+        const auto vw0 = hn::Set(d, w0);
+        const auto vw1r = hn::Set(d, w1.real());
+        const auto vw1i_alt = hn::OddEven(hn::Set(d, w1.imag()), hn::Set(d, -w1.imag()));
+        const auto vw2r = hn::Set(d, w2.real());
+        const auto vw2i_alt = hn::OddEven(hn::Set(d, w2.imag()), hn::Set(d, -w2.imag()));
+        for (; i + lanes <= count; i += lanes) {
+            const auto c0 = hn::LoadU(d, xp0 + i);
+            const auto c1 = hn::LoadU(d, xp1 + i);
+            const auto c2 = hn::LoadU(d, xp2 + i);
+            auto dv = hn::Mul(c0, vw0);
+            dv = hn::MulAdd(c1, vw1r, dv);
+            dv = hn::MulAdd(hn::Reverse2(d, c1), vw1i_alt, dv);
+            dv = hn::MulAdd(c2, vw2r, dv);
+            dv = hn::MulAdd(hn::Reverse2(d, c2), vw2i_alt, dv);
+            const auto dv_rev = hn::Reverse2(d, dv);
+            hn::StoreU(hn::NegMulAdd(dv, vw0, c0), d, xp0 + i);
+            hn::StoreU(hn::MulAdd(dv_rev, vw1i_alt, hn::NegMulAdd(dv, vw1r, c1)), d, xp1 + i);
+            hn::StoreU(hn::MulAdd(dv_rev, vw2i_alt, hn::NegMulAdd(dv, vw2r, c2)), d, xp2 + i);
+        }
+    }
+    const C w1c = keel::conj(w1), w2c = keel::conj(w2);
+    for (usize k = i / 2; k < m; ++k) {
+        const C dval = col0[k] * w0 + col1[k] * w1 + col2[k] * w2;
+        col0[k] -= dval * w0;
+        col1[k] -= dval * w1c;
+        col2[k] -= dval * w2c;
+    }
+}
+
+template <ComplexScalar C>
+void Zlaqr5SlabImpl(usize bdim, usize cur, usize win_end, usize l, usize p, usize m_bulges, const C* sh1,
+                    const C* sh2, usize* pos, bool* started, bool& all_started, C* H_w, C* Q_w) {
+    using R = RealOf<C>;
+    usize max_q_row = 0;
+    for (;;) {
+        if (cur == l && !all_started) {
+            usize b_next = 0;
+            while (b_next < m_bulges && started[b_next]) ++b_next;
+            if (b_next < m_bulges && (b_next == 0 || pos[b_next - 1] >= l + 3)) {
+                started[b_next] = true;
+                pos[b_next] = l;
+                if (b_next + 1 == m_bulges) all_started = true;
+            }
+        }
+        if (win_end < p) {
+            if (all_started && pos[0] > win_end - 3) break;
+        } else {
+            if (all_started && pos[m_bulges - 1] >= p) break;
+        }
+
+        bool progressed = false;
+        for (usize b = 0; b < m_bulges; ++b) {
+            if (!started[b] || pos[b] >= p) continue;
+            const usize gk = pos[b];
+            if (win_end < p && gk > win_end - 3) continue;
+            progressed = true;
+
+            const usize k = gk - cur;
+            const usize r = (gk <= p - 2) ? usize{3} : usize{2};
+            if (r == 3) {
+                C x0(R(0), R(0)), x1(R(0), R(0)), x2(R(0), R(0));
+                if (gk == l) {
+                    const C h00 = H_w[0], h01 = H_w[bdim];
+                    const C h10 = H_w[1], h11 = H_w[1 + bdim];
+                    const C h21 = H_w[2 + bdim];
+                    const R s = Cabs1Fast(h00 - sh2[b]) + Cabs1Fast(h10);
+                    if (s > R(0)) {
+                        const R inv_s = R(1) / s;
+                        const C h10s = h10 * inv_s;
+                        const C d02s = (h00 - sh2[b]) * inv_s;
+                        x0 = (h00 - sh1[b]) * d02s + h01 * h10s;
+                        x1 = h10s * ((h00 - sh1[b]) + (h11 - sh2[b]));
+                        x2 = h10s * h21;
+                    }
+                } else {
+                    x0 = H_w[k + (k - 1) * bdim];
+                    x1 = H_w[(k + 1) + (k - 1) * bdim];
+                    x2 = H_w[(k + 2) + (k - 1) * bdim];
+                }
+                R w0 = R(0);
+                C w1(R(0), R(0)), w2(R(0), R(0)), beta(R(0), R(0));
+                if (MakeReflector3CFast<C>(x0, x1, x2, w0, w1, w2, beta)) {
+                    const usize c0 = (gk > l) ? k : 0;
+                    if (gk > l) {
+                        H_w[k + (k - 1) * bdim] = beta;
+                        H_w[(k + 1) + (k - 1) * bdim] = C(R(0), R(0));
+                        H_w[(k + 2) + (k - 1) * bdim] = C(R(0), R(0));
+                    }
+                    Zlarfx3LeftImpl<C>(bdim - c0, H_w + k + c0 * bdim, bdim, w0, w1, w2);
+                    const usize m_r = linalg_detail::linalg_min(k + 4, bdim);
+                    Zlarfx3RightImpl<C>(m_r, H_w + k * bdim, H_w + (k + 1) * bdim, H_w + (k + 2) * bdim, w0, w1, w2);
+                    if (k + 2 > max_q_row) max_q_row = k + 2;
+                    Zlarfx3RightImpl<C>(max_q_row + 1, Q_w + k * bdim, Q_w + (k + 1) * bdim, Q_w + (k + 2) * bdim, w0,
+                                        w1, w2);
+                }
+            } else {
+                const C x0 = (gk == l) ? (H_w[0] - sh2[b]) : H_w[k + (k - 1) * bdim];
+                const C x1 = (gk == l) ? H_w[1] : H_w[(k + 1) + (k - 1) * bdim];
+                R c = R(1);
+                C s(R(0), R(0));
+                if (MakeGivensCFast<C>(x0, x1, c, s)) {
+                    const C s_conj = keel::conj(s);
+                    const usize c0 = (gk > l) ? k : 0;
+                    if (gk > l) {
+                        H_w[k + (k - 1) * bdim] = c * x0 + s * x1;
+                        H_w[(k + 1) + (k - 1) * bdim] = C(R(0), R(0));
+                    }
+                    Zlarfx2LeftImpl<C>(bdim - c0, H_w + k + c0 * bdim, bdim, c, s);
+                    const usize r1 = linalg_detail::linalg_min(k + 2, bdim - 1);
+                    RotComplexVec<C>(r1 + 1, H_w + k * bdim, H_w + (k + 1) * bdim, c, s_conj);
+                    if (k + 1 > max_q_row) max_q_row = k + 1;
+                    RotComplexVec<C>(max_q_row + 1, Q_w + k * bdim, Q_w + (k + 1) * bdim, c, s_conj);
+                }
+            }
+            ++pos[b];
+        }
+        if (!progressed) break;
+    }
+}
+
+void Zlaqr5SlabC32Kernel(usize bdim, usize cur, usize win_end, usize l, usize p, usize m_bulges, const c32* sh1,
+                         const c32* sh2, usize* pos, bool* started, bool& all_started, c32* H_w, c32* Q_w) {
+    Zlaqr5SlabImpl<c32>(bdim, cur, win_end, l, p, m_bulges, sh1, sh2, pos, started, all_started, H_w, Q_w);
+}
+void Zlaqr5SlabC64Kernel(usize bdim, usize cur, usize win_end, usize l, usize p, usize m_bulges, const c64* sh1,
+                         const c64* sh2, usize* pos, bool* started, bool& all_started, c64* H_w, c64* Q_w) {
+    Zlaqr5SlabImpl<c64>(bdim, cur, win_end, l, p, m_bulges, sh1, sh2, pos, started, all_started, H_w, Q_w);
+}
+
 } // namespace HWY_NAMESPACE
 } // namespace keel::linalg
 HWY_AFTER_NAMESPACE();
@@ -1628,6 +2087,14 @@ HWY_EXPORT(SecularTridUmF32Kernel);
 HWY_EXPORT(SecularTridUmF64Kernel);
 HWY_EXPORT(SecularSvdUvmF32Kernel);
 HWY_EXPORT(SecularSvdUvmF64Kernel);
+HWY_EXPORT(Larfx3RightF32Kernel);
+HWY_EXPORT(Larfx3RightF64Kernel);
+HWY_EXPORT(Larfx3LeftF32Kernel);
+HWY_EXPORT(Larfx3LeftF64Kernel);
+HWY_EXPORT(Zlarfx2LeftC32Kernel);
+HWY_EXPORT(Zlarfx2LeftC64Kernel);
+HWY_EXPORT(Zlaqr5SlabC32Kernel);
+HWY_EXPORT(Zlaqr5SlabC64Kernel);
 
 void swap(usize n, f32* x, f32* y) noexcept { HWY_DYNAMIC_DISPATCH(SwapF32Kernel)(n, x, y); }
 void swap(usize n, f64* x, f64* y) noexcept { HWY_DYNAMIC_DISPATCH(SwapF64Kernel)(n, x, y); }
@@ -1727,6 +2194,36 @@ void secular_svd_uvm_highway_f32(usize K, f64 orgnrm, const f64* ds, const f64* 
 void secular_svd_uvm_highway_f64(usize K, f64 orgnrm, const f64* ds, const f64* z, f64* s_final, f64* UM, f64* VM,
                                  f64* work_f64) noexcept {
     HWY_DYNAMIC_DISPATCH(SecularSvdUvmF64Kernel)(K, orgnrm, ds, z, s_final, UM, VM, work_f64);
+}
+void larfx3_right_highway_f32(usize m, f32* col0, f32* col1, f32* col2, f32 tau, f32 v0, f32 v1, f32 v2) noexcept {
+    HWY_DYNAMIC_DISPATCH(Larfx3RightF32Kernel)(m, col0, col1, col2, tau, v0, v1, v2);
+}
+void larfx3_right_highway_f64(usize m, f64* col0, f64* col1, f64* col2, f64 tau, f64 v0, f64 v1, f64 v2) noexcept {
+    HWY_DYNAMIC_DISPATCH(Larfx3RightF64Kernel)(m, col0, col1, col2, tau, v0, v1, v2);
+}
+void larfx3_left_highway_f32(usize ncols, f32* row_base, usize ldm, f32 tau, f32 v0, f32 v1, f32 v2) noexcept {
+    HWY_DYNAMIC_DISPATCH(Larfx3LeftF32Kernel)(ncols, row_base, ldm, tau, v0, v1, v2);
+}
+void larfx3_left_highway_f64(usize ncols, f64* row_base, usize ldm, f64 tau, f64 v0, f64 v1, f64 v2) noexcept {
+    HWY_DYNAMIC_DISPATCH(Larfx3LeftF64Kernel)(ncols, row_base, ldm, tau, v0, v1, v2);
+}
+void zlarfx2_left_highway_c32(usize ncols, c32* row_base, usize ldm, f32 c, c32 s) noexcept {
+    HWY_DYNAMIC_DISPATCH(Zlarfx2LeftC32Kernel)(ncols, row_base, ldm, c, s);
+}
+void zlarfx2_left_highway_c64(usize ncols, c64* row_base, usize ldm, f64 c, c64 s) noexcept {
+    HWY_DYNAMIC_DISPATCH(Zlarfx2LeftC64Kernel)(ncols, row_base, ldm, c, s);
+}
+void zlaqr5_slab_highway_c32(usize bdim, usize cur, usize win_end, usize l, usize p, usize m_bulges,
+                             const c32* sh1, const c32* sh2, usize* pos, bool* started, bool& all_started, c32* H_w,
+                             c32* Q_w) noexcept {
+    HWY_DYNAMIC_DISPATCH(Zlaqr5SlabC32Kernel)(bdim, cur, win_end, l, p, m_bulges, sh1, sh2, pos, started, all_started,
+                                              H_w, Q_w);
+}
+void zlaqr5_slab_highway_c64(usize bdim, usize cur, usize win_end, usize l, usize p, usize m_bulges,
+                             const c64* sh1, const c64* sh2, usize* pos, bool* started, bool& all_started, c64* H_w,
+                             c64* Q_w) noexcept {
+    HWY_DYNAMIC_DISPATCH(Zlaqr5SlabC64Kernel)(bdim, cur, win_end, l, p, m_bulges, sh1, sh2, pos, started, all_started,
+                                              H_w, Q_w);
 }
 
 } // namespace linalg_detail

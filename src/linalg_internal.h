@@ -226,6 +226,20 @@ void secular_svd_uvm_highway_f32(usize K, f64 orgnrm, const f64* ds, const f64* 
                                  f64* work_f64) noexcept;
 void secular_svd_uvm_highway_f64(usize K, f64 orgnrm, const f64* ds, const f64* z, f64* s_final, f64* UM, f64* VM,
                                  f64* work_f64) noexcept;
+
+/// Highway SIMD 3x3 Householder reflector application from right/left (for Hessenberg / QZ sweeps).
+void larfx3_right_highway_f32(usize m, f32* col0, f32* col1, f32* col2, f32 tau, f32 v0, f32 v1, f32 v2) noexcept;
+void larfx3_right_highway_f64(usize m, f64* col0, f64* col1, f64* col2, f64 tau, f64 v0, f64 v1, f64 v2) noexcept;
+void larfx3_left_highway_f32(usize ncols, f32* row_base, usize ldm, f32 tau, f32 v0, f32 v1, f32 v2) noexcept;
+void larfx3_left_highway_f64(usize ncols, f64* row_base, usize ldm, f64 tau, f64 v0, f64 v1, f64 v2) noexcept;
+void zlarfx2_left_highway_c32(usize ncols, c32* row_base, usize ldm, f32 c, c32 s) noexcept;
+void zlarfx2_left_highway_c64(usize ncols, c64* row_base, usize ldm, f64 c, c64 s) noexcept;
+void zlaqr5_slab_highway_c32(usize bdim, usize cur, usize win_end, usize l, usize p, usize m_bulges,
+                             const c32* sh1, const c32* sh2, usize* pos, bool* started, bool& all_started, c32* H_w,
+                             c32* Q_w) noexcept;
+void zlaqr5_slab_highway_c64(usize bdim, usize cur, usize win_end, usize l, usize p, usize m_bulges,
+                             const c64* sh1, const c64* sh2, usize* pos, bool* started, bool& all_started, c64* H_w,
+                             c64* Q_w) noexcept;
 #endif
 
 } // namespace keel::linalg::linalg_detail

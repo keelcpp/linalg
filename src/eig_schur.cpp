@@ -356,36 +356,47 @@ void lahqr_real_sub(bool want_t, bool want_z, usize n, usize ilo, usize ihi, R* 
             const R tau = R(2) / vn2;
 
             const isize col0 = (k > m_start) ? (k - 1) : l;
-            if (k > m_start) {
-                // Keep zero below subdiagonal clean
-                for (isize j = col0; j < N_col_end; ++j) {
-                    R d = (v0 * h(k, j) + v1 * h(k + 1, j) + (r == 3 ? v2 * h(k + 2, j) : R(0))) * tau;
-                    h(k, j) -= d * v0;
-                    h(k + 1, j) -= d * v1;
-                    if (r == 3) h(k + 2, j) -= d * v2;
+            if (r == 3) {
+                if (k > m_start) {
+                    const R d = v0 * h(k, k - 1) + v1 * h(k + 1, k - 1) + v2 * h(k + 2, k - 1);
+                    h(k, k - 1) -= d * (tau * v0);
+                    h(k + 1, k - 1) = R(0);
+                    h(k + 2, k - 1) = R(0);
+                    if (N_col_end > k) {
+                        eig_detail::apply_h3_left(as<usize>(N_col_end - k), &h(k, k), ldh, tau, v0, v1, v2);
+                    }
+                } else {
+                    eig_detail::apply_h3_left(as<usize>(N_col_end - col0), &h(k, col0), ldh, tau, v0, v1, v2);
+                }
+                const isize row_end = linalg_detail::linalg_min(k + 3, p);
+                const usize m_r = as<usize>(row_end - as<isize>(col_top) + 1);
+                eig_detail::apply_h3_right(m_r, &h(as<isize>(col_top), k), &h(as<isize>(col_top), k + 1),
+                                           &h(as<isize>(col_top), k + 2), tau, v0, v1, v2);
+                if (want_z) {
+                    const usize mz = ihiz - iloz + 1;
+                    eig_detail::apply_h3_right(mz, Z + iloz + as<usize>(k) * ldz, Z + iloz + as<usize>(k + 1) * ldz,
+                                               Z + iloz + as<usize>(k + 2) * ldz, tau, v0, v1, v2);
                 }
             } else {
                 for (isize j = col0; j < N_col_end; ++j) {
-                    R d = (v0 * h(k, j) + v1 * h(k + 1, j) + (r == 3 ? v2 * h(k + 2, j) : R(0))) * tau;
+                    const R d = (v0 * h(k, j) + v1 * h(k + 1, j)) * tau;
                     h(k, j) -= d * v0;
                     h(k + 1, j) -= d * v1;
-                    if (r == 3) h(k + 2, j) -= d * v2;
                 }
-            }
-            const isize row_end = linalg_detail::linalg_min(k + r, p);
-            for (isize i = as<isize>(col_top); i <= row_end; ++i) {
-                R d = (v0 * h(i, k) + v1 * h(i, k + 1) + (r == 3 ? v2 * h(i, k + 2) : R(0))) * tau;
-                h(i, k) -= d * v0;
-                h(i, k + 1) -= d * v1;
-                if (r == 3) h(i, k + 2) -= d * v2;
-            }
-            if (want_z) {
-                for (usize i = iloz; i <= ihiz; ++i) {
-                    const isize ui = as<isize>(i);
-                    R d = (v0 * z(ui, k) + v1 * z(ui, k + 1) + (r == 3 ? v2 * z(ui, k + 2) : R(0))) * tau;
-                    z(ui, k) -= d * v0;
-                    z(ui, k + 1) -= d * v1;
-                    if (r == 3) z(ui, k + 2) -= d * v2;
+                if (k > m_start) h(k + 1, k - 1) = R(0);
+                const isize row_end = linalg_detail::linalg_min(k + 2, p);
+                for (isize i = as<isize>(col_top); i <= row_end; ++i) {
+                    const R d = (v0 * h(i, k) + v1 * h(i, k + 1)) * tau;
+                    h(i, k) -= d * v0;
+                    h(i, k + 1) -= d * v1;
+                }
+                if (want_z) {
+                    for (usize i = iloz; i <= ihiz; ++i) {
+                        const isize ui = as<isize>(i);
+                        const R d = (v0 * z(ui, k) + v1 * z(ui, k + 1)) * tau;
+                        z(ui, k) -= d * v0;
+                        z(ui, k + 1) -= d * v1;
+                    }
                 }
             }
             x = h(k + 1, k);
@@ -404,12 +415,17 @@ bool laexc_swap_real(usize n, R* T, usize ldt, R* U, usize ldu, usize j1, usize 
     const usize m = n1 + n2;
 
     if (n1 == 1 && n2 == 1) {
-        const R t11 = T[j1 + j1 * ldt], t22 = T[j2 + j2 * ldt];
+        const R t11 = T[j1 + j1 * ldt], t12 = T[j1 + j2 * ldt], t22 = T[j2 + j2 * ldt];
         R x_val = R(0), scale = R(1);
         lasy2_impl(false, false, -1, 1, 1, &t11, 1, &t22, 1, T + j1 + j2 * ldt, ldt, scale, &x_val, 1);
         const R r = keel::hypot(x_val, scale);
         const R cs = (r > R(0)) ? (scale / r) : R(1);
         const R sn = (r > R(0)) ? (-x_val / r) : R(0);
+        const R tnorm = linalg_detail::linalg_max(keel::abs(t11), linalg_detail::linalg_max(keel::abs(t12), keel::abs(t22)));
+        const R thresh = linalg_detail::linalg_max(R(20) * Limits<R>::kEpsilon * tnorm,
+                                                   Limits<R>::kMinPositive / Limits<R>::kEpsilon);
+        const R r10 = (sn * t11) * cs + (sn * t12 + cs * t22) * (-sn);
+        if (keel::abs(r10) > thresh) return false;
         // Apply G^T from left on rows (j1, j2), cols j1..n-1 and G from right on cols (j1, j2), rows 0..j2
         for (usize j = j1; j < n; ++j) {
             const R a = T[j1 + j * ldt], b = T[j2 + j * ldt];
@@ -438,12 +454,6 @@ bool laexc_swap_real(usize n, R* T, usize ldt, R* U, usize ldu, usize j1, usize 
     lasy2_impl(false, false, -1, n1, n2, T + j1 + j1 * ldt, ldt, T + j1 + n1 + (j1 + n1) * ldt, ldt,
                T + j1 + (j1 + n1) * ldt, ldt, scale, X, n1);
 
-    // Local m x m orthonormal matrix Q via QR of m x n2 matrix [-X; scale * I_n2] -> actually Q^T * T_loc * Q:
-    // Better: compute full Householder QR of m x n2 matrix [-X; scale*I] in Q_loc (m x m)!
-    // Wait: check identity!
-    // T_loc * [-X; scale*I] = [T11*(-X) + scale*T12; -T22? NO: T_loc * [-X; scale*I] = [-X; scale*I] * T22] !!
-    // Because row 1 = -T11*X + scale*T12 = -X*T22, row 2 = scale*T22 !!
-    // Therefore if [-X; scale*I] = Q[:, :n2] * R_0, then Q^T * T_loc * Q has 0 in bottom-left n1 x n2 block!!
     R M[16]{}; // m x n2 stored in col-major stride m
     for (usize c = 0; c < n2; ++c) {
         for (usize r = 0; r < n1; ++r) M[r + c * m] = -X[r + c * n1];
@@ -461,7 +471,6 @@ bool laexc_swap_real(usize n, R* T, usize ldt, R* U, usize ldu, usize j1, usize 
             for (usize i = k; i < m; ++i) dp += M[i + k * m] * M[i + j * m];
             for (usize i = k; i < m; ++i) M[i + j * m] -= tau_k * dp * M[i + k * m];
         }
-        // Apply H_k from right to Q[:, k..m-1]
         for (usize i = 0; i < m; ++i) {
             R dp = R(0);
             for (usize j = k; j < m; ++j) dp += Q[i + j * m] * M[j + k * m];
@@ -469,10 +478,37 @@ bool laexc_swap_real(usize n, R* T, usize ldt, R* U, usize ldu, usize j1, usize 
         }
     }
 
-    // Apply Q^T from left to T[j1..j1+m-1, j1..n-1] and Q from right to T[0..j1+m-1, j1..j1+m-1] and U[:, j1..j1+m-1]
     R T_loc[16]{};
-    for (usize j = 0; j < m; ++j)
-        for (usize i = 0; i < m; ++i) T_loc[i + j * m] = T[(j1 + i) + (j1 + j) * ldt];
+    R tnorm = R(0);
+    for (usize j = 0; j < m; ++j) {
+        for (usize i = 0; i < m; ++i) {
+            const R v = T[(j1 + i) + (j1 + j) * ldt];
+            T_loc[i + j * m] = v;
+            tnorm = linalg_detail::linalg_max(tnorm, keel::abs(v));
+        }
+    }
+    R T_mid[16]{}, T_new[16]{};
+    for (usize j = 0; j < m; ++j) {
+        for (usize i = 0; i < m; ++i) {
+            R s = R(0);
+            for (usize r = 0; r < m; ++r) s += Q[r + i * m] * T_loc[r + j * m];
+            T_mid[i + j * m] = s;
+        }
+    }
+    for (usize j = 0; j < m; ++j) {
+        for (usize i = 0; i < m; ++i) {
+            R s = R(0);
+            for (usize c = 0; c < m; ++c) s += T_mid[i + c * m] * Q[c + j * m];
+            T_new[i + j * m] = s;
+        }
+    }
+    const R thresh = linalg_detail::linalg_max(R(20) * Limits<R>::kEpsilon * tnorm,
+                                               Limits<R>::kMinPositive / Limits<R>::kEpsilon);
+    for (usize c = 0; c < n2; ++c) {
+        for (usize r = 0; r < n1; ++r) {
+            if (keel::abs(T_new[(n2 + r) + c * m]) > thresh) return false;
+        }
+    }
 
     // Update rest of T and U using BLAS-like small stack loops
     R tmp_r[4]{};
@@ -568,11 +604,14 @@ void ordschur_real_impl(R* U, R* T, usize ldt, usize ldu, usize n, const u8* sel
     }
 }
 
-// Aggressive Early Deflation (*laqr2) + Windowed Multi-Shift Sweep (*laqr0) for n > 64
+// Aggressive Early Deflation (*laqr2/*laqr3) + Windowed Multi-Shift Sweep (*laqr0/*laqr5)
 template <typename R>
-void laqr0_real_impl(bool want_t, bool want_z, usize n, R* H, usize ldh, R* Z, usize ldz, Allocator* alloc) noexcept {
-    if (n <= 256) {
-        lahqr_real_sub(want_t, want_z, n, 0, n - 1, H, ldh, Z, ldz, 0, n - 1);
+void laqr0_real_impl(bool want_t, bool want_z, usize n, usize ilo, usize ihi, R* H, usize ldh, R* Z, usize ldz,
+                     Allocator* alloc) noexcept {
+    if (n == 0 || ihi <= ilo) return;
+    constexpr usize kLaqrMinSize = 96;
+    if (ihi - ilo + 1 <= kLaqrMinSize) {
+        lahqr_real_sub(want_t, want_z, n, ilo, ihi, H, ldh, Z, ldz, 0, n - 1);
         return;
     }
 
@@ -580,34 +619,40 @@ void laqr0_real_impl(bool want_t, bool want_z, usize n, R* H, usize ldh, R* Z, u
     const R smlnum = Limits<R>::kMinPositive * (as<R>(n) / eps);
     ArenaTemp scratch = get_scratch(alloc);
 
-    usize p = n - 1;
-    usize iter = 0;
-    const usize maxit = 40 * n;
+    constexpr usize kMaxNw = 36;
+    constexpr usize kSlabSz = 64;
+    Array<R> Tw(kMaxNw * kMaxNw, R(0), scratch.allocator());
+    Array<R> Vw(kMaxNw * kMaxNw, R(0), scratch.allocator());
+    Array<R> H_w(kSlabSz * kSlabSz, R(0), scratch.allocator());
+    Array<R> Q_w(kSlabSz * kSlabSz, R(0), scratch.allocator());
+    Array<R> Wtmp(n * kSlabSz, R(0), scratch.allocator());
 
-    while (p > 0) {
-        if (p < 256) {
-            lahqr_real_sub(want_t, want_z, n, 0, p, H, ldh, Z, ldz, 0, n - 1);
-            break;
-        }
-        if (++iter > maxit) {
-            lahqr_real_sub(want_t, want_z, n, 0, p, H, ldh, Z, ldz, 0, n - 1);
+    usize p = ihi;
+    usize iter = 0;
+    usize stagnant_sweeps = 0;
+    const usize maxit = 40 * (ihi - ilo + 1);
+
+    while (p > ilo) {
+        if (p - ilo + 1 <= kLaqrMinSize || ++iter > maxit) {
+            lahqr_real_sub(want_t, want_z, n, ilo, p, H, ldh, Z, ldz, 0, n - 1);
             break;
         }
 
         // Deflate bottom tiny subdiagonals
-        while (p > 0) {
+        while (p > ilo) {
             const R s = keel::abs(H[(p - 1) + (p - 1) * ldh]) + keel::abs(H[p + p * ldh]);
             if (keel::abs(H[p + (p - 1) * ldh]) <= linalg_detail::linalg_max(eps * s, smlnum)) {
                 H[p + (p - 1) * ldh] = R(0);
                 --p;
+                stagnant_sweeps = 0;
             } else {
                 break;
             }
         }
-        if (p == 0) break;
+        if (p <= ilo) break;
 
         usize l = p;
-        while (l > 0) {
+        while (l > ilo) {
             const R s = keel::abs(H[(l - 1) + (l - 1) * ldh]) + keel::abs(H[l + l * ldh]);
             if (keel::abs(H[l + (l - 1) * ldh]) <= linalg_detail::linalg_max(eps * s, smlnum)) {
                 H[l + (l - 1) * ldh] = R(0);
@@ -615,33 +660,36 @@ void laqr0_real_impl(bool want_t, bool want_z, usize n, R* H, usize ldh, R* Z, u
             }
             --l;
         }
-        if (l + 256 > p) {
+        const usize act = p - l + 1;
+        if (act <= kLaqrMinSize) {
             lahqr_real_sub(want_t, want_z, n, l, p, H, ldh, Z, ldz, 0, n - 1);
-            p = (l > 0) ? (l - 1) : 0;
+            if (l <= ilo + 1) break;
+            p = l - 1;
+            stagnant_sweeps = 0;
             continue;
         }
 
-        // --- AED step on trailing window W of size nw ---
-        const usize act = p - l + 1;
-        const usize nw = linalg_detail::linalg_min(usize{48}, act / 3);
-        const usize kwtop = p - nw + 1;
-        const R s_spike = (kwtop > l) ? H[kwtop + (kwtop - 1) * ldh] : R(0);
+        // --- Full AED step (*laqr2/*laqr3) on trailing window W of size nw ---
+        usize nw = (act < 150) ? usize{16} : (act < 300) ? usize{24} : usize{36};
+        if (nw >= act) nw = act - 1;
+        const usize kwtop = p + 1 - nw; // strictly > l
+        const R s_spike = H[kwtop + (kwtop - 1) * ldh];
 
-        Array<R> Tw(nw * nw, R(0), scratch.allocator());
-        Array<R> Vw(nw * nw, R(0), scratch.allocator());
         for (usize j = 0; j < nw; ++j) {
-            Vw[j + j * nw] = R(1);
-            for (usize i = 0; i < nw; ++i) Tw[i + j * nw] = H[(kwtop + i) + (kwtop + j) * ldh];
+            for (usize i = 0; i < nw; ++i) {
+                Vw[i + j * nw] = (i == j) ? R(1) : R(0);
+                Tw[i + j * nw] = H[(kwtop + i) + (kwtop + j) * ldh];
+            }
         }
         lahqr_real_sub(true, true, nw, 0, nw - 1, Tw.data(), nw, Vw.data(), nw, 0, nw - 1);
 
-        // Iteratively deflate negligible spike components (s_spike * Vw[0, :]) from bottom of Tw!
-        usize ns = nw;
+        // Deflate + swap undeflatable blocks upward to expose all deflatable tail blocks
+        usize ilast = nw;
+        usize ifst_sorted = 0;
         usize nd = 0;
-        Array<u8> keep_in_top(nw, u8{1}, scratch.allocator());
-        while (ns > 0) {
-            const usize blk_sz = (ns >= 2 && Tw[(ns - 1) + (ns - 2) * nw] != R(0)) ? 2 : 1;
-            const usize pos = ns - blk_sz;
+        while (ilast > ifst_sorted) {
+            const usize blk_sz = (ilast >= ifst_sorted + 2 && Tw[(ilast - 1) + (ilast - 2) * nw] != R(0)) ? 2 : 1;
+            const usize pos = ilast - blk_sz;
             R foo = keel::abs(Tw[pos + pos * nw]);
             if (blk_sz == 2) {
                 foo += keel::abs(Tw[(pos + 1) + (pos + 1) * nw]) + keel::abs(Tw[pos + (pos + 1) * nw]) +
@@ -652,198 +700,271 @@ void laqr0_real_impl(bool want_t, bool want_z, usize n, R* H, usize ldh, R* Z, u
             if (blk_sz == 2) v_max = linalg_detail::linalg_max(v_max, keel::abs(Vw[0 + (pos + 1) * nw]));
 
             if (keel::abs(s_spike) * v_max <= linalg_detail::linalg_max(smlnum, eps * foo)) {
-                ns -= blk_sz;
+                ilast -= blk_sz;
                 nd += blk_sz;
             } else {
-                // Move undeflatable block to front via ordschur? Better stop deflation at first non-deflatable block
-                // after trying once or swapping it up; simple AED moves non-deflatable up or breaks:
-                bool swapped = false;
-                if (pos > 0) {
-                    // Swap non-deflatable block out of the tail? Only swap when worthwhile; break cleanly here
-                    (void)keep_in_top;
+                usize cur_pos = pos;
+                bool swapped_ok = true;
+                while (cur_pos > ifst_sorted) {
+                    const usize prev_len =
+                        (cur_pos >= ifst_sorted + 2 && Tw[(cur_pos - 1) + (cur_pos - 2) * nw] != R(0)) ? 2 : 1;
+                    const usize prev = cur_pos - prev_len;
+                    if (!laexc_swap_real(nw, Tw.data(), nw, Vw.data(), nw, prev, prev_len, blk_sz)) {
+                        swapped_ok = false;
+                        break;
+                    }
+                    cur_pos = prev;
                 }
-                if (!swapped) break;
+                if (!swapped_ok) break;
+                ifst_sorted += blk_sz;
             }
         }
 
-        if (nd > 0) {
-            // Apply Vw similarity transform to H[kwtop..p, kwtop..p] & GEMM off-diagonal strips & Z
-            copy_rect(nw, nw, Tw.data(), nw, H + kwtop + kwtop * ldh, ldh);
-            // Spike col kwtop - 1 gets s_spike * Vw[0, :]
-            for (usize i = 0; i < nw; ++i) H[(kwtop + i) + (kwtop - 1) * ldh] = s_spike * Vw[0 + i * nw];
+        const usize ns = nw - nd;
 
-            const usize col_top = want_t ? 0 : l;
-            if (kwtop > col_top) {
-                const usize m_up = kwtop - col_top;
-                Array<R> Wtmp(m_up * nw, R(0), scratch.allocator());
-                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m_up, nw, nw, R(1),
-                     H + col_top + kwtop * ldh, ldh, Vw.data(), nw, R(0), Wtmp.data(), m_up);
-                copy_rect(m_up, nw, Wtmp.data(), m_up, H + col_top + kwtop * ldh, ldh);
-            }
-            if (want_t && p + 1 < n) {
-                const usize n_right = n - p - 1;
-                Array<R> Wtmp(nw * n_right, R(0), scratch.allocator());
-                gemm(MatrixTranspose::Trans, MatrixTranspose::NoTrans, nw, n_right, nw, R(1), Vw.data(), nw,
-                     H + kwtop + (p + 1) * ldh, ldh, R(0), Wtmp.data(), nw);
-                copy_rect(nw, n_right, Wtmp.data(), nw, H + kwtop + (p + 1) * ldh, ldh);
-            }
-            if (want_z) {
-                Array<R> Wtmp(n * nw, R(0), scratch.allocator());
-                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, nw, nw, R(1), Z + kwtop * ldz, ldz,
-                     Vw.data(), nw, R(0), Wtmp.data(), n);
-                copy_rect(n, nw, Wtmp.data(), n, Z + kwtop * ldz, ldz);
-            }
-            // Re-Hessenbergize upper `ns` rows (columns kwtop-1 .. kwtop+ns-1) when ns > 1!
-            if (ns > 1) {
-                const usize sub_sz = ns + 1; // rows/cols [kwtop - 1 .. kwtop + ns - 1]
-                const usize h0 = kwtop - 1;
-                Array<R> P_loc(sub_sz * sub_sz, R(0), scratch.allocator());
-                Array<R> H_loc(sub_sz * sub_sz, R(0), scratch.allocator());
-                copy_rect(sub_sz, sub_sz, H + h0 + h0 * ldh, ldh, H_loc.data(), sub_sz);
-                // Actually only cols h0+1..h0+sub_sz-1 can be touched from left? Wait col h0 has entries at rows kwtop .. kwtop+ns-1!
-                // Reduce col 0 of H_loc and all sub_sz-2 cols -> standard hess_reduce on H_loc gives exact Hessenberg!
-                hess_reduce_impl(H_loc.data(), sub_sz, P_loc.data(), scratch.allocator());
-                copy_rect(sub_sz, sub_sz, H_loc.data(), sub_sz, H + h0 + h0 * ldh, ldh);
-                if (h0 > col_top) {
-                    const usize m_up = h0 - col_top;
-                    Array<R> Wtmp(m_up * sub_sz, R(0), scratch.allocator());
-                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m_up, sub_sz, sub_sz, R(1),
-                         H + col_top + h0 * ldh, ldh, P_loc.data(), sub_sz, R(0), Wtmp.data(), m_up);
-                    copy_rect(m_up, sub_sz, Wtmp.data(), m_up, H + col_top + h0 * ldh, ldh);
-                }
-                if (h0 + sub_sz < (want_t ? n : (p + 1))) {
-                    const usize n_r = (want_t ? n : (p + 1)) - (h0 + sub_sz);
-                    Array<R> Wtmp(sub_sz * n_r, R(0), scratch.allocator());
-                    gemm(MatrixTranspose::Trans, MatrixTranspose::NoTrans, sub_sz, n_r, sub_sz, R(1), P_loc.data(),
-                         sub_sz, H + h0 + (h0 + sub_sz) * ldh, ldh, R(0), Wtmp.data(), sub_sz);
-                    copy_rect(sub_sz, n_r, Wtmp.data(), sub_sz, H + h0 + (h0 + sub_sz) * ldh, ldh);
-                }
-                if (want_z) {
-                    Array<R> Wtmp(n * sub_sz, R(0), scratch.allocator());
-                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, sub_sz, sub_sz, R(1), Z + h0 * ldz,
-                         ldz, P_loc.data(), sub_sz, R(0), Wtmp.data(), n);
-                    copy_rect(n, sub_sz, Wtmp.data(), n, Z + h0 * ldz, ldz);
+        // Collect unconverged quadratic shift pairs from Tw[0..ns-1, 0..ns-1] before re-Hessenbergizing
+        R s_sh[8]{}, t_sh[8]{};
+        usize m_bulges = 0;
+        {
+            const usize target_bulges = (act >= 180) ? usize{8} : (act >= 110) ? usize{6} : usize{4};
+            usize idx = ns;
+            bool has_pending = false;
+            R pending_val = R(0);
+            while (idx > 0 && m_bulges < target_bulges) {
+                if (idx >= 2 && Tw[(idx - 1) + (idx - 2) * nw] != R(0)) {
+                    const usize i0 = idx - 2, i1 = idx - 1;
+                    const R a00 = Tw[i0 + i0 * nw], a01 = Tw[i0 + i1 * nw];
+                    const R a10 = Tw[i1 + i0 * nw], a11 = Tw[i1 + i1 * nw];
+                    s_sh[m_bulges] = a00 + a11;
+                    t_sh[m_bulges] = a00 * a11 - a01 * a10;
+                    ++m_bulges;
+                    idx -= 2;
+                } else {
+                    const R rval = Tw[(idx - 1) + (idx - 1) * nw];
+                    if (!has_pending) {
+                        pending_val = rval;
+                        has_pending = true;
+                    } else {
+                        s_sh[m_bulges] = pending_val + rval;
+                        t_sh[m_bulges] = pending_val * rval;
+                        ++m_bulges;
+                        has_pending = false;
+                    }
+                    idx -= 1;
                 }
             }
-            // Clear tiny spike entries below ns
-            for (usize i = ns; i < nw; ++i) H[(kwtop + i) + (kwtop - 1) * ldh] = R(0);
-            p -= nd;
-            continue;
         }
-
-        // --- Windowed Bulge Chase across overlapping 48x48 L1 windows + 3 GEMM off-diagonal flushes ---
-        // Select a pair of Wilkinson shifts (from AED Tw or bottom 2x2) and chase cleanly inside [l..p]
-        // Accumulating local orthogonal transforms in L1-resident window and flushing via GEMM!
-        const usize w_sz = 48;
-        R s_sh = H[(p - 1) + (p - 1) * ldh] + H[p + p * ldh];
-        R t_sh = H[(p - 1) + (p - 1) * ldh] * H[p + p * ldh] - H[(p - 1) + p * ldh] * H[p + (p - 1) * ldh];
-        if (iter % 10 == 0) {
-            const R e = keel::abs(H[p + (p - 1) * ldh]) + keel::abs(H[(p - 1) + (p - 2) * ldh]);
-            const R d1 = H[p + p * ldh] + R(0.75) * e;
-            s_sh = R(2) * d1;
-            t_sh = d1 * d1 - R(0.4375) * e * e;
-        }
-
-        R x = H[l + l * ldh] * (H[l + l * ldh] - s_sh) + t_sh + H[l + (l + 1) * ldh] * H[(l + 1) + l * ldh];
-        R y = H[(l + 1) + l * ldh] * (H[l + l * ldh] + H[(l + 1) + (l + 1) * ldh] - s_sh);
-        R w = H[(l + 1) + l * ldh] * H[(l + 2) + (l + 1) * ldh];
 
         const usize col_top = want_t ? 0 : l;
         const usize row_bot = want_t ? n : (p + 1);
 
-        usize cur = l;
-        while (cur < p) {
-            const usize win_end = linalg_detail::linalg_min(p, cur + w_sz - 1);
-            const usize bdim = win_end - cur + 1;
-            // Overlap so Q_w keeps row/col (win_end) strictly identity until window advances past it
-            const usize chase_end = (win_end == p) ? (p - 1) : (win_end - 3);
+        if (nd > 0) {
+            // Re-Hessenbergize upper `ns` rows and fold P_sub directly into Tw_12 & Vw -> only 3 GEMM flushes!
+            if (ns == 0) {
+                for (usize i = 0; i < nw; ++i) H[(kwtop + i) + (kwtop - 1) * ldh] = R(0);
+            } else if (ns == 1) {
+                H[kwtop + (kwtop - 1) * ldh] = s_spike * Vw[0];
+                for (usize i = 1; i < nw; ++i) H[(kwtop + i) + (kwtop - 1) * ldh] = R(0);
+            } else {
+                const usize sub_sz = ns + 1;
+                Array<R> M_hess(sub_sz * sub_sz, R(0), scratch.allocator());
+                Array<R> P_loc(sub_sz * sub_sz, R(0), scratch.allocator());
+                for (usize i = 0; i < ns; ++i) M_hess[(1 + i) + 0 * sub_sz] = s_spike * Vw[0 + i * nw];
+                for (usize j = 0; j < ns; ++j) {
+                    for (usize i = 0; i < ns; ++i) M_hess[(1 + i) + (1 + j) * sub_sz] = Tw[i + j * nw];
+                }
+                hess_reduce_impl(M_hess.data(), sub_sz, P_loc.data(), scratch.allocator());
 
-            Array<R> H_w(bdim * bdim, R(0), scratch.allocator());
-            Array<R> Q_w(bdim * bdim, R(0), scratch.allocator());
-            copy_rect(bdim, bdim, H + cur + cur * ldh, ldh, H_w.data(), bdim);
-            for (usize i = 0; i < bdim; ++i) Q_w[i + i * bdim] = R(1);
-
-            if (cur > l) {
-                x = H_w[1 + 0 * bdim];
-                y = H_w[2 + 0 * bdim];
-                w = (3 < bdim) ? H_w[3 + 0 * bdim] : R(0);
+                for (usize j = 0; j < ns; ++j) {
+                    for (usize i = 0; i < ns; ++i) Tw[i + j * nw] = M_hess[(1 + i) + (1 + j) * sub_sz];
+                }
+                // Tw[0..ns-1, ns..nw-1] <- P_sub^T * Tw[0..ns-1, ns..nw-1]
+                gemm(MatrixTranspose::Trans, MatrixTranspose::NoTrans, ns, nd, ns, R(1), P_loc.data() + 1 + sub_sz,
+                     sub_sz, Tw.data() + ns * nw, nw, R(0), Wtmp.data(), ns);
+                copy_rect(ns, nd, Wtmp.data(), ns, Tw.data() + ns * nw, nw);
+                // Vw[:, 0..ns-1] <- Vw[:, 0..ns-1] * P_sub
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, nw, ns, ns, R(1), Vw.data(), nw,
+                     P_loc.data() + 1 + sub_sz, sub_sz, R(0), Wtmp.data(), nw);
+                copy_rect(nw, ns, Wtmp.data(), nw, Vw.data(), nw);
+                H[kwtop + (kwtop - 1) * ldh] = M_hess[1];
+                for (usize i = 1; i < nw; ++i) H[(kwtop + i) + (kwtop - 1) * ldh] = R(0);
             }
 
-            const usize gk_start = (cur == l) ? l : (cur + 1);
-            for (usize gk = gk_start; gk <= chase_end; ++gk) {
-                const usize k = gk - cur;
-                const usize r = (gk <= p - 2) ? 3 : 2;
-                const R scl = keel::abs(x) + keel::abs(y) + (r == 3 ? keel::abs(w) : R(0));
-                if (scl > R(0)) {
-                    const R xs = x / scl, ys = y / scl, ws = (r == 3) ? (w / scl) : R(0);
-                    R alpha = keel::sqrt(xs * xs + ys * ys + ws * ws);
-                    if (xs < R(0)) alpha = -alpha;
-                    const R v0 = xs + alpha, v1 = ys, v2 = ws;
-                    const R vn2 = v0 * v0 + v1 * v1 + v2 * v2;
-                    if (vn2 > R(0)) {
-                        const R tau = R(2) / vn2;
-                        const usize j0 = (k > 0) ? (k - 1) : 0;
-                        for (usize j = j0; j < bdim; ++j) {
-                            const R d = (v0 * H_w[k + j * bdim] + v1 * H_w[(k + 1) + j * bdim] +
-                                         (r == 3 ? v2 * H_w[(k + 2) + j * bdim] : R(0))) *
-                                        tau;
-                            H_w[k + j * bdim] -= d * v0;
-                            H_w[(k + 1) + j * bdim] -= d * v1;
-                            if (r == 3) H_w[(k + 2) + j * bdim] -= d * v2;
-                        }
-                        const usize ie = linalg_detail::linalg_min(k + r + 1, bdim);
-                        for (usize i = 0; i < ie; ++i) {
-                            const R d = (v0 * H_w[i + k * bdim] + v1 * H_w[i + (k + 1) * bdim] +
-                                         (r == 3 ? v2 * H_w[i + (k + 2) * bdim] : R(0))) *
-                                        tau;
-                            H_w[i + k * bdim] -= d * v0;
-                            H_w[i + (k + 1) * bdim] -= d * v1;
-                            if (r == 3) H_w[i + (k + 2) * bdim] -= d * v2;
-                        }
-                        for (usize i = 0; i < bdim; ++i) {
-                            const R d = (v0 * Q_w[i + k * bdim] + v1 * Q_w[i + (k + 1) * bdim] +
-                                         (r == 3 ? v2 * Q_w[i + (k + 2) * bdim] : R(0))) *
-                                        tau;
-                            Q_w[i + k * bdim] -= d * v0;
-                            Q_w[i + (k + 1) * bdim] -= d * v1;
-                            if (r == 3) Q_w[i + (k + 2) * bdim] -= d * v2;
-                        }
+            copy_rect(nw, nw, Tw.data(), nw, H + kwtop + kwtop * ldh, ldh);
+            // Flush Vw onto above-window (including row kwtop - 1 if > col_top), right-of-window, and Z!
+            if (kwtop > col_top) {
+                const usize m_up = kwtop - col_top;
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m_up, nw, nw, R(1),
+                     H + col_top + kwtop * ldh, ldh, Vw.data(), nw, R(0), Wtmp.data(), m_up);
+                copy_rect(m_up, nw, Wtmp.data(), m_up, H + col_top + kwtop * ldh, ldh);
+            }
+            if (p + 1 < row_bot) {
+                const usize n_right = row_bot - (p + 1);
+                gemm(MatrixTranspose::Trans, MatrixTranspose::NoTrans, nw, n_right, nw, R(1), Vw.data(), nw,
+                     H + kwtop + (p + 1) * ldh, ldh, R(0), Wtmp.data(), nw);
+                copy_rect(nw, n_right, Wtmp.data(), nw, H + kwtop + (p + 1) * ldh, ldh);
+            }
+            if (want_z && Z != nullptr) {
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, nw, nw, R(1), Z + kwtop * ldz, ldz,
+                     Vw.data(), nw, R(0), Wtmp.data(), n);
+                copy_rect(n, nw, Wtmp.data(), n, Z + kwtop * ldz, ldz);
+            }
+            p -= nd;
+            stagnant_sweeps = 0;
+            if (usize{100} * nd >= usize{14} * nw || p <= ilo || (p - l + 1) <= kLaqrMinSize) continue;
+        } else {
+            ++stagnant_sweeps;
+        }
+
+        const usize act_now = p - l + 1;
+        while (m_bulges > 1 && 3 * m_bulges + 6 > act_now) --m_bulges;
+        if (m_bulges == 0 || (stagnant_sweeps > 0 && stagnant_sweeps % 10 == 0)) {
+            m_bulges = 1;
+            R s_w = H[(p - 1) + (p - 1) * ldh] + H[p + p * ldh];
+            R t_w = H[(p - 1) + (p - 1) * ldh] * H[p + p * ldh] - H[(p - 1) + p * ldh] * H[p + (p - 1) * ldh];
+            if (stagnant_sweeps > 0 && stagnant_sweeps % 10 == 0) {
+                const R e = keel::abs(H[p + (p - 1) * ldh]) + keel::abs(H[(p - 1) + (p - 2) * ldh]);
+                const R d1 = H[p + p * ldh] + R(0.75) * e;
+                s_w = R(2) * d1;
+                t_w = d1 * d1 - R(0.4375) * e * e;
+            }
+            s_sh[0] = s_w;
+            t_sh[0] = t_w;
+        }
+
+        // --- Tightly-Coupled Multi-Shift Bulge Chase (*laqr5) across 64x64 L1 slabs ---
+        usize pos[8]{};
+        bool started[8]{};
+        bool all_started = false;
+
+        usize cur = l;
+        while (cur < p) {
+            const usize win_end = linalg_detail::linalg_min(p, cur + kSlabSz - 1);
+            const usize bdim = win_end - cur + 1;
+
+            copy_rect(bdim, bdim, H + cur + cur * ldh, ldh, H_w.data(), bdim);
+            for (usize j = 0; j < bdim; ++j) {
+                for (usize i = 0; i < bdim; ++i) Q_w[i + j * bdim] = (i == j) ? R(1) : R(0);
+            }
+
+            for (;;) {
+                if (cur == l && !all_started) {
+                    usize b_next = 0;
+                    while (b_next < m_bulges && started[b_next]) ++b_next;
+                    if (b_next < m_bulges && (b_next == 0 || pos[b_next - 1] >= l + 3)) {
+                        started[b_next] = true;
+                        pos[b_next] = l;
+                        if (b_next + 1 == m_bulges) all_started = true;
                     }
                 }
-                if (k + 1 < bdim) x = H_w[(k + 1) + k * bdim];
-                if (k + 2 < bdim) y = H_w[(k + 2) + k * bdim];
-                w = (k + 3 < bdim) ? H_w[(k + 3) + k * bdim] : R(0);
+                if (win_end < p) {
+                    if (all_started && pos[0] > win_end - 3) break;
+                } else {
+                    if (all_started && pos[m_bulges - 1] >= p) break;
+                }
+
+                bool progressed = false;
+                for (usize b = 0; b < m_bulges; ++b) {
+                    if (!started[b] || pos[b] >= p) continue;
+                    const usize gk = pos[b];
+                    if (win_end < p && gk > win_end - 3) continue;
+                    progressed = true;
+
+                    const usize k = gk - cur;
+                    const usize r = (gk <= p - 2) ? 3 : 2;
+                    R x = R(0), y = R(0), w = R(0);
+                    if (gk == l) {
+                        const R h00 = H_w[0 + 0 * bdim], h01 = H_w[0 + 1 * bdim];
+                        const R h10 = H_w[1 + 0 * bdim], h11 = H_w[1 + 1 * bdim];
+                        const R h21 = H_w[2 + 1 * bdim];
+                        x = h00 * (h00 - s_sh[b]) + t_sh[b] + h01 * h10;
+                        y = h10 * (h00 + h11 - s_sh[b]);
+                        w = h10 * h21;
+                    } else {
+                        x = H_w[k + (k - 1) * bdim];
+                        y = H_w[(k + 1) + (k - 1) * bdim];
+                        w = (r == 3) ? H_w[(k + 2) + (k - 1) * bdim] : R(0);
+                    }
+
+                    const R scl = keel::abs(x) + keel::abs(y) + (r == 3 ? keel::abs(w) : R(0));
+                    if (scl > R(0)) {
+                        const R xs = x / scl, ys = y / scl, ws = (r == 3) ? (w / scl) : R(0);
+                        R alpha = keel::sqrt(xs * xs + ys * ys + ws * ws);
+                        if (xs < R(0)) alpha = -alpha;
+                        const R v0 = xs + alpha, v1 = ys, v2 = ws;
+                        const R vn2 = v0 * v0 + v1 * v1 + v2 * v2;
+                        if (vn2 > R(0)) {
+                            const R tau = R(2) / vn2;
+                            if (r == 3) {
+                                if (gk > l) {
+                                    const R t0 = tau * v0;
+                                    const R d = v0 * H_w[k + (k - 1) * bdim] + v1 * H_w[(k + 1) + (k - 1) * bdim] +
+                                                v2 * H_w[(k + 2) + (k - 1) * bdim];
+                                    H_w[k + (k - 1) * bdim] -= d * t0;
+                                    H_w[(k + 1) + (k - 1) * bdim] = R(0);
+                                    H_w[(k + 2) + (k - 1) * bdim] = R(0);
+                                    eig_detail::apply_h3_left(bdim - k, H_w.data() + k + k * bdim, bdim, tau, v0, v1,
+                                                              v2);
+                                } else {
+                                    eig_detail::apply_h3_left(bdim, H_w.data() + k, bdim, tau, v0, v1, v2);
+                                }
+                                const usize m_r = linalg_detail::linalg_min(k + 4, bdim);
+                                eig_detail::apply_h3_right(m_r, H_w.data() + k * bdim, H_w.data() + (k + 1) * bdim,
+                                                           H_w.data() + (k + 2) * bdim, tau, v0, v1, v2);
+                                eig_detail::apply_h3_right(bdim, Q_w.data() + k * bdim, Q_w.data() + (k + 1) * bdim,
+                                                           Q_w.data() + (k + 2) * bdim, tau, v0, v1, v2);
+                            } else {
+                                const usize j0 = (gk > l) ? (k - 1) : k;
+                                for (usize j = j0; j < bdim; ++j) {
+                                    const R d = (v0 * H_w[k + j * bdim] + v1 * H_w[(k + 1) + j * bdim]) * tau;
+                                    H_w[k + j * bdim] -= d * v0;
+                                    H_w[(k + 1) + j * bdim] -= d * v1;
+                                }
+                                if (gk > l) H_w[(k + 1) + (k - 1) * bdim] = R(0);
+                                const usize ie = linalg_detail::linalg_min(k + 3, bdim);
+                                for (usize i = 0; i < ie; ++i) {
+                                    const R d = (v0 * H_w[i + k * bdim] + v1 * H_w[i + (k + 1) * bdim]) * tau;
+                                    H_w[i + k * bdim] -= d * v0;
+                                    H_w[i + (k + 1) * bdim] -= d * v1;
+                                }
+                                for (usize i = 0; i < bdim; ++i) {
+                                    const R d = (v0 * Q_w[i + k * bdim] + v1 * Q_w[i + (k + 1) * bdim]) * tau;
+                                    Q_w[i + k * bdim] -= d * v0;
+                                    Q_w[i + (k + 1) * bdim] -= d * v1;
+                                }
+                            }
+                        }
+                    }
+                    ++pos[b];
+                }
+                if (!progressed) break;
             }
 
             copy_rect(bdim, bdim, H_w.data(), bdim, H + cur + cur * ldh, ldh);
-            // Flush Q_w onto off-diagonal strips of H and Z via GEMM!
             if (cur > col_top) {
                 const usize m_up = cur - col_top;
-                Array<R> Wtmp(m_up * bdim, R(0), scratch.allocator());
                 gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m_up, bdim, bdim, R(1),
                      H + col_top + cur * ldh, ldh, Q_w.data(), bdim, R(0), Wtmp.data(), m_up);
                 copy_rect(m_up, bdim, Wtmp.data(), m_up, H + col_top + cur * ldh, ldh);
             }
             if (win_end + 1 < row_bot) {
                 const usize n_r = row_bot - win_end - 1;
-                Array<R> Wtmp(bdim * n_r, R(0), scratch.allocator());
                 gemm(MatrixTranspose::Trans, MatrixTranspose::NoTrans, bdim, n_r, bdim, R(1), Q_w.data(), bdim,
                      H + cur + (win_end + 1) * ldh, ldh, R(0), Wtmp.data(), bdim);
                 copy_rect(bdim, n_r, Wtmp.data(), bdim, H + cur + (win_end + 1) * ldh, ldh);
             }
-            if (want_z) {
-                Array<R> Wtmp(n * bdim, R(0), scratch.allocator());
+            if (want_z && Z != nullptr) {
                 gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, bdim, bdim, R(1), Z + cur * ldz, ldz,
                      Q_w.data(), bdim, R(0), Wtmp.data(), n);
                 copy_rect(n, bdim, Wtmp.data(), n, Z + cur * ldz, ldz);
             }
             if (win_end == p) break;
-            cur = chase_end;
+            cur = pos[m_bulges - 1] - 1;
         }
     }
 
-    for (usize j = 0; j + 2 < n; ++j) {
-        for (usize i = j + 2; i < n; ++i) H[i + j * ldh] = R(0);
+    for (usize j = ilo; j + 2 <= ihi; ++j) {
+        for (usize i = j + 2; i <= ihi; ++i) H[i + j * ldh] = R(0);
     }
 }
 
@@ -863,7 +984,7 @@ bool complex_schur_qr_sub(bool want_t, bool want_z, usize n, usize ilo, usize ih
     for (usize j = ilo; j <= ihi; ++j) {
         R cs = R(0);
         const usize ie = linalg_detail::linalg_min(ihi + 1, j + 2);
-        for (usize i = ilo; i < ie; ++i) cs += keel::abs(H[i + j * ldh]);
+        for (usize i = ilo; i < ie; ++i) cs += eig_detail::cabs1(H[i + j * ldh]);
         if (cs > hnorm) hnorm = cs;
     }
     if (hnorm == R(0)) hnorm = R(1);
@@ -878,10 +999,11 @@ bool complex_schur_qr_sub(bool want_t, bool want_z, usize n, usize ilo, usize ih
     while (p > as<isize>(ilo)) {
         isize l = p;
         while (l > as<isize>(ilo)) {
-            R s = keel::abs(H[as<usize>(l - 1) + as<usize>(l - 1) * ldh]) +
-                  keel::abs(H[as<usize>(l) + as<usize>(l) * ldh]);
+            R s = eig_detail::cabs1(H[as<usize>(l - 1) + as<usize>(l - 1) * ldh]) +
+                  eig_detail::cabs1(H[as<usize>(l) + as<usize>(l) * ldh]);
             if (s == R(0)) s = hnorm;
-            if (keel::abs(H[as<usize>(l) + as<usize>(l - 1) * ldh]) <= linalg_detail::linalg_max(eps * s, smlnum)) {
+            if (eig_detail::cabs1(H[as<usize>(l) + as<usize>(l - 1) * ldh]) <=
+                linalg_detail::linalg_max(eps * s, smlnum)) {
                 H[as<usize>(l) + as<usize>(l - 1) * ldh] = zero_val<C>();
                 break;
             }
@@ -896,39 +1018,62 @@ bool complex_schur_qr_sub(bool want_t, bool want_z, usize n, usize ilo, usize ih
 
         const usize pm1 = as<usize>(p - 1);
         const usize up = as<usize>(p);
-        const C a = H[pm1 + pm1 * ldh], b = H[pm1 + up * ldh], c_blk = H[up + pm1 * ldh], d = H[up + up * ldh];
-        const C tr = a + d, det = a * d - b * c_blk;
-        const C disc = keel::sqrt(tr * tr - R(4) * det);
-        const C mu1 = R(0.5) * (tr + disc), mu2 = R(0.5) * (tr - disc);
-        C shift = (keel::abs(mu1 - d) < keel::abs(mu2 - d)) ? mu1 : mu2;
+        const C c_blk = H[up + pm1 * ldh];
+        C shift = eig_detail::wilkinson_shift_c(H[pm1 + pm1 * ldh], H[pm1 + up * ldh], c_blk, H[up + up * ldh]);
         if (iter % 20 == 0) {
             const usize prev = (p >= as<isize>(ilo) + 2) ? as<usize>(p - 2) : ilo;
-            shift += C(keel::abs(c_blk), keel::abs(H[pm1 + prev * ldh]));
+            shift += C(eig_detail::cabs1(c_blk), eig_detail::cabs1(H[pm1 + prev * ldh]));
         }
 
-        for (usize k = as<usize>(l); k < up; ++k) {
-            const C f = (k == as<usize>(l)) ? (H[k + k * ldh] - shift) : H[k + (k - 1) * ldh];
-            const C g = (k == as<usize>(l)) ? H[(k + 1) + k * ldh] : H[(k + 1) + (k - 1) * ldh];
-            const R nrm = keel::sqrt(keel::norm(f) + keel::norm(g));
-            if (nrm == R(0)) continue;
-            const R c = keel::abs(f) / nrm;
-            const C phase = (keel::abs(f) > R(0)) ? (f / keel::abs(f)) : one_val<C>();
-            const C s = phase * keel::conj(g) / nrm;
+        const usize ul = as<usize>(l);
+        usize m_start = up - 1;
+        while (m_start > ul) {
+            const R h00s = eig_detail::cabs1(H[m_start + m_start * ldh] - shift);
+            const R h10 = eig_detail::cabs1(H[(m_start + 1) + m_start * ldh]);
+            const R sc = h00s + h10;
+            if (sc > R(0)) {
+                R tst = eig_detail::cabs1(H[(m_start - 1) + (m_start - 1) * ldh]) +
+                        eig_detail::cabs1(H[m_start + m_start * ldh]) +
+                        eig_detail::cabs1(H[(m_start + 1) + (m_start + 1) * ldh]);
+                if (tst == R(0)) tst = hnorm;
+                if (eig_detail::cabs1(H[m_start + (m_start - 1) * ldh]) * (h10 / sc) <= eps * tst) {
+                    break;
+                }
+            }
+            --m_start;
+        }
+
+        for (usize k = m_start; k < up; ++k) {
+            const C f = (k == m_start) ? (H[k + k * ldh] - shift) : H[k + (k - 1) * ldh];
+            const C g = (k == m_start) ? H[(k + 1) + k * ldh] : H[(k + 1) + (k - 1) * ldh];
+            R c = R(1);
+            C s = zero_val<C>();
+            if (!eig_detail::make_givens_c(f, g, c, s)) continue;
             const C s_conj = keel::conj(s);
 
-            const usize c0 = (k > as<usize>(l)) ? (k - 1) : as<usize>(l);
-            for (usize j = c0; j < row_bot; ++j) {
-                const C hk = H[k + j * ldh], hk1 = H[(k + 1) + j * ldh];
-                H[k + j * ldh] = c * hk + s * hk1;
-                H[(k + 1) + j * ldh] = -s_conj * hk + c * hk1;
+            const usize c0 = (k > m_start) ? (k - 1) : m_start;
+            eig_detail::apply_g2_left_c(row_bot - c0, H + k + c0 * ldh, ldh, c, s);
+            if (k > m_start) {
+                H[(k + 1) + (k - 1) * ldh] = zero_val<C>();
+            } else if (m_start > ul) {
+                H[k + (k - 1) * ldh] *= c;
             }
             const usize r1 = linalg_detail::linalg_min(k + 2, up);
-            for (usize i = col_top; i <= r1; ++i) {
-                const C hk = H[i + k * ldh], hk1 = H[i + (k + 1) * ldh];
-                H[i + k * ldh] = c * hk + s_conj * hk1;
-                H[i + (k + 1) * ldh] = -s * hk + c * hk1;
+            if (r1 >= col_top) {
+                const usize clen = r1 - col_top + 1;
+                C* hk_ptr = H + col_top + k * ldh;
+                C* hk1_ptr = H + col_top + (k + 1) * ldh;
+                if (clen >= 8) {
+                    rot(clen, hk_ptr, hk1_ptr, c, s_conj);
+                } else {
+                    for (usize i = 0; i < clen; ++i) {
+                        const C x = hk_ptr[i], y = hk1_ptr[i];
+                        hk_ptr[i] = c * x + s_conj * y;
+                        hk1_ptr[i] = -s * x + c * y;
+                    }
+                }
             }
-            if (want_z) {
+            if (want_z && Z != nullptr) {
                 rot(n, Z + k * ldz, Z + (k + 1) * ldz, c, s_conj);
             }
         }
@@ -937,14 +1082,62 @@ bool complex_schur_qr_sub(bool want_t, bool want_z, usize n, usize ilo, usize ih
 }
 
 template <typename C>
-bool complex_schur_aed_impl(bool want_t, bool want_z, usize n, C* H, usize ldh, C* Z, usize ldz, C* evals,
-                            Allocator* alloc) noexcept {
+bool swap_adjacent_schur_c(C* T, C* U, usize n, usize j) noexcept {
+    using R = RealOf<C>;
+    const C d1 = T[j + j * n];
+    const C d2 = T[(j + 1) + (j + 1) * n];
+    const C t12 = T[j + (j + 1) * n];
+    const C a = t12, b = d2 - d1;
+    R c = R(1);
+    C s = zero_val<C>();
+    if (!eig_detail::make_givens_c(a, b, c, s)) return true;
+    const C g00(c, R(0)), g01 = s, g10 = -keel::conj(s), g11(c, R(0));
+    const C gh00 = keel::conj(g00), gh01 = keel::conj(g10), gh10 = keel::conj(g01), gh11 = keel::conj(g11);
+
+    const R tnorm = linalg_detail::linalg_max(eig_detail::cabs1(d1),
+                                              linalg_detail::linalg_max(eig_detail::cabs1(d2), eig_detail::cabs1(t12)));
+    const R thresh = linalg_detail::linalg_max(R(20) * Limits<R>::kEpsilon * tnorm,
+                                               Limits<R>::kMinPositive / Limits<R>::kEpsilon);
+    const C r10 = (g10 * d1) * gh00 + (g10 * t12 + g11 * d2) * gh10;
+    if (eig_detail::cabs1(r10) > thresh) return false;
+
+    for (usize k = j; k < n; ++k) {
+        const C r0 = T[j + k * n], r1 = T[(j + 1) + k * n];
+        T[j + k * n] = g00 * r0 + g01 * r1;
+        T[(j + 1) + k * n] = g10 * r0 + g11 * r1;
+    }
+    for (usize i = 0; i <= j + 1; ++i) {
+        const C c0 = T[i + j * n], c1 = T[i + (j + 1) * n];
+        T[i + j * n] = c0 * gh00 + c1 * gh10;
+        T[i + (j + 1) * n] = c0 * gh01 + c1 * gh11;
+    }
+    T[(j + 1) + j * n] = zero_val<C>();
+    if (U != nullptr) {
+        for (usize i = 0; i < n; ++i) {
+            const C c0 = U[i + j * n], c1 = U[i + (j + 1) * n];
+            U[i + j * n] = c0 * gh00 + c1 * gh10;
+            U[i + (j + 1) * n] = c0 * gh01 + c1 * gh11;
+        }
+    }
+    return true;
+}
+
+template <typename C>
+bool complex_schur_aed_impl(bool want_t, bool want_z, usize n, usize ilo, usize ihi, C* H, usize ldh, C* Z, usize ldz,
+                            C* evals, Allocator* alloc) noexcept {
     using R = RealOf<C>;
     if (n == 0) return true;
-    if (n <= 256) {
-        if (!complex_schur_qr_sub(want_t, want_z, n, 0, n - 1, H, ldh, Z, ldz)) return false;
-        for (usize j = 0; j + 1 < n; ++j) {
-            for (usize i = j + 1; i < n; ++i) H[i + j * ldh] = zero_val<C>();
+    const usize min_laqr = (n > 128) ? usize{75} : usize{128};
+    if (ihi <= ilo) {
+        if (evals != nullptr) {
+            for (usize i = 0; i < n; ++i) evals[i] = H[i + i * ldh];
+        }
+        return true;
+    }
+    if (ihi - ilo + 1 <= min_laqr) {
+        if (!complex_schur_qr_sub(want_t, want_z, n, ilo, ihi, H, ldh, Z, ldz)) return false;
+        for (usize j = ilo; j + 1 <= ihi; ++j) {
+            for (usize i = j + 1; i <= ihi; ++i) H[i + j * ldh] = zero_val<C>();
         }
         if (evals != nullptr) {
             for (usize i = 0; i < n; ++i) evals[i] = H[i + i * ldh];
@@ -956,165 +1149,234 @@ bool complex_schur_aed_impl(bool want_t, bool want_z, usize n, C* H, usize ldh, 
     const R smlnum = Limits<R>::kMinPositive * (as<R>(n) / eps);
     ArenaTemp scratch = get_scratch(alloc);
 
-    usize p = n - 1;
+    constexpr usize kMaxNw = 32;
+    constexpr usize kSlabSz = 96;
+    Array<C> Tw(kMaxNw * kMaxNw, zero_val<C>(), scratch.allocator());
+    Array<C> Vw(kMaxNw * kMaxNw, zero_val<C>(), scratch.allocator());
+    Array<C> H_w(kSlabSz * kSlabSz, zero_val<C>(), scratch.allocator());
+    Array<C> Q_w(kSlabSz * kSlabSz, zero_val<C>(), scratch.allocator());
+    Array<C> Wtmp(n * kSlabSz, zero_val<C>(), scratch.allocator());
+
+    usize p = ihi;
     usize iter = 0;
-    const usize maxit = 40 * n;
-    while (p > 0) {
-        if (p < 256) {
-            if (!complex_schur_qr_sub(want_t, want_z, n, 0, p, H, ldh, Z, ldz)) return false;
+    usize stagnant_sweeps = 0;
+    const usize maxit = 40 * (ihi - ilo + 1);
+    while (p > ilo) {
+        if (p - ilo + 1 <= min_laqr || ++iter > maxit) {
+            if (!complex_schur_qr_sub(want_t, want_z, n, ilo, p, H, ldh, Z, ldz)) return false;
             break;
         }
-        if (++iter > maxit) {
-            if (!complex_schur_qr_sub(want_t, want_z, n, 0, p, H, ldh, Z, ldz)) return false;
-            break;
-        }
-        while (p > 0) {
-            const R s = keel::abs(H[(p - 1) + (p - 1) * ldh]) + keel::abs(H[p + p * ldh]);
-            if (keel::abs(H[p + (p - 1) * ldh]) <= linalg_detail::linalg_max(eps * s, smlnum)) {
+        while (p > ilo) {
+            const R s = eig_detail::cabs1(H[(p - 1) + (p - 1) * ldh]) + eig_detail::cabs1(H[p + p * ldh]);
+            if (eig_detail::cabs1(H[p + (p - 1) * ldh]) <= linalg_detail::linalg_max(eps * s, smlnum)) {
                 H[p + (p - 1) * ldh] = zero_val<C>();
                 --p;
+                stagnant_sweeps = 0;
             } else {
                 break;
             }
         }
-        if (p == 0) break;
+        if (p <= ilo) break;
 
         usize l = p;
-        while (l > 0) {
-            const R s = keel::abs(H[(l - 1) + (l - 1) * ldh]) + keel::abs(H[l + l * ldh]);
-            if (keel::abs(H[l + (l - 1) * ldh]) <= linalg_detail::linalg_max(eps * s, smlnum)) {
+        while (l > ilo) {
+            const R s = eig_detail::cabs1(H[(l - 1) + (l - 1) * ldh]) + eig_detail::cabs1(H[l + l * ldh]);
+            if (eig_detail::cabs1(H[l + (l - 1) * ldh]) <= linalg_detail::linalg_max(eps * s, smlnum)) {
                 H[l + (l - 1) * ldh] = zero_val<C>();
                 break;
             }
             --l;
         }
-        if (l + 256 > p) {
+        const usize act = p - l + 1;
+        if (act <= min_laqr) {
             if (!complex_schur_qr_sub(want_t, want_z, n, l, p, H, ldh, Z, ldz)) return false;
-            p = (l > 0) ? (l - 1) : 0;
+            if (l <= ilo + 1) break;
+            p = l - 1;
+            stagnant_sweeps = 0;
             continue;
         }
 
-        // Windowed Givens single-shift chase in 48x48 L1 windows + 3 GEMM off-diagonal flushes
-        const usize w_sz = 48;
-        const usize pm1 = p - 1;
-        const C a = H[pm1 + pm1 * ldh], b = H[pm1 + p * ldh], c_blk = H[p + pm1 * ldh], d = H[p + p * ldh];
-        const C tr = a + d, det = a * d - b * c_blk;
-        const C disc = keel::sqrt(tr * tr - R(4) * det);
-        const C mu1 = R(0.5) * (tr + disc), mu2 = R(0.5) * (tr - disc);
-        C shift = (keel::abs(mu1 - d) < keel::abs(mu2 - d)) ? mu1 : mu2;
-        if (iter % 20 == 0) shift += C(keel::abs(c_blk), keel::abs(H[pm1 + (p - 2) * ldh]));
+        // --- Full Complex AED (*laqr2) on trailing window W of size nw ---
+        usize nw = (act < 150) ? usize{14} : (act < 220) ? usize{24} : usize{32};
+        if (nw >= act) nw = act - 1;
+        const usize kwtop = p + 1 - nw; // strictly > l
+        const C s_spike = H[kwtop + (kwtop - 1) * ldh];
+        const R s_spike_abs = eig_detail::cabs1(s_spike);
+
+        for (usize j = 0; j < nw; ++j) {
+            for (usize i = 0; i < nw; ++i) {
+                Vw[i + j * nw] = (i == j) ? one_val<C>() : zero_val<C>();
+                Tw[i + j * nw] = H[(kwtop + i) + (kwtop + j) * ldh];
+            }
+        }
+        if (!complex_schur_qr_sub(true, true, nw, 0, nw - 1, Tw.data(), nw, Vw.data(), nw)) return false;
+
+        // Deflate + swap undeflatable 1x1 entries upward
+        usize ilast = nw;
+        usize ifst_sorted = 0;
+        usize nd = 0;
+        while (ilast > ifst_sorted) {
+            const usize pos = ilast - 1;
+            R foo = eig_detail::cabs1(Tw[pos + pos * nw]);
+            if (foo == R(0)) foo = s_spike_abs;
+            const R v_max = eig_detail::cabs1(Vw[0 + pos * nw]);
+            if (s_spike_abs * v_max <= linalg_detail::linalg_max(smlnum, eps * foo)) {
+                --ilast;
+                ++nd;
+            } else {
+                usize cur_pos = pos;
+                bool swapped_ok = true;
+                while (cur_pos > ifst_sorted) {
+                    if (!swap_adjacent_schur_c(Tw.data(), Vw.data(), nw, cur_pos - 1)) {
+                        swapped_ok = false;
+                        break;
+                    }
+                    --cur_pos;
+                }
+                if (!swapped_ok) break;
+                ++ifst_sorted;
+            }
+        }
+
+        const usize ns = nw - nd;
+        C sh1[16]{}, sh2[16]{};
+        usize m_bulges = 0;
+        {
+            const usize target_bulges = (act < 150) ? usize{6} : (act < 220) ? usize{12} : usize{16};
+            m_bulges = linalg_detail::linalg_min(target_bulges, ns / 2);
+            for (usize b = 0; b < m_bulges; ++b) {
+                const usize i1 = ns - 1 - 2 * b;
+                sh1[b] = Tw[(i1 - 1) + (i1 - 1) * nw];
+                sh2[b] = Tw[i1 + i1 * nw];
+            }
+        }
 
         const usize col_top = want_t ? 0 : l;
         const usize row_bot = want_t ? n : (p + 1);
-        usize cur = l;
 
-        while (cur < p) {
-            const usize win_end = linalg_detail::linalg_min(p, cur + w_sz - 1);
-            const usize bdim = win_end - cur + 1;
-            const usize chase_end = (win_end == p) ? (p - 1) : (win_end - 2);
-
-            Array<C> H_w(bdim * bdim, zero_val<C>(), scratch.allocator());
-            Array<C> Q_w(bdim * bdim, zero_val<C>(), scratch.allocator());
-            copy_rect(bdim, bdim, H + cur + cur * ldh, ldh, H_w.data(), bdim);
-            for (usize i = 0; i < bdim; ++i) Q_w[i + i * bdim] = one_val<C>();
-
-            const usize gk_start = (cur == l) ? l : (cur + 1);
-            for (usize gk = gk_start; gk <= chase_end; ++gk) {
-                const usize k = gk - cur;
-                const C f = (gk == l) ? (H_w[0] - shift) : H_w[k + (k - 1) * bdim];
-                const C g = (gk == l) ? H_w[1] : H_w[(k + 1) + (k - 1) * bdim];
-                const R nrm = keel::sqrt(keel::norm(f) + keel::norm(g));
-                if (nrm > R(0)) {
-                    const R c = keel::abs(f) / nrm;
-                    const C phase = (keel::abs(f) > R(0)) ? (f / keel::abs(f)) : one_val<C>();
-                    const C s = phase * keel::conj(g) / nrm;
-                    const C s_conj = keel::conj(s);
-
-                    const usize c0 = (k > 0) ? (k - 1) : 0;
-                    for (usize j = c0; j < bdim; ++j) {
-                        const C hk = H_w[k + j * bdim], hk1 = H_w[(k + 1) + j * bdim];
-                        H_w[k + j * bdim] = c * hk + s * hk1;
-                        H_w[(k + 1) + j * bdim] = -s_conj * hk + c * hk1;
-                    }
-                    if (gk > l) H_w[(k + 1) + (k - 1) * bdim] = zero_val<C>();
-                    const usize r1 = linalg_detail::linalg_min(k + 2, bdim - 1);
-                    for (usize i = 0; i <= r1; ++i) {
-                        const C hk = H_w[i + k * bdim], hk1 = H_w[i + (k + 1) * bdim];
-                        H_w[i + k * bdim] = c * hk + s_conj * hk1;
-                        H_w[i + (k + 1) * bdim] = -s * hk + c * hk1;
-                    }
-                    rot(bdim, Q_w.data() + k * bdim, Q_w.data() + (k + 1) * bdim, c, s_conj);
+        if (nd > 0) {
+            if (ns == 0) {
+                for (usize i = 0; i < nw; ++i) H[(kwtop + i) + (kwtop - 1) * ldh] = zero_val<C>();
+            } else if (ns == 1) {
+                H[kwtop + (kwtop - 1) * ldh] = s_spike * keel::conj(Vw[0]);
+                for (usize i = 1; i < nw; ++i) H[(kwtop + i) + (kwtop - 1) * ldh] = zero_val<C>();
+            } else {
+                const usize sub_sz = ns + 1;
+                Array<C> M_hess(sub_sz * sub_sz, zero_val<C>(), scratch.allocator());
+                Array<C> P_loc(sub_sz * sub_sz, zero_val<C>(), scratch.allocator());
+                for (usize i = 0; i < ns; ++i) {
+                    M_hess[(1 + i) + 0 * sub_sz] = s_spike * keel::conj(Vw[0 + i * nw]);
                 }
+                for (usize j = 0; j < ns; ++j) {
+                    for (usize i = 0; i < ns; ++i) M_hess[(1 + i) + (1 + j) * sub_sz] = Tw[i + j * nw];
+                }
+                hess_reduce_impl(M_hess.data(), sub_sz, P_loc.data(), scratch.allocator());
+
+                for (usize j = 0; j < ns; ++j) {
+                    for (usize i = 0; i < ns; ++i) Tw[i + j * nw] = M_hess[(1 + i) + (1 + j) * sub_sz];
+                }
+                // Tw[0..ns-1, ns..nw-1] <- P_sub^H * Tw[0..ns-1, ns..nw-1]
+                gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, ns, nd, ns, one_val<C>(),
+                     P_loc.data() + 1 + sub_sz, sub_sz, Tw.data() + ns * nw, nw, zero_val<C>(), Wtmp.data(), ns);
+                copy_rect(ns, nd, Wtmp.data(), ns, Tw.data() + ns * nw, nw);
+                // Vw[:, 0..ns-1] <- Vw[:, 0..ns-1] * P_sub
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, nw, ns, ns, one_val<C>(), Vw.data(), nw,
+                     P_loc.data() + 1 + sub_sz, sub_sz, zero_val<C>(), Wtmp.data(), nw);
+                copy_rect(nw, ns, Wtmp.data(), nw, Vw.data(), nw);
+                H[kwtop + (kwtop - 1) * ldh] = M_hess[1];
+                for (usize i = 1; i < nw; ++i) H[(kwtop + i) + (kwtop - 1) * ldh] = zero_val<C>();
             }
+
+            copy_rect(nw, nw, Tw.data(), nw, H + kwtop + kwtop * ldh, ldh);
+            if (kwtop > col_top) {
+                const usize m_up = kwtop - col_top;
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m_up, nw, nw, one_val<C>(),
+                     H + col_top + kwtop * ldh, ldh, Vw.data(), nw, zero_val<C>(), Wtmp.data(), m_up);
+                copy_rect(m_up, nw, Wtmp.data(), m_up, H + col_top + kwtop * ldh, ldh);
+            }
+            if (p + 1 < row_bot) {
+                const usize n_right = row_bot - (p + 1);
+                gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, nw, n_right, nw, one_val<C>(), Vw.data(),
+                     nw, H + kwtop + (p + 1) * ldh, ldh, zero_val<C>(), Wtmp.data(), nw);
+                copy_rect(nw, n_right, Wtmp.data(), nw, H + kwtop + (p + 1) * ldh, ldh);
+            }
+            if (want_z && Z != nullptr) {
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, nw, nw, one_val<C>(), Z + kwtop * ldz,
+                     ldz, Vw.data(), nw, zero_val<C>(), Wtmp.data(), n);
+                copy_rect(n, nw, Wtmp.data(), n, Z + kwtop * ldz, ldz);
+            }
+            p -= nd;
+            stagnant_sweeps = 0;
+            if (usize{100} * nd >= usize{14} * nw || p <= ilo || (p - l + 1) <= min_laqr) continue;
+        } else {
+            ++stagnant_sweeps;
+        }
+
+        const usize act_now = p - l + 1;
+        while (m_bulges > 1 && 3 * m_bulges + 4 > act_now) --m_bulges;
+        if (m_bulges == 0 || (stagnant_sweeps > 0 && stagnant_sweeps % 10 == 0)) {
+            m_bulges = 1;
+            const usize pm1 = p - 1;
+            if (stagnant_sweeps > 0 && stagnant_sweeps % 10 == 0) {
+                const R mag = eig_detail::cabs1(H[p + pm1 * ldh]) +
+                              ((p >= l + 2) ? eig_detail::cabs1(H[pm1 + (p - 2) * ldh]) : R(0));
+                sh1[0] = H[p + p * ldh] + C(R(0.75) * mag, R(0));
+                sh2[0] = H[p + p * ldh] + C(R(-0.4375) * mag, R(0));
+            } else {
+                const C a = H[pm1 + pm1 * ldh], b = H[pm1 + p * ldh], c_blk = H[p + pm1 * ldh], d = H[p + p * ldh];
+                sh2[0] = eig_detail::wilkinson_shift_c(a, b, c_blk, d);
+                sh1[0] = (a + d) - sh2[0];
+            }
+        }
+
+        // --- Tightly-Coupled Double-Shift 3x3 Complex Bulge Chase (*laqr5) in 96x96 L1/L2 slabs ---
+        usize pos[16]{};
+        bool started[16]{};
+        bool all_started = false;
+
+        usize cur = l;
+        while (cur < p) {
+            const usize win_end = linalg_detail::linalg_min(p, cur + kSlabSz - 1);
+            const usize bdim = win_end - cur + 1;
+
+            copy_rect(bdim, bdim, H + cur + cur * ldh, ldh, H_w.data(), bdim);
+            for (usize j = 0; j < bdim; ++j) {
+                for (usize i = 0; i < bdim; ++i) Q_w[i + j * bdim] = (i == j) ? one_val<C>() : zero_val<C>();
+            }
+
+            eig_detail::zlaqr5_slab_chase(bdim, cur, win_end, l, p, m_bulges, sh1, sh2, pos, started, all_started,
+                                          H_w.data(), Q_w.data());
 
             copy_rect(bdim, bdim, H_w.data(), bdim, H + cur + cur * ldh, ldh);
             if (cur > col_top) {
                 const usize m_up = cur - col_top;
-                Array<C> Wtmp(m_up * bdim, zero_val<C>(), scratch.allocator());
                 gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m_up, bdim, bdim, one_val<C>(),
                      H + col_top + cur * ldh, ldh, Q_w.data(), bdim, zero_val<C>(), Wtmp.data(), m_up);
                 copy_rect(m_up, bdim, Wtmp.data(), m_up, H + col_top + cur * ldh, ldh);
             }
             if (win_end + 1 < row_bot) {
                 const usize n_r = row_bot - win_end - 1;
-                Array<C> Wtmp(bdim * n_r, zero_val<C>(), scratch.allocator());
                 gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, bdim, n_r, bdim, one_val<C>(), Q_w.data(),
                      bdim, H + cur + (win_end + 1) * ldh, ldh, zero_val<C>(), Wtmp.data(), bdim);
                 copy_rect(bdim, n_r, Wtmp.data(), bdim, H + cur + (win_end + 1) * ldh, ldh);
             }
-            if (want_z) {
-                Array<C> Wtmp(n * bdim, zero_val<C>(), scratch.allocator());
+            if (want_z && Z != nullptr) {
                 gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, bdim, bdim, one_val<C>(), Z + cur * ldz,
                      ldz, Q_w.data(), bdim, zero_val<C>(), Wtmp.data(), n);
                 copy_rect(n, bdim, Wtmp.data(), n, Z + cur * ldz, ldz);
             }
             if (win_end == p) break;
-            cur = chase_end;
+            cur = pos[m_bulges - 1] - 1;
         }
     }
 
-    for (usize j = 0; j + 1 < n; ++j) {
-        for (usize i = j + 1; i < n; ++i) H[i + j * ldh] = zero_val<C>();
+    for (usize j = ilo; j + 1 <= ihi; ++j) {
+        for (usize i = j + 1; i <= ihi; ++i) H[i + j * ldh] = zero_val<C>();
     }
     if (evals != nullptr) {
         for (usize i = 0; i < n; ++i) evals[i] = H[i + i * ldh];
     }
     return true;
-}
-
-template <typename C>
-void swap_adjacent_schur_c(C* T, C* U, usize n, usize j) noexcept {
-    using R = RealOf<C>;
-    const C d1 = T[j + j * n];
-    const C d2 = T[(j + 1) + (j + 1) * n];
-    const C t12 = T[j + (j + 1) * n];
-    const C a = t12, b = d2 - d1;
-    const R norm_a = keel::abs(a), norm_b = keel::abs(b);
-    const R r = keel::hypot(norm_a, norm_b);
-    if (r == R(0)) return;
-
-    const R c = norm_a / r;
-    const C phase = (norm_a > R(0)) ? (a / norm_a) : one_val<C>();
-    const C s = phase * keel::conj(b) / r;
-    const C g00(c, R(0)), g01 = s, g10 = -keel::conj(s), g11(c, R(0));
-
-    for (usize k = j; k < n; ++k) {
-        const C r0 = T[j + k * n], r1 = T[(j + 1) + k * n];
-        T[j + k * n] = g00 * r0 + g01 * r1;
-        T[(j + 1) + k * n] = g10 * r0 + g11 * r1;
-    }
-    const C gh00 = keel::conj(g00), gh01 = keel::conj(g10), gh10 = keel::conj(g01), gh11 = keel::conj(g11);
-    for (usize i = 0; i <= j + 1; ++i) {
-        const C c0 = T[i + j * n], c1 = T[i + (j + 1) * n];
-        T[i + j * n] = c0 * gh00 + c1 * gh10;
-        T[i + (j + 1) * n] = c0 * gh01 + c1 * gh11;
-    }
-    T[(j + 1) + j * n] = zero_val<C>();
-    for (usize i = 0; i < n; ++i) {
-        const C c0 = U[i + j * n], c1 = U[i + (j + 1) * n];
-        U[i + j * n] = c0 * gh00 + c1 * gh10;
-        U[i + (j + 1) * n] = c0 * gh01 + c1 * gh11;
-    }
 }
 
 template <typename C>
@@ -1549,11 +1811,8 @@ bool eig_general_real_impl(const R* A, usize n, Complex<R>* evals, Complex<R>* V
         for (usize i = j + 2; i < n; ++i) B[i + j * n] = R(0);
     }
 
-    if (!want_vec || n <= 256) {
-        lahqr_real_sub(want_vec, want_vec, n, low, high, B.data(), n, U.data(), n, 0, n - 1);
-    } else {
-        laqr0_real_impl(true, true, n, B.data(), n, U.data(), n, scratch.allocator());
-    }
+    laqr0_real_impl(want_vec, want_vec, n, low, high, B.data(), n, want_vec ? U.data() : static_cast<R*>(nullptr), n,
+                    scratch.allocator());
     extract_real_schur_evals(n, B.data(), n, evals);
 
     if (want_vec) {
@@ -1595,11 +1854,9 @@ bool eig_general_complex_impl(const C* A, usize n, C* evals, C* VL, C* VR, Alloc
         for (usize i = j + 2; i < n; ++i) B[i + j * n] = zero_val<C>();
     }
 
-    if (n <= 256 || !want_vec) {
-        if (!complex_schur_qr_sub(want_vec, want_vec, n, low, high, B.data(), n, U.data(), n)) return false;
-        for (usize i = 0; i < n; ++i) evals[i] = B[i + i * n];
-    } else {
-        if (!complex_schur_aed_impl(true, true, n, B.data(), n, U.data(), n, evals, scratch.allocator())) return false;
+    if (!complex_schur_aed_impl(want_vec, want_vec, n, low, high, B.data(), n,
+                                want_vec ? U.data() : static_cast<C*>(nullptr), n, evals, scratch.allocator())) {
+        return false;
     }
 
     if (want_vec) {
@@ -1746,7 +2003,7 @@ KEEL_LINALG_DEFINE_HESS_COMMON(c64)
         if (n == 0) return;                                                                                            \
         copy_rect(n, n, A, n, T, n);                                                                                   \
         hess_reduce_impl(T, n, U, alloc);                                                                              \
-        laqr0_real_impl(true, true, n, T, n, U, n, alloc);                                                             \
+        laqr0_real_impl(true, true, n, 0, n - 1, T, n, U, n, alloc);                                                   \
     }                                                                                                                  \
     bool schur_real(EigJob job, usize n, R* T, usize ldt, R* U, usize ldu, C* evals, Allocator* alloc) noexcept {      \
         if (n == 0) return true;                                                                                       \
@@ -1761,7 +2018,8 @@ KEEL_LINALG_DEFINE_HESS_COMMON(c64)
         for (usize j = 0; j + 2 < n; ++j) {                                                                            \
             for (usize i = j + 2; i < n; ++i) T[i + j * ldt] = R(0);                                                  \
         }                                                                                                              \
-        laqr0_real_impl(true, want_z, n, T, ldt, U, ldu, scratch.allocator());                                         \
+        laqr0_real_impl(true, want_z, n, 0, n - 1, T, ldt, want_z ? U : static_cast<R*>(nullptr), ldu,                 \
+                        scratch.allocator());                                                                          \
         if (evals != nullptr) extract_real_schur_evals(n, T, ldt, evals);                                              \
         return true;                                                                                                   \
     }                                                                                                                  \
@@ -1788,7 +2046,7 @@ KEEL_LINALG_DEFINE_SCHUR_REAL(f64, c64)
         if (n == 0) return true;                                                                                       \
         copy_rect(n, n, A, n, T, n);                                                                                   \
         hess_reduce_impl(T, n, U, alloc);                                                                              \
-        return complex_schur_aed_impl(true, true, n, T, n, U, n, static_cast<C*>(nullptr), alloc);                     \
+        return complex_schur_aed_impl(true, true, n, 0, n - 1, T, n, U, n, static_cast<C*>(nullptr), alloc);           \
     }                                                                                                                  \
     bool schur_complex(EigJob job, usize n, C* T, usize ldt, C* U, usize ldu, C* evals, Allocator* alloc) noexcept {   \
         if (n == 0) return true;                                                                                       \
@@ -1803,7 +2061,8 @@ KEEL_LINALG_DEFINE_SCHUR_REAL(f64, c64)
         for (usize j = 0; j + 2 < n; ++j) {                                                                            \
             for (usize i = j + 2; i < n; ++i) T[i + j * ldt] = zero_val<C>();                                          \
         }                                                                                                              \
-        return complex_schur_aed_impl(true, want_z, n, T, ldt, U, ldu, evals, scratch.allocator());                    \
+        return complex_schur_aed_impl(true, want_z, n, 0, n - 1, T, ldt, want_z ? U : static_cast<C*>(nullptr), ldu,   \
+                                      evals, scratch.allocator());                                                     \
     }                                                                                                                  \
     void ordschur_complex(C* U, C* T, usize n, const u8* select, Allocator* alloc) noexcept {                          \
         ordschur_complex_impl(U, T, n, select, alloc);                                                                 \

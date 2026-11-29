@@ -623,40 +623,117 @@ bool sylvester_real_impl(const R* A, usize m, const R* B, usize n, const R* C_ma
     gemm(MatrixTranspose::Trans, MatrixTranspose::NoTrans, m, n, m, R(1), Ua.data(), m, C_mat, m, R(0), UaT_C.data(), m);
     gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, n, R(1), UaT_C.data(), m, Ub.data(), n, R(0), Y.data(), m);
 
-    // Solve Ta * Y + Y * Tb = C_tilde blockwise (1x1 and 2x2 Schur blocks)
-    usize jb = 0;
-    while (jb < n) {
-        const usize nb = (jb + 1 < n && Tb[(jb + 1) + jb * n] != R(0)) ? 2 : 1;
-        isize ia_end = as<isize>(m);
-        while (ia_end > 0) {
-            const usize ihi = as<usize>(ia_end) - 1;
-            const usize na = (ihi >= 1 && Ta[ihi + (ihi - 1) * m] != R(0)) ? 2 : 1;
-            const usize ia = ihi + 1 - na;
+    // Solve Ta * Y + Y * Tb = Y blockwise (1x1 and 2x2 Schur blocks inside L1/L2 GEMM tiles)
+    constexpr usize kSylBlk = 64;
+    if (m <= kSylBlk && n <= kSylBlk) {
+        usize jb = 0;
+        while (jb < n) {
+            const usize nb = (jb + 1 < n && Tb[(jb + 1) + jb * n] != R(0)) ? 2 : 1;
+            isize ia_end = as<isize>(m);
+            while (ia_end > 0) {
+                const usize ihi = as<usize>(ia_end) - 1;
+                const usize na = (ihi >= 1 && Ta[ihi + (ihi - 1) * m] != R(0)) ? 2 : 1;
+                const usize ia = ihi + 1 - na;
 
-            R rhs[4]{};
-            for (usize c = 0; c < nb; ++c) {
-                for (usize r = 0; r < na; ++r) {
-                    R val = Y[(ia + r) + (jb + c) * m];
-                    for (usize k = ia + na; k < m; ++k) val -= Ta[(ia + r) + k * m] * Y[k + (jb + c) * m];
-                    for (usize k = 0; k < jb; ++k) val -= Y[(ia + r) + k * m] * Tb[k + (jb + c) * n];
-                    rhs[r + c * na] = val;
-                }
-            }
-            if (na == 1 && nb == 1) {
-                const R denom = Ta[ia + ia * m] + Tb[jb + jb * n];
-                if (keel::abs(denom) <= smin) return false;
-                Y[ia + jb * m] = rhs[0] / denom;
-            } else {
-                R xblk[4]{}, scl = R(1);
-                lasy2_impl(false, false, 1, na, nb, Ta.data() + ia + ia * m, m, Tb.data() + jb + jb * n, n, rhs, na, scl,
-                           xblk, na);
+                R rhs[4]{};
                 for (usize c = 0; c < nb; ++c) {
-                    for (usize r = 0; r < na; ++r) Y[(ia + r) + (jb + c) * m] = xblk[r + c * na] / scl;
+                    for (usize r = 0; r < na; ++r) {
+                        R val = Y[(ia + r) + (jb + c) * m];
+                        for (usize k = ia + na; k < m; ++k) val -= Ta[(ia + r) + k * m] * Y[k + (jb + c) * m];
+                        for (usize k = 0; k < jb; ++k) val -= Y[(ia + r) + k * m] * Tb[k + (jb + c) * n];
+                        rhs[r + c * na] = val;
+                    }
+                }
+                if (na == 1 && nb == 1) {
+                    const R denom = Ta[ia + ia * m] + Tb[jb + jb * n];
+                    if (keel::abs(denom) <= smin) return false;
+                    Y[ia + jb * m] = rhs[0] / denom;
+                } else {
+                    R xblk[4]{}, scl = R(1);
+                    lasy2_impl(false, false, 1, na, nb, Ta.data() + ia + ia * m, m, Tb.data() + jb + jb * n, n, rhs,
+                               na, scl, xblk, na);
+                    for (usize c = 0; c < nb; ++c) {
+                        for (usize r = 0; r < na; ++r) Y[(ia + r) + (jb + c) * m] = xblk[r + c * na] / scl;
+                    }
+                }
+                ia_end -= as<isize>(na);
+            }
+            jb += nb;
+        }
+    } else {
+        Array<usize> ia_bounds(scratch.allocator());
+        ia_bounds.push_back(0);
+        while (ia_bounds[ia_bounds.size() - 1] < m) {
+            usize next = ia_bounds[ia_bounds.size() - 1] + kSylBlk;
+            if (next >= m) {
+                ia_bounds.push_back(m);
+            } else {
+                if (Ta[next + (next - 1) * m] != R(0)) ++next;
+                ia_bounds.push_back(next);
+            }
+        }
+        Array<usize> jb_bounds(scratch.allocator());
+        jb_bounds.push_back(0);
+        while (jb_bounds[jb_bounds.size() - 1] < n) {
+            usize next = jb_bounds[jb_bounds.size() - 1] + kSylBlk;
+            if (next >= n) {
+                jb_bounds.push_back(n);
+            } else {
+                if (Tb[next + (next - 1) * n] != R(0)) ++next;
+                jb_bounds.push_back(next);
+            }
+        }
+
+        const usize nb_cnt = jb_bounds.size() - 1;
+        const usize mb_cnt = ia_bounds.size() - 1;
+        for (usize q = 0; q < nb_cnt; ++q) {
+            const usize j0 = jb_bounds[q], j1 = jb_bounds[q + 1], jb_sz = j1 - j0;
+            if (j0 > 0) {
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, jb_sz, j0, R(-1), Y.data(), m,
+                     Tb.data() + j0 * n, n, R(1), Y.data() + j0 * m, m);
+            }
+            for (usize p = mb_cnt; p > 0; --p) {
+                const usize i0 = ia_bounds[p - 1], i1 = ia_bounds[p], ib_sz = i1 - i0;
+                if (i1 < m) {
+                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, ib_sz, jb_sz, m - i1, R(-1),
+                         Ta.data() + i0 + i1 * m, m, Y.data() + i1 + j0 * m, m, R(1), Y.data() + i0 + j0 * m, m);
+                }
+                usize jb = j0;
+                while (jb < j1) {
+                    const usize nb = (jb + 1 < j1 && Tb[(jb + 1) + jb * n] != R(0)) ? 2 : 1;
+                    isize ia_end = as<isize>(i1);
+                    while (ia_end > as<isize>(i0)) {
+                        const usize ihi = as<usize>(ia_end) - 1;
+                        const usize na = (ihi >= i0 + 1 && Ta[ihi + (ihi - 1) * m] != R(0)) ? 2 : 1;
+                        const usize ia = ihi + 1 - na;
+
+                        R rhs[4]{};
+                        for (usize c = 0; c < nb; ++c) {
+                            for (usize r = 0; r < na; ++r) {
+                                R val = Y[(ia + r) + (jb + c) * m];
+                                for (usize k = ia + na; k < i1; ++k) val -= Ta[(ia + r) + k * m] * Y[k + (jb + c) * m];
+                                for (usize k = j0; k < jb; ++k) val -= Y[(ia + r) + k * m] * Tb[k + (jb + c) * n];
+                                rhs[r + c * na] = val;
+                            }
+                        }
+                        if (na == 1 && nb == 1) {
+                            const R denom = Ta[ia + ia * m] + Tb[jb + jb * n];
+                            if (keel::abs(denom) <= smin) return false;
+                            Y[ia + jb * m] = rhs[0] / denom;
+                        } else {
+                            R xblk[4]{}, scl = R(1);
+                            lasy2_impl(false, false, 1, na, nb, Ta.data() + ia + ia * m, m, Tb.data() + jb + jb * n, n,
+                                       rhs, na, scl, xblk, na);
+                            for (usize c = 0; c < nb; ++c) {
+                                for (usize r = 0; r < na; ++r) Y[(ia + r) + (jb + c) * m] = xblk[r + c * na] / scl;
+                            }
+                        }
+                        ia_end -= as<isize>(na);
+                    }
+                    jb += nb;
                 }
             }
-            ia_end -= as<isize>(na);
         }
-        jb += nb;
     }
 
     gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, m, R(1), Ua.data(), m, Y.data(), m, R(0), UaT_C.data(), m);
@@ -683,22 +760,39 @@ bool sylvester_complex_impl(const C* A, usize m, const C* B, usize n, const C* C
     const R sing_tol = R(32) * Limits<R>::kEpsilon * scale;
 
     Array<C> UaH_C(m * n, zero_val<C>(), scratch.allocator());
-    Array<C> C_tilde(m * n, zero_val<C>(), scratch.allocator());
+    Array<C> Y(m * n, zero_val<C>(), scratch.allocator());
     gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, m, n, m, one_val<C>(), Ua.data(), m, C_mat, m,
          zero_val<C>(), UaH_C.data(), m);
     gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, n, one_val<C>(), UaH_C.data(), m, Ub.data(), n,
-         zero_val<C>(), C_tilde.data(), m);
+         zero_val<C>(), Y.data(), m);
 
-    Array<C> Y(m * n, zero_val<C>(), scratch.allocator());
-    for (usize j = 0; j < n; ++j) {
-        for (isize i = as<isize>(m) - 1; i >= 0; --i) {
-            const usize ui = as<usize>(i);
-            C s = C_tilde[ui + j * m];
-            for (usize k = ui + 1; k < m; ++k) s -= Ta[ui + k * m] * Y[k + j * m];
-            for (usize k = 0; k < j; ++k) s -= Y[ui + k * m] * Tb[k + j * n];
-            const C denom = Ta[ui + ui * m] + Tb[j + j * n];
-            if (keel::abs(denom) <= sing_tol) return false;
-            Y[ui + j * m] = s / denom;
+    constexpr usize kSylBlk = 64;
+    for (usize j0 = 0; j0 < n; j0 += kSylBlk) {
+        const usize j1 = linalg_detail::linalg_min(n, j0 + kSylBlk);
+        const usize jb_sz = j1 - j0;
+        if (j0 > 0) {
+            gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, jb_sz, j0, -one_val<C>(), Y.data(), m,
+                 Tb.data() + j0 * n, n, one_val<C>(), Y.data() + j0 * m, m);
+        }
+        for (usize i1 = m; i1 > 0;) {
+            const usize i0 = (i1 > kSylBlk) ? (i1 - kSylBlk) : 0;
+            const usize ib_sz = i1 - i0;
+            if (i1 < m) {
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, ib_sz, jb_sz, m - i1, -one_val<C>(),
+                     Ta.data() + i0 + i1 * m, m, Y.data() + i1 + j0 * m, m, one_val<C>(), Y.data() + i0 + j0 * m, m);
+            }
+            for (usize j = j0; j < j1; ++j) {
+                for (isize i = as<isize>(i1) - 1; i >= as<isize>(i0); --i) {
+                    const usize ui = as<usize>(i);
+                    C s = Y[ui + j * m];
+                    for (usize k = ui + 1; k < i1; ++k) s -= Ta[ui + k * m] * Y[k + j * m];
+                    for (usize k = j0; k < j; ++k) s -= Y[ui + k * m] * Tb[k + j * n];
+                    const C denom = Ta[ui + ui * m] + Tb[j + j * n];
+                    if (keel::abs(denom) <= sing_tol) return false;
+                    Y[ui + j * m] = s / denom;
+                }
+            }
+            i1 = i0;
         }
     }
 

@@ -757,4 +757,347 @@ inline void compute_secular_svd_uvm(usize K, f64 orgnrm, const f64* ds, const f6
 #endif
 }
 
+template <typename R>
+inline void apply_h3_right(usize m, R* col0, R* col1, R* col2, R tau, R v0, R v1, R v2) noexcept {
+    if (tau == R(0) || m == 0) return;
+#if defined(KEEL_LINALG_WITH_HIGHWAY)
+    if (m >= 8) {
+        if constexpr (IsSame<R, f32>) {
+            linalg_detail::larfx3_right_highway_f32(m, col0, col1, col2, tau, v0, v1, v2);
+        } else {
+            linalg_detail::larfx3_right_highway_f64(m, col0, col1, col2, tau, v0, v1, v2);
+        }
+        return;
+    }
+#endif
+    const R t0 = tau * v0, t1 = tau * v1, t2 = tau * v2;
+    for (usize i = 0; i < m; ++i) {
+        const R d = v0 * col0[i] + v1 * col1[i] + v2 * col2[i];
+        col0[i] -= d * t0;
+        col1[i] -= d * t1;
+        col2[i] -= d * t2;
+    }
+}
+
+template <typename R>
+inline void apply_h3_left(usize ncols, R* row_base, usize ldm, R tau, R v0, R v1, R v2) noexcept {
+    if (tau == R(0) || ncols == 0) return;
+#if defined(KEEL_LINALG_WITH_HIGHWAY)
+    if (ncols >= 8) {
+        if constexpr (IsSame<R, f32>) {
+            linalg_detail::larfx3_left_highway_f32(ncols, row_base, ldm, tau, v0, v1, v2);
+        } else {
+            linalg_detail::larfx3_left_highway_f64(ncols, row_base, ldm, tau, v0, v1, v2);
+        }
+        return;
+    }
+#endif
+    const R t0 = tau * v0, t1 = tau * v1, t2 = tau * v2;
+    for (usize j = 0; j < ncols; ++j) {
+        R* p = row_base + j * ldm;
+        const R d = v0 * p[0] + v1 * p[1] + v2 * p[2];
+        p[0] -= d * t0;
+        p[1] -= d * t1;
+        p[2] -= d * t2;
+    }
+}
+
+template <typename C>
+inline RealOf<C> cabs1(C z) noexcept {
+    return keel::abs(z.real()) + keel::abs(z.imag());
+}
+
+template <typename C>
+inline bool make_givens_c(C f, C g, RealOf<C>& c, C& s) noexcept {
+    using R = RealOf<C>;
+    const R fr = f.real(), fi = f.imag();
+    const R gr = g.real(), gi = g.imag();
+    if (gr == R(0) && gi == R(0)) {
+        c = R(1);
+        s = zero_val<C>();
+        return false;
+    }
+    const R f2 = fr * fr + fi * fi;
+    const R g2 = gr * gr + gi * gi;
+    const R fg2 = f2 + g2;
+    constexpr R kLo = IsSame<R, f32> ? R(1e-16f) : R(1e-140);
+    constexpr R kHi = IsSame<R, f32> ? R(1e+16f) : R(1e+140);
+    if (f2 >= kLo && fg2 <= kHi) {
+        const R d_inv = R(1) / keel::sqrt(f2 * fg2);
+        c = f2 * d_inv;
+        s = C((fr * gr + fi * gi) * d_inv, (fi * gr - fr * gi) * d_inv);
+        return true;
+    }
+    const R sf = linalg_detail::linalg_max(keel::abs(fr), keel::abs(fi));
+    const R sg = linalg_detail::linalg_max(keel::abs(gr), keel::abs(gi));
+    const R scale = linalg_detail::linalg_max(sf, sg);
+    if (scale == R(0)) {
+        c = R(1);
+        s = zero_val<C>();
+        return false;
+    }
+    if (sf == R(0)) {
+        c = R(0);
+        const R grs = gr / sg, gis = gi / sg;
+        const R inv_g = R(1) / keel::sqrt(grs * grs + gis * gis);
+        s = C(grs * inv_g, -gis * inv_g);
+        return true;
+    }
+    const R fr1 = fr / sf, fi1 = fi / sf;
+    const R fn = keel::sqrt(fr1 * fr1 + fi1 * fi1);
+    const C phase(fr1 / fn, fi1 / fn);
+    const R fs = (sf / scale) * fn;
+    const R grs = gr / scale, gis = gi / scale;
+    const R nrm = keel::sqrt(fs * fs + grs * grs + gis * gis);
+    c = fs / nrm;
+    const R inv_nrm = R(1) / nrm;
+    s = phase * C(grs * inv_nrm, -gis * inv_nrm);
+    return true;
+}
+
+template <typename C>
+inline void apply_g2_left_c(usize ncols, C* row_base, usize ldm, RealOf<C> c, C s) noexcept {
+    using R = RealOf<C>;
+    if (ncols == 0 || (c == R(1) && s.real() == R(0) && s.imag() == R(0))) return;
+#if defined(KEEL_LINALG_WITH_HIGHWAY)
+    if (ncols >= 12) {
+        if constexpr (IsSame<C, c32>) {
+            linalg_detail::zlarfx2_left_highway_c32(ncols, row_base, ldm, c, s);
+        } else {
+            linalg_detail::zlarfx2_left_highway_c64(ncols, row_base, ldm, c, s);
+        }
+        return;
+    }
+#endif
+    const C s_conj = keel::conj(s);
+    for (usize j = 0; j < ncols; ++j) {
+        C* p = row_base + j * ldm;
+        const C hk = p[0], hk1 = p[1];
+        p[0] = c * hk + s * hk1;
+        p[1] = -s_conj * hk + c * hk1;
+    }
+}
+
+template <typename C>
+inline C csqrt_fast(C z) noexcept {
+    using R = RealOf<C>;
+    const R zr = z.real(), zi = z.imag();
+    if (zr == R(0) && zi == R(0)) return zero_val<C>();
+    const R z2 = zr * zr + zi * zi;
+    constexpr R kLo = IsSame<R, f32> ? R(1e-16f) : R(1e-140);
+    constexpr R kHi = IsSame<R, f32> ? R(1e+16f) : R(1e+140);
+    R r = R(0);
+    if (z2 >= kLo && z2 <= kHi) {
+        r = keel::sqrt(z2);
+    } else {
+        const R s = linalg_detail::linalg_max(keel::abs(zr), keel::abs(zi));
+        const R zrs = zr / s, zis = zi / s;
+        r = s * keel::sqrt(zrs * zrs + zis * zis);
+    }
+    if (zr >= R(0)) {
+        const R u = keel::sqrt(R(0.5) * (r + zr));
+        return C(u, (R(0.5) * zi) / u);
+    }
+    const R t = keel::sqrt(R(0.5) * (r - zr));
+    const R v = (zi >= R(0)) ? t : -t;
+    return C((R(0.5) * keel::abs(zi)) / t, v);
+}
+
+template <typename C>
+inline C wilkinson_shift_c(C a, C b, C c_blk, C d) noexcept {
+    using R = RealOf<C>;
+    const C bc = b * c_blk;
+    if (bc.real() == R(0) && bc.imag() == R(0)) return d;
+    const C x = R(0.5) * (a - d);
+    const R sc = cabs1(x) + cabs1(b) + cabs1(c_blk);
+    if (sc == R(0)) return d;
+    const R inv_sc = R(1) / sc;
+    const C xs = x * inv_sc;
+    const C bcs = (b * inv_sc) * (c_blk * inv_sc);
+    C disc = sc * csqrt_fast(xs * xs + bcs);
+    if (x.real() * disc.real() + x.imag() * disc.imag() < R(0)) disc = -disc;
+    const C denom = x + disc;
+    if (denom.real() == R(0) && denom.imag() == R(0)) return d;
+    return d - bc / denom;
+}
+
+template <typename C>
+inline bool make_reflector3_c(C x0, C x1, C x2, RealOf<C>& w0, C& w1, C& w2, C& beta) noexcept {
+    using R = RealOf<C>;
+    const R scl = cabs1(x0) + cabs1(x1) + cabs1(x2);
+    if (scl == R(0)) {
+        w0 = R(0);
+        w1 = zero_val<C>();
+        w2 = zero_val<C>();
+        beta = zero_val<C>();
+        return false;
+    }
+    const C y0 = x0 / scl, y1 = x1 / scl, y2 = x2 / scl;
+    const R a0_2 = y0.real() * y0.real() + y0.imag() * y0.imag();
+    const R tail2 = y1.real() * y1.real() + y1.imag() * y1.imag() + y2.real() * y2.real() + y2.imag() * y2.imag();
+    if (tail2 == R(0)) {
+        w0 = R(0);
+        w1 = zero_val<C>();
+        w2 = zero_val<C>();
+        beta = x0;
+        return false;
+    }
+    const R nrm2 = a0_2 + tail2;
+    const R nrm = keel::sqrt(nrm2);
+    const R abs_y0 = keel::sqrt(a0_2);
+    const R nf = R(1) / keel::sqrt(nrm2 + abs_y0 * nrm);
+    w0 = (abs_y0 + nrm) * nf;
+    if (abs_y0 > R(0)) {
+        const R inv_ay0 = R(1) / abs_y0;
+        const C conj_phase(y0.real() * inv_ay0, -y0.imag() * inv_ay0);
+        w1 = (conj_phase * y1) * nf;
+        w2 = (conj_phase * y2) * nf;
+        beta = C(-scl * nrm * y0.real() * inv_ay0, -scl * nrm * y0.imag() * inv_ay0);
+    } else {
+        w1 = y1 * nf;
+        w2 = y2 * nf;
+        beta = C(-scl * nrm, R(0));
+    }
+    return true;
+}
+
+template <typename C>
+inline void zlaqr5_slab_chase(usize bdim, usize cur, usize win_end, usize l, usize p, usize m_bulges, const C* sh1,
+                              const C* sh2, usize* pos, bool* started, bool& all_started, C* H_w, C* Q_w) noexcept {
+#if defined(KEEL_LINALG_WITH_HIGHWAY)
+    if constexpr (IsSame<C, c32>) {
+        linalg_detail::zlaqr5_slab_highway_c32(bdim, cur, win_end, l, p, m_bulges, sh1, sh2, pos, started, all_started,
+                                               H_w, Q_w);
+    } else {
+        linalg_detail::zlaqr5_slab_highway_c64(bdim, cur, win_end, l, p, m_bulges, sh1, sh2, pos, started, all_started,
+                                               H_w, Q_w);
+    }
+#else
+    using R = RealOf<C>;
+    usize max_q_row = 0;
+    for (;;) {
+        if (cur == l && !all_started) {
+            usize b_next = 0;
+            while (b_next < m_bulges && started[b_next]) ++b_next;
+            if (b_next < m_bulges && (b_next == 0 || pos[b_next - 1] >= l + 3)) {
+                started[b_next] = true;
+                pos[b_next] = l;
+                if (b_next + 1 == m_bulges) all_started = true;
+            }
+        }
+        if (win_end < p) {
+            if (all_started && pos[0] > win_end - 3) break;
+        } else {
+            if (all_started && pos[m_bulges - 1] >= p) break;
+        }
+
+        bool progressed = false;
+        for (usize b = 0; b < m_bulges; ++b) {
+            if (!started[b] || pos[b] >= p) continue;
+            const usize gk = pos[b];
+            if (win_end < p && gk > win_end - 3) continue;
+            progressed = true;
+
+            const usize k = gk - cur;
+            const usize r = (gk <= p - 2) ? usize{3} : usize{2};
+            if (r == 3) {
+                C x0 = zero_val<C>(), x1 = zero_val<C>(), x2 = zero_val<C>();
+                if (gk == l) {
+                    const C h00 = H_w[0], h01 = H_w[bdim];
+                    const C h10 = H_w[1], h11 = H_w[1 + bdim];
+                    const C h21 = H_w[2 + bdim];
+                    const R s = cabs1(h00 - sh2[b]) + cabs1(h10);
+                    if (s > R(0)) {
+                        const R inv_s = R(1) / s;
+                        const C h10s = h10 * inv_s;
+                        const C d02s = (h00 - sh2[b]) * inv_s;
+                        x0 = (h00 - sh1[b]) * d02s + h01 * h10s;
+                        x1 = h10s * ((h00 - sh1[b]) + (h11 - sh2[b]));
+                        x2 = h10s * h21;
+                    }
+                } else {
+                    x0 = H_w[k + (k - 1) * bdim];
+                    x1 = H_w[(k + 1) + (k - 1) * bdim];
+                    x2 = H_w[(k + 2) + (k - 1) * bdim];
+                }
+                R w0 = R(0);
+                C w1 = zero_val<C>(), w2 = zero_val<C>(), beta = zero_val<C>();
+                if (make_reflector3_c(x0, x1, x2, w0, w1, w2, beta)) {
+                    const C w1c = keel::conj(w1), w2c = keel::conj(w2);
+                    const usize c0 = (gk > l) ? k : 0;
+                    if (gk > l) {
+                        H_w[k + (k - 1) * bdim] = beta;
+                        H_w[(k + 1) + (k - 1) * bdim] = zero_val<C>();
+                        H_w[(k + 2) + (k - 1) * bdim] = zero_val<C>();
+                    }
+                    for (usize j = c0; j < bdim; ++j) {
+                        C* col = H_w + k + j * bdim;
+                        const C d = w0 * col[0] + w1c * col[1] + w2c * col[2];
+                        col[0] -= w0 * d;
+                        col[1] -= w1 * d;
+                        col[2] -= w2 * d;
+                    }
+                    const usize m_r = linalg_detail::linalg_min(k + 4, bdim);
+                    C* h0 = H_w + k * bdim;
+                    C* h1 = H_w + (k + 1) * bdim;
+                    C* h2 = H_w + (k + 2) * bdim;
+                    for (usize i = 0; i < m_r; ++i) {
+                        const C d = h0[i] * w0 + h1[i] * w1 + h2[i] * w2;
+                        h0[i] -= d * w0;
+                        h1[i] -= d * w1c;
+                        h2[i] -= d * w2c;
+                    }
+                    if (k + 2 > max_q_row) max_q_row = k + 2;
+                    C* q0 = Q_w + k * bdim;
+                    C* q1 = Q_w + (k + 1) * bdim;
+                    C* q2 = Q_w + (k + 2) * bdim;
+                    for (usize i = 0; i <= max_q_row; ++i) {
+                        const C d = q0[i] * w0 + q1[i] * w1 + q2[i] * w2;
+                        q0[i] -= d * w0;
+                        q1[i] -= d * w1c;
+                        q2[i] -= d * w2c;
+                    }
+                }
+            } else {
+                const C x0 = (gk == l) ? (H_w[0] - sh2[b]) : H_w[k + (k - 1) * bdim];
+                const C x1 = (gk == l) ? H_w[1] : H_w[(k + 1) + (k - 1) * bdim];
+                R c = R(1);
+                C s = zero_val<C>();
+                if (make_givens_c(x0, x1, c, s)) {
+                    const C s_conj = keel::conj(s);
+                    const usize c0 = (gk > l) ? k : 0;
+                    if (gk > l) {
+                        H_w[k + (k - 1) * bdim] = c * x0 + s * x1;
+                        H_w[(k + 1) + (k - 1) * bdim] = zero_val<C>();
+                    }
+                    for (usize j = c0; j < bdim; ++j) {
+                        const C hk = H_w[k + j * bdim], hk1 = H_w[(k + 1) + j * bdim];
+                        H_w[k + j * bdim] = c * hk + s * hk1;
+                        H_w[(k + 1) + j * bdim] = -s_conj * hk + c * hk1;
+                    }
+                    const usize r1 = linalg_detail::linalg_min(k + 2, bdim - 1);
+                    C* h_col0 = H_w + k * bdim;
+                    C* h_col1 = H_w + (k + 1) * bdim;
+                    for (usize i = 0; i <= r1; ++i) {
+                        const C x = h_col0[i], y = h_col1[i];
+                        h_col0[i] = c * x + s_conj * y;
+                        h_col1[i] = -s * x + c * y;
+                    }
+                    if (k + 1 > max_q_row) max_q_row = k + 1;
+                    C* q_col0 = Q_w + k * bdim;
+                    C* q_col1 = Q_w + (k + 1) * bdim;
+                    for (usize i = 0; i <= max_q_row; ++i) {
+                        const C x = q_col0[i], y = q_col1[i];
+                        q_col0[i] = c * x + s_conj * y;
+                        q_col1[i] = -s * x + c * y;
+                    }
+                }
+            }
+            ++pos[b];
+        }
+        if (!progressed) break;
+    }
+#endif
+}
+
 } // namespace keel::linalg::eig_detail
