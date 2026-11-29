@@ -69,6 +69,8 @@ set(KEEL_LINALG_SOURCES
     src/cholesky_ldl.cpp
     src/band_tridiag.cpp
     src/solve.cpp
+    src/qr_lq.cpp
+    src/lstsq.cpp
     src/decompositions.cpp
     src/factor_updates.cpp
     src/eig_schur.cpp

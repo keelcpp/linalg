@@ -2247,6 +2247,149 @@ keel::i32 dump_reference(keel::StringRef dir) {
         if (!write_bin(dir, "s5_pb_X.bin", pb_X.data(), pb_X.size())) return 2;
     }
 
+    // 2c. Stage 6 QR/LQ/QL/RQ/RZ, geqp3, gels/gelsy/gelsd, and complex QR updates
+    {
+        using namespace keel::linalg;
+        // zgeqrf + zungqr + zunmqr(Left, ConjTrans) on 28x16 c64
+        const keel::usize mq = 28, nq = 16;
+        keel::Array<keel::c64> Aq(mq * nq), Aq_fac(mq * nq), tau_q(nq), Q_q(mq * nq), C_q(mq * 3), C_q_out(mq * 3);
+        for (keel::usize i = 0; i < mq * nq; ++i) Aq[i] = det_cval(i, 7, 970);
+        for (keel::usize i = 0; i < mq * 3; ++i) C_q[i] = det_cval(i, 5, 971);
+        keel::mem_copy(Aq_fac.data(), Aq.data(), Aq.size() * sizeof(keel::c64));
+        qr_factor(mq, nq, Aq_fac.data(), mq, tau_q.data());
+        keel::mem_copy(Q_q.data(), Aq_fac.data(), Aq_fac.size() * sizeof(keel::c64));
+        qr_generate(mq, nq, nq, Q_q.data(), mq, tau_q.data());
+        keel::mem_copy(C_q_out.data(), C_q.data(), C_q.size() * sizeof(keel::c64));
+        qr_multiply(MatrixSide::Left, MatrixTranspose::ConjTrans, mq, 3, nq, Aq_fac.data(), mq, tau_q.data(),
+                    C_q_out.data(), mq);
+        if (!write_bin(dir, "s6_qr_A.bin", Aq.data(), Aq.size())) return 2;
+        if (!write_bin(dir, "s6_qr_fac.bin", Aq_fac.data(), Aq_fac.size())) return 2;
+        if (!write_bin(dir, "s6_qr_Q.bin", Q_q.data(), Q_q.size())) return 2;
+        if (!write_bin(dir, "s6_qr_C.bin", C_q.data(), C_q.size())) return 2;
+        if (!write_bin(dir, "s6_qr_Cout.bin", C_q_out.data(), C_q_out.size())) return 2;
+
+        // lq (14x24), ql (24x14), rq (14x24) c64
+        const keel::usize mw = 14, nw = 24;
+        keel::Array<keel::c64> Aw(mw * nw), Aw_lq(mw * nw), Q_lq(mw * nw), tau_lq(mw);
+        for (keel::usize i = 0; i < mw * nw; ++i) Aw[i] = det_cval(i, 9, 972);
+        keel::mem_copy(Aw_lq.data(), Aw.data(), Aw.size() * sizeof(keel::c64));
+        lq_factor(mw, nw, Aw_lq.data(), mw, tau_lq.data());
+        keel::mem_copy(Q_lq.data(), Aw_lq.data(), Aw_lq.size() * sizeof(keel::c64));
+        lq_generate(mw, nw, mw, Q_lq.data(), mw, tau_lq.data());
+        if (!write_bin(dir, "s6_lq_A.bin", Aw.data(), Aw.size())) return 2;
+        if (!write_bin(dir, "s6_lq_fac.bin", Aw_lq.data(), Aw_lq.size())) return 2;
+        if (!write_bin(dir, "s6_lq_Q.bin", Q_lq.data(), Q_lq.size())) return 2;
+
+        keel::Array<keel::c64> At_ql(nw * mw), Q_ql(nw * mw), tau_ql(mw);
+        for (keel::usize i = 0; i < nw * mw; ++i) At_ql[i] = det_cval(i, 11, 973);
+        keel::Array<keel::c64> A_ql_orig(At_ql.size());
+        keel::mem_copy(A_ql_orig.data(), At_ql.data(), At_ql.size() * sizeof(keel::c64));
+        ql_factor(nw, mw, At_ql.data(), nw, tau_ql.data());
+        keel::mem_copy(Q_ql.data(), At_ql.data(), At_ql.size() * sizeof(keel::c64));
+        ql_generate(nw, mw, mw, Q_ql.data(), nw, tau_ql.data());
+        if (!write_bin(dir, "s6_ql_A.bin", A_ql_orig.data(), A_ql_orig.size())) return 2;
+        if (!write_bin(dir, "s6_ql_fac.bin", At_ql.data(), At_ql.size())) return 2;
+        if (!write_bin(dir, "s6_ql_Q.bin", Q_ql.data(), Q_ql.size())) return 2;
+
+        keel::Array<keel::c64> Aw_rq(mw * nw), Q_rq(mw * nw), tau_rq(mw);
+        keel::mem_copy(Aw_rq.data(), Aw.data(), Aw.size() * sizeof(keel::c64));
+        rq_factor(mw, nw, Aw_rq.data(), mw, tau_rq.data());
+        keel::mem_copy(Q_rq.data(), Aw_rq.data(), Aw_rq.size() * sizeof(keel::c64));
+        rq_generate(mw, nw, mw, Q_rq.data(), mw, tau_rq.data());
+        if (!write_bin(dir, "s6_rq_fac.bin", Aw_rq.data(), Aw_rq.size())) return 2;
+        if (!write_bin(dir, "s6_rq_Q.bin", Q_rq.data(), Q_rq.size())) return 2;
+
+        // rz_factor + rz_multiply (6x11 c64)
+        const keel::usize mr = 6, nr = 11;
+        keel::Array<keel::c64> Arz(mr * nr, keel::c64(0.0, 0.0)), Arz_fac(mr * nr), tau_rz(mr), Z_rz(nr * nr, keel::c64(0.0, 0.0));
+        for (keel::usize j = 0; j < nr; ++j)
+            for (keel::usize i = 0; i < mr; ++i)
+                if (i <= j) Arz[i + j * mr] = det_cval(i, j, 974);
+        keel::mem_copy(Arz_fac.data(), Arz.data(), Arz.size() * sizeof(keel::c64));
+        rz_factor(mr, nr, Arz_fac.data(), mr, tau_rz.data());
+        for (keel::usize i = 0; i < nr; ++i) Z_rz[i + i * nr] = keel::c64(1.0, 0.0);
+        rz_multiply(MatrixSide::Right, MatrixTranspose::NoTrans, nr, nr, mr, nr - mr, Arz_fac.data(), mr, tau_rz.data(),
+                    Z_rz.data(), nr);
+        if (!write_bin(dir, "s6_rz_A.bin", Arz.data(), Arz.size())) return 2;
+        if (!write_bin(dir, "s6_rz_fac.bin", Arz_fac.data(), Arz_fac.size())) return 2;
+        if (!write_bin(dir, "s6_rz_Z.bin", Z_rz.data(), Z_rz.size())) return 2;
+
+        // qr_pivoted (zgeqp3) & lstsq (zgels tall/wide) & lstsq_pivoted (zgelsy) & lstsq_svd (zgelsd / sgelsd)
+        const keel::usize mp = 70, np = 48;
+        keel::Array<keel::c64> Ap(mp * np), Qp(mp * mp), Rp(mp * np);
+        keel::Array<keel::usize> permp(np);
+        for (keel::usize i = 0; i < mp * np; ++i) Ap[i] = det_cval(i, 3, 975);
+        qr_pivoted(Ap.data(), mp, np, Qp.data(), Rp.data(), permp.data());
+        keel::Array<keel::f64> permp_f(np);
+        for (keel::usize j = 0; j < np; ++j) permp_f[j] = keel::as<keel::f64>(permp[j]);
+        if (!write_bin(dir, "s6_qp3_A.bin", Ap.data(), Ap.size())) return 2;
+        if (!write_bin(dir, "s6_qp3_Q.bin", Qp.data(), Qp.size())) return 2;
+        if (!write_bin(dir, "s6_qp3_R.bin", Rp.data(), Rp.size())) return 2;
+        if (!write_bin(dir, "s6_qp3_perm.bin", permp_f.data(), permp_f.size())) return 2;
+
+        keel::Array<keel::c64> Bt(mp * 2), Xt(np * 2);
+        for (keel::usize i = 0; i < Bt.size(); ++i) Bt[i] = det_cval(i, 4, 976);
+        if (!lstsq(Ap.data(), mp, np, Bt.data(), 2, Xt.data())) return 3;
+        if (!write_bin(dir, "s6_gels_tall_B.bin", Bt.data(), Bt.size())) return 2;
+        if (!write_bin(dir, "s6_gels_tall_X.bin", Xt.data(), Xt.size())) return 2;
+
+        keel::Array<keel::c64> Bw(mw * 2), Xw(nw * 2);
+        for (keel::usize i = 0; i < Bw.size(); ++i) Bw[i] = det_cval(i, 5, 977);
+        if (!lstsq(Aw.data(), mw, nw, Bw.data(), 2, Xw.data())) return 3;
+        if (!write_bin(dir, "s6_gels_wide_B.bin", Bw.data(), Bw.size())) return 2;
+        if (!write_bin(dir, "s6_gels_wide_X.bin", Xw.data(), Xw.size())) return 2;
+
+        // Rank-6 matrix (22 x 15) for zgelsy & zgelsd & sgelsd
+        const keel::usize mrk = 22, nrk = 15, trk = 6;
+        keel::Array<keel::c64> L1(mrk * trk), L2(trk * nrk), Ark(mrk * nrk, keel::c64(0.0, 0.0));
+        for (keel::usize i = 0; i < L1.size(); ++i) L1[i] = det_cval(i, 6, 978);
+        for (keel::usize i = 0; i < L2.size(); ++i) L2[i] = det_cval(i, 7, 979);
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, mrk, nrk, trk, keel::c64(1.0, 0.0), L1.data(), mrk,
+             L2.data(), trk, keel::c64(0.0, 0.0), Ark.data(), mrk);
+        keel::Array<keel::c64> Brk(mrk * 2), Xrk_y(nrk * 2), Xrk_d(nrk * 2);
+        for (keel::usize i = 0; i < Brk.size(); ++i) Brk[i] = det_cval(i, 8, 980);
+        keel::usize rank_y = 0, rank_d = 0;
+        if (!lstsq_pivoted(Ark.data(), mrk, nrk, Brk.data(), 2, Xrk_y.data(), 1e-10, &rank_y)) return 3;
+        if (!lstsq_svd(Ark.data(), mrk, nrk, Brk.data(), 2, Xrk_d.data(), 1e-10, &rank_d)) return 3;
+        if (rank_y != trk || rank_d != trk) return 3;
+        if (!write_bin(dir, "s6_rk_A.bin", Ark.data(), Ark.size())) return 2;
+        if (!write_bin(dir, "s6_rk_B.bin", Brk.data(), Brk.size())) return 2;
+        if (!write_bin(dir, "s6_rk_Xy.bin", Xrk_y.data(), Xrk_y.size())) return 2;
+        if (!write_bin(dir, "s6_rk_Xd.bin", Xrk_d.data(), Xrk_d.size())) return 2;
+
+        keel::Array<keel::f32> Ark_f32(mrk * nrk), Brk_f32(mrk * 2), Xrk_f32(nrk * 2);
+        for (keel::usize i = 0; i < Ark.size(); ++i) Ark_f32[i] = keel::as<keel::f32>(Ark[i].real());
+        for (keel::usize i = 0; i < Brk.size(); ++i) Brk_f32[i] = keel::as<keel::f32>(Brk[i].real());
+        keel::usize rank_s = 0;
+        if (!lstsq_svd(Ark_f32.data(), mrk, nrk, Brk_f32.data(), 2, Xrk_f32.data(), 1e-4f, &rank_s)) return 3;
+        if (!write_bin(dir, "s6_rk_Af32.bin", Ark_f32.data(), Ark_f32.size())) return 2;
+        if (!write_bin(dir, "s6_rk_Bf32.bin", Brk_f32.data(), Brk_f32.size())) return 2;
+        if (!write_bin(dir, "s6_rk_Xf32.bin", Xrk_f32.data(), Xrk_f32.size())) return 2;
+
+        // Complex qr_update / qr_insert_col / qr_delete_row
+        const keel::usize mu = 9, nu = 5;
+        keel::Array<keel::c64> Au(mu * nu), Qu(mu * mu), Ru(mu * nu), Qu1(mu * mu), Ru1(mu * nu), uu(mu), vu(nu);
+        for (keel::usize i = 0; i < mu * nu; ++i) Au[i] = det_cval(i, 12, 981);
+        for (keel::usize i = 0; i < mu; ++i) uu[i] = det_cval(i, 1, 982);
+        for (keel::usize i = 0; i < nu; ++i) vu[i] = det_cval(i, 2, 983);
+        qr_householder(Au.data(), mu, nu, Qu.data(), Ru.data());
+        keel::mem_copy(Qu1.data(), Qu.data(), Qu.size() * sizeof(keel::c64));
+        keel::mem_copy(Ru1.data(), Ru.data(), Ru.size() * sizeof(keel::c64));
+        qr_update(Qu1.data(), Ru1.data(), mu, nu, uu.data(), vu.data());
+        keel::Array<keel::c64> Qic(mu * mu), Ric(mu * (nu + 1)), Qdr((mu - 1) * (mu - 1)), Rdr((mu - 1) * nu);
+        qr_insert_col(Qu.data(), Ru.data(), mu, nu, 2, uu.data(), Qic.data(), Ric.data());
+        qr_delete_row(Qu.data(), Ru.data(), mu, nu, 3, Qdr.data(), Rdr.data());
+        if (!write_bin(dir, "s6_up_A.bin", Au.data(), Au.size())) return 2;
+        if (!write_bin(dir, "s6_up_u.bin", uu.data(), uu.size())) return 2;
+        if (!write_bin(dir, "s6_up_v.bin", vu.data(), vu.size())) return 2;
+        if (!write_bin(dir, "s6_up_Q1.bin", Qu1.data(), Qu1.size())) return 2;
+        if (!write_bin(dir, "s6_up_R1.bin", Ru1.data(), Ru1.size())) return 2;
+        if (!write_bin(dir, "s6_up_Qic.bin", Qic.data(), Qic.size())) return 2;
+        if (!write_bin(dir, "s6_up_Ric.bin", Ric.data(), Ric.size())) return 2;
+        if (!write_bin(dir, "s6_up_Qdr.bin", Qdr.data(), Qdr.size())) return 2;
+        if (!write_bin(dir, "s6_up_Rdr.bin", Rdr.data(), Rdr.size())) return 2;
+    }
+
     // 3. Cholesky (n=90), SVD singular values (12x7 real & 4x7 complex), Symmetric & Generalized Eigenvalues
     {
         const keel::usize n = 90;
@@ -4223,6 +4366,337 @@ void test_stage5_solvers_full() {
     test_stage5_solvers_type<keel::c64>(1e-11);
 }
 
+template <typename T>
+void test_stage6_type(keel::f64 tol) {
+    using namespace keel::linalg;
+    using R = RealOf<T>;
+    const auto conj_c = [](const T& x) noexcept -> T {
+        if constexpr (ComplexScalar<T>) {
+            return keel::conj(x);
+        } else {
+            return x;
+        }
+    };
+    const T nan_val = []() {
+        if constexpr (ComplexScalar<T>) {
+            return T(keel::Limits<R>::quiet_nan(), keel::Limits<R>::quiet_nan());
+        } else {
+            return keel::Limits<R>::quiet_nan();
+        }
+    }();
+    const MatrixSide sides[2] = {MatrixSide::Left, MatrixSide::Right};
+    const MatrixTranspose transes[3] = {MatrixTranspose::NoTrans, MatrixTranspose::Trans, MatrixTranspose::ConjTrans};
+
+    // 1. Orthogonal factorizations QR / LQ / QL / RQ across small (<=18) and blocked (~76) sizes
+    const keel::usize shapes[2][2] = {{17, 11}, {76, 68}};
+    for (keel::usize si = 0; si < 2; ++si) {
+        const keel::usize mt = shapes[si][0], nt = shapes[si][1]; // tall: mt > nt
+        const keel::usize lda = mt + 3;
+        keel::Array<T> A(lda * nt, nan_val), A_fac(lda * nt), tau(nt), Q(lda * nt), Rmat(nt * nt, T(0));
+        for (keel::usize j = 0; j < nt; ++j)
+            for (keel::usize i = 0; i < mt; ++i) A[i + j * lda] = make_scalar_val<T>(i, j, 6000 + si);
+
+        // QR factor + generate + multiply
+        keel::mem_copy(A_fac.data(), A.data(), A.size() * sizeof(T));
+        qr_factor(mt, nt, A_fac.data(), lda, tau.data());
+        for (keel::usize j = 0; j < nt; ++j)
+            for (keel::usize i = 0; i <= j; ++i) Rmat[i + j * nt] = A_fac[i + j * lda];
+        keel::mem_copy(Q.data(), A_fac.data(), A.size() * sizeof(T));
+        qr_generate(mt, nt, nt, Q.data(), lda, tau.data());
+
+        keel::Array<T> QtQ(nt * nt, T(0)), rec(lda * nt, T(0));
+        gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, nt, nt, mt, T(1), Q.data(), lda, Q.data(), lda,
+             T(0), QtQ.data(), nt);
+        for (keel::usize j = 0; j < nt; ++j)
+            for (keel::usize i = 0; i < nt; ++i) CHECK(keel::abs(QtQ[i + j * nt] - ((i == j) ? T(1) : T(0))) <= tol * 400.0);
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, mt, nt, nt, T(1), Q.data(), lda, Rmat.data(), nt, T(0),
+             rec.data(), lda);
+        for (keel::usize j = 0; j < nt; ++j)
+            for (keel::usize i = 0; i < mt; ++i) CHECK(keel::abs(rec[i + j * lda] - A[i + j * lda]) <= tol * 400.0);
+
+        // qr_multiply (Left/Right x NoTrans/Trans/ConjTrans) against explicit full Q_full
+        keel::Array<T> Q_full(mt * mt, T(0));
+        for (keel::usize j = 0; j < nt; ++j) keel::mem_copy(Q_full.data() + j * mt, A_fac.data() + j * lda, mt * sizeof(T));
+        qr_generate(mt, mt, nt, Q_full.data(), mt, tau.data());
+        for (MatrixSide side : sides) {
+            const keel::usize cm = (side == MatrixSide::Left) ? mt : 5;
+            const keel::usize cn = (side == MatrixSide::Left) ? 5 : mt;
+            const keel::usize ldc = cm + 2;
+            keel::Array<T> C0(ldc * cn, T(0));
+            for (keel::usize j = 0; j < cn; ++j)
+                for (keel::usize i = 0; i < cm; ++i) C0[i + j * ldc] = make_scalar_val<T>(i, j, 6010 + si);
+            for (MatrixTranspose tr : transes) {
+                keel::Array<T> Ck(ldc * cn), Cr(ldc * cn, T(0));
+                keel::mem_copy(Ck.data(), C0.data(), C0.size() * sizeof(T));
+                qr_multiply(side, tr, cm, cn, nt, A_fac.data(), lda, tau.data(), Ck.data(), ldc);
+                if (side == MatrixSide::Left) {
+                    gemm(tr, MatrixTranspose::NoTrans, cm, cn, mt, T(1), Q_full.data(), mt, C0.data(), ldc, T(0),
+                         Cr.data(), ldc);
+                } else {
+                    gemm(MatrixTranspose::NoTrans, tr, cm, cn, mt, T(1), C0.data(), ldc, Q_full.data(), mt, T(0),
+                         Cr.data(), ldc);
+                }
+                for (keel::usize j = 0; j < cn; ++j)
+                    for (keel::usize i = 0; i < cm; ++i)
+                        CHECK(keel::abs(Ck[i + j * ldc] - Cr[i + j * ldc]) <= tol * 400.0);
+            }
+        }
+
+        // QL on mt x nt (mt > nt)
+        keel::Array<T> Aql_fac(lda * nt), Qql_full(mt * mt, T(0)), Lql(mt * nt, T(0));
+        keel::mem_copy(Aql_fac.data(), A.data(), A.size() * sizeof(T));
+        ql_factor(mt, nt, Aql_fac.data(), lda, tau.data());
+        for (keel::usize j = 0; j < nt; ++j)
+            for (keel::usize i = mt - nt + j; i < mt; ++i) Lql[i + j * mt] = Aql_fac[i + j * lda];
+        for (keel::usize j = 0; j < nt; ++j)
+            keel::mem_copy(Qql_full.data() + (mt - nt + j) * mt, Aql_fac.data() + j * lda, mt * sizeof(T));
+        ql_generate(mt, mt, nt, Qql_full.data(), mt, tau.data());
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, mt, nt, mt, T(1), Qql_full.data(), mt, Lql.data(), mt,
+             T(0), rec.data(), lda);
+        for (keel::usize j = 0; j < nt; ++j)
+            for (keel::usize i = 0; i < mt; ++i) CHECK(keel::abs(rec[i + j * lda] - A[i + j * lda]) <= tol * 400.0);
+        // Check ql_multiply(Right, Trans) as representative
+        {
+            const keel::usize cm = 4, ldc = 6;
+            keel::Array<T> C0(ldc * mt, T(0)), Ck(ldc * mt), Cr(ldc * mt, T(0));
+            for (keel::usize j = 0; j < mt; ++j)
+                for (keel::usize i = 0; i < cm; ++i) C0[i + j * ldc] = make_scalar_val<T>(i, j, 6015);
+            keel::mem_copy(Ck.data(), C0.data(), C0.size() * sizeof(T));
+            ql_multiply(MatrixSide::Right, MatrixTranspose::Trans, cm, mt, nt, Aql_fac.data(), lda, tau.data(),
+                        Ck.data(), ldc);
+            gemm(MatrixTranspose::NoTrans, MatrixTranspose::Trans, cm, mt, mt, T(1), C0.data(), ldc, Qql_full.data(),
+                 mt, T(0), Cr.data(), ldc);
+            for (keel::usize j = 0; j < mt; ++j)
+                for (keel::usize i = 0; i < cm; ++i)
+                    CHECK(keel::abs(Ck[i + j * ldc] - Cr[i + j * ldc]) <= tol * 400.0);
+        }
+
+        // LQ and RQ on wide mw x nw (mw = nt, nw = mt)
+        const keel::usize mw = nt, nw = mt, ldw = mw + 2;
+        keel::Array<T> Aw(ldw * nw, nan_val), Aw_lq(ldw * nw), Qlq_full(nw * nw, T(0)), Llq(mw * nw, T(0));
+        for (keel::usize j = 0; j < nw; ++j)
+            for (keel::usize i = 0; i < mw; ++i) Aw[i + j * ldw] = make_scalar_val<T>(i, j, 6020 + si);
+        keel::mem_copy(Aw_lq.data(), Aw.data(), Aw.size() * sizeof(T));
+        lq_factor(mw, nw, Aw_lq.data(), ldw, tau.data());
+        for (keel::usize j = 0; j < mw; ++j)
+            for (keel::usize i = j; i < mw; ++i) Llq[i + j * mw] = Aw_lq[i + j * ldw];
+        for (keel::usize j = 0; j < nw; ++j)
+            for (keel::usize i = 0; i < mw; ++i) Qlq_full[i + j * nw] = Aw_lq[i + j * ldw];
+        lq_generate(nw, nw, mw, Qlq_full.data(), nw, tau.data());
+        keel::Array<T> recw(mw * nw, T(0));
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, mw, nw, nw, T(1), Llq.data(), mw, Qlq_full.data(), nw,
+             T(0), recw.data(), mw);
+        for (keel::usize j = 0; j < nw; ++j)
+            for (keel::usize i = 0; i < mw; ++i) CHECK(keel::abs(recw[i + j * mw] - Aw[i + j * ldw]) <= tol * 400.0);
+
+        keel::Array<T> Aw_rq(ldw * nw), Qrq_full(nw * nw, T(0)), Rrq(mw * nw, T(0));
+        keel::Array<T> tau_rq(mw, T(0));
+        keel::mem_copy(Aw_rq.data(), Aw.data(), Aw.size() * sizeof(T));
+        rq_factor(mw, nw, Aw_rq.data(), ldw, tau_rq.data());
+        for (keel::usize i = 0; i < mw; ++i)
+            for (keel::usize j = nw - mw + i; j < nw; ++j) Rrq[i + j * mw] = Aw_rq[i + j * ldw];
+        for (keel::usize j = 0; j < nw; ++j)
+            for (keel::usize i = 0; i < mw; ++i) Qrq_full[(nw - mw + i) + j * nw] = Aw_rq[i + j * ldw];
+        rq_generate(nw, nw, mw, Qrq_full.data(), nw, tau_rq.data());
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, mw, nw, nw, T(1), Rrq.data(), mw, Qrq_full.data(), nw,
+             T(0), recw.data(), mw);
+        for (keel::usize j = 0; j < nw; ++j)
+            for (keel::usize i = 0; i < mw; ++i) CHECK(keel::abs(recw[i + j * mw] - Aw[i + j * ldw]) <= tol * 400.0);
+        // Check lq_multiply and rq_multiply (Left, ConjTrans & NoTrans)
+        {
+            const keel::usize ldc = nw + 2;
+            keel::Array<T> C0(ldc * 4, T(0)), Clq(ldc * 4), Crq(ldc * 4), Rlq_m(ldc * 4, T(0)), Rrq_m(ldc * 4, T(0));
+            for (keel::usize j = 0; j < 4; ++j)
+                for (keel::usize i = 0; i < nw; ++i) C0[i + j * ldc] = make_scalar_val<T>(i, j, 6025);
+            keel::mem_copy(Clq.data(), C0.data(), C0.size() * sizeof(T));
+            keel::mem_copy(Crq.data(), C0.data(), C0.size() * sizeof(T));
+            lq_multiply(MatrixSide::Left, MatrixTranspose::ConjTrans, nw, 4, mw, Aw_lq.data(), ldw, tau.data(),
+                        Clq.data(), ldc);
+            gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, nw, 4, nw, T(1), Qlq_full.data(), nw, C0.data(),
+                 ldc, T(0), Rlq_m.data(), ldc);
+            for (keel::usize j = 0; j < 4; ++j)
+                for (keel::usize i = 0; i < nw; ++i) CHECK(keel::abs(Clq[i + j * ldc] - Rlq_m[i + j * ldc]) <= tol * 400.0);
+
+            rq_multiply(MatrixSide::Left, MatrixTranspose::NoTrans, nw, 4, mw, Aw_rq.data(), ldw, tau_rq.data(),
+                        Crq.data(), ldc);
+            gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, nw, 4, nw, T(1), Qrq_full.data(), nw, C0.data(),
+                 ldc, T(0), Rrq_m.data(), ldc);
+            for (keel::usize j = 0; j < 4; ++j)
+                for (keel::usize i = 0; i < nw; ++i) CHECK(keel::abs(Crq[i + j * ldc] - Rrq_m[i + j * ldc]) <= tol * 400.0);
+        }
+    }
+
+    // 2. RZ factor + multiply (large blocked case m=40, n=70)
+    {
+        const keel::usize m = 40, n = 70, lda = m + 3;
+        keel::Array<T> A(lda * n, T(0)), Af(lda * n), tau(m), Z(n * n, T(0)), R_ext(m * m, T(0)), rec(m * n, T(0));
+        for (keel::usize j = 0; j < n; ++j)
+            for (keel::usize i = 0; i < m; ++i)
+                if (i <= j) A[i + j * lda] = make_scalar_val<T>(i, j, 6030);
+        keel::mem_copy(Af.data(), A.data(), A.size() * sizeof(T));
+        rz_factor(m, n, Af.data(), lda, tau.data());
+        for (keel::usize j = 0; j < m; ++j)
+            for (keel::usize i = 0; i <= j; ++i) R_ext[i + j * m] = Af[i + j * lda];
+        for (keel::usize i = 0; i < n; ++i) Z[i + i * n] = T(1);
+        rz_multiply(MatrixSide::Right, MatrixTranspose::NoTrans, n, n, m, n - m, Af.data(), lda, tau.data(), Z.data(),
+                    n);
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, m, T(1), R_ext.data(), m, Z.data(), n, T(0),
+             rec.data(), m);
+        for (keel::usize j = 0; j < n; ++j)
+            for (keel::usize i = 0; i < m; ++i) CHECK(keel::abs(rec[i + j * m] - A[i + j * lda]) <= tol * 400.0);
+    }
+
+    // 3. Blocked qr_pivoted (geqp3) & qr_householder(Q=nullptr) across all 4 types
+    {
+        const keel::usize m = 82, n = 60;
+        keel::Array<T> A(m * n), Q(m * m), R_full(m * n), R_only(m * n);
+        keel::Array<keel::usize> perm(n);
+        for (keel::usize i = 0; i < m * n; ++i) A[i] = make_scalar_val<T>(i, 3, 6040);
+        qr_householder(A.data(), m, n, nullptr, R_only.data());
+        qr_pivoted(A.data(), m, n, Q.data(), R_full.data(), perm.data());
+        for (keel::usize j = 0; j < n; ++j) CHECK(perm[j] < n);
+        keel::Array<T> QR(m * n, T(0));
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, m, T(1), Q.data(), m, R_full.data(), m, T(0),
+             QR.data(), m);
+        for (keel::usize j = 0; j < n; ++j)
+            for (keel::usize i = 0; i < m; ++i) CHECK(keel::abs(QR[i + j * m] - A[i + perm[j] * m]) <= tol * 600.0);
+    }
+
+    // 4. Least squares: la_solve(m > n), lstsq (NoTrans/Trans/ConjTrans, tall/wide), lstsq_pivoted, lstsq_svd
+    {
+        const keel::usize m = 55, n = 36, nrhs = 3;
+        keel::Array<T> A(m * n), B(m * nrhs), X_la(n * nrhs), X_ls(n * nrhs);
+        for (keel::usize j = 0; j < n; ++j)
+            for (keel::usize i = 0; i < m; ++i) A[i + j * m] = make_scalar_val<T>(i, j, 6050) + ((i == j) ? T(4) : T(0));
+        for (keel::usize i = 0; i < B.size(); ++i) B[i] = make_scalar_val<T>(i, 4, 6051);
+        CHECK(la_solve(A.data(), m, n, B.data(), nrhs, X_la.data()));
+        CHECK(lstsq(A.data(), m, n, B.data(), nrhs, X_ls.data()));
+        for (keel::usize i = 0; i < X_ls.size(); ++i) CHECK(keel::abs(X_la[i] - X_ls[i]) <= tol * 300.0);
+
+        // Normal equations: A^H * (A * X - B) == 0
+        keel::Array<T> resid(m * nrhs), grad(n * nrhs, T(0));
+        keel::mem_copy(resid.data(), B.data(), B.size() * sizeof(T));
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, nrhs, n, T(1), A.data(), m, X_ls.data(), n, T(-1),
+             resid.data(), m);
+        gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, n, nrhs, m, T(1), A.data(), m, resid.data(), m, T(0),
+             grad.data(), n);
+        for (keel::usize i = 0; i < grad.size(); ++i) CHECK(keel::abs(grad[i]) <= tol * 800.0);
+
+        // Rank-deficient matrix (75 x 50 of rank 12 -> triggers blocked geqp3 + blocked rz + QR compression)
+        const keel::usize mrk = 75, nrk = 50, trk = 12;
+        keel::Array<T> L1(mrk * trk), L2(trk * nrk), Ark(mrk * nrk, T(0)), Brk(mrk * 2);
+        for (keel::usize i = 0; i < L1.size(); ++i) L1[i] = make_scalar_val<T>(i, 5, 6060);
+        for (keel::usize i = 0; i < L2.size(); ++i) L2[i] = make_scalar_val<T>(i, 6, 6061);
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, mrk, nrk, trk, T(1), L1.data(), mrk, L2.data(), trk,
+             T(0), Ark.data(), mrk);
+        for (keel::usize i = 0; i < Brk.size(); ++i) Brk[i] = make_scalar_val<T>(i, 7, 6062);
+
+        keel::Array<T> Xy(nrk * 2), Xd(nrk * 2);
+        keel::Array<R> sv(nrk);
+        keel::usize ry = 0, rd = 0;
+        const R rc = keel::as<R>(keel::IsSame<R, keel::f32> ? 1e-4 : 1e-10);
+        CHECK(lstsq_pivoted(Ark.data(), mrk, nrk, Brk.data(), 2, Xy.data(), rc, &ry));
+        CHECK(lstsq_svd(Ark.data(), mrk, nrk, Brk.data(), 2, Xd.data(), rc, &rd, sv.data()));
+        CHECK(ry == trk);
+        CHECK(rd == trk);
+        for (keel::usize i = 0; i < Xy.size(); ++i) CHECK(keel::abs(Xy[i] - Xd[i]) <= tol * 2000.0);
+
+        // Wide rank-deficient (14 x 28 of rank 6 -> exercises LQ compression in gelsd & wide gelsy)
+        const keel::usize mwk = 14, nwk = 28, twk = 6;
+        keel::Array<T> W1(mwk * twk), W2(twk * nwk), Awk(mwk * nwk, T(0)), Bwk(mwk * 2);
+        for (keel::usize i = 0; i < W1.size(); ++i) W1[i] = make_scalar_val<T>(i, 8, 6063);
+        for (keel::usize i = 0; i < W2.size(); ++i) W2[i] = make_scalar_val<T>(i, 9, 6064);
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, mwk, nwk, twk, T(1), W1.data(), mwk, W2.data(), twk,
+             T(0), Awk.data(), mwk);
+        for (keel::usize i = 0; i < Bwk.size(); ++i) Bwk[i] = make_scalar_val<T>(i, 10, 6065);
+        keel::Array<T> Xwy(nwk * 2), Xwd(nwk * 2);
+        keel::usize rwy = 0, rwd = 0;
+        CHECK(lstsq_pivoted(Awk.data(), mwk, nwk, Bwk.data(), 2, Xwy.data(), rc, &rwy));
+        CHECK(lstsq_svd(Awk.data(), mwk, nwk, Bwk.data(), 2, Xwd.data(), rc, &rwd));
+        CHECK(rwy == twk);
+        CHECK(rwd == twk);
+        for (keel::usize i = 0; i < Xwy.size(); ++i) CHECK(keel::abs(Xwy[i] - Xwd[i]) <= tol * 2000.0);
+
+        // In-place lstsq Trans & ConjTrans on tall matrix
+        const keel::usize ldb_t = m;
+        keel::Array<T> At_w(m * n), Bt_w(ldb_t * 2, T(0));
+        keel::mem_copy(At_w.data(), A.data(), A.size() * sizeof(T));
+        for (keel::usize j = 0; j < 2; ++j)
+            for (keel::usize i = 0; i < n; ++i) Bt_w[i + j * ldb_t] = make_scalar_val<T>(i, j, 6066);
+        CHECK(lstsq(MatrixTranspose::Trans, m, n, 2, At_w.data(), m, Bt_w.data(), ldb_t));
+        keel::Array<T> AX_t(n * 2, T(0));
+        gemm(MatrixTranspose::Trans, MatrixTranspose::NoTrans, n, 2, m, T(1), A.data(), m, Bt_w.data(), ldb_t, T(0),
+             AX_t.data(), n);
+        for (keel::usize j = 0; j < 2; ++j)
+            for (keel::usize i = 0; i < n; ++i)
+                CHECK(keel::abs(AX_t[i + j * n] - make_scalar_val<T>(i, j, 6066)) <= tol * 600.0);
+    }
+
+    // 5. QR/Cholesky updates + RREF across all 4 types
+    {
+        const keel::usize m = 7, n = 4;
+        keel::Array<T> A(m * n), Q(m * m), R_mat(m * n), u(m), v(n);
+        for (keel::usize i = 0; i < m * n; ++i) A[i] = make_scalar_val<T>(i, 3, 6070);
+        for (keel::usize i = 0; i < m; ++i) u[i] = make_scalar_val<T>(i, 4, 6071);
+        for (keel::usize i = 0; i < n; ++i) v[i] = make_scalar_val<T>(i, 5, 6072);
+        qr_householder(A.data(), m, n, Q.data(), R_mat.data());
+
+        keel::Array<T> Qu(m * m), Ru(m * n), rec(m * n, T(0));
+        keel::mem_copy(Qu.data(), Q.data(), Q.size() * sizeof(T));
+        keel::mem_copy(Ru.data(), R_mat.data(), R_mat.size() * sizeof(T));
+        qr_update(Qu.data(), Ru.data(), m, n, u.data(), v.data());
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, m, T(1), Qu.data(), m, Ru.data(), m, T(0),
+             rec.data(), m);
+        for (keel::usize j = 0; j < n; ++j)
+            for (keel::usize i = 0; i < m; ++i)
+                CHECK(keel::abs(rec[i + j * m] - (A[i + j * m] + u[i] * conj_c(v[j]))) <= tol * 400.0);
+
+        keel::Array<T> Qi(m * m), Ri(m * (n + 1)), Qd(m * m), Rd(m * n);
+        qr_insert_col(Q.data(), R_mat.data(), m, n, 2, u.data(), Qi.data(), Ri.data());
+        qr_delete_col(Qi.data(), Ri.data(), m, n + 1, 2, Qd.data(), Rd.data());
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, m, T(1), Qd.data(), m, Rd.data(), m, T(0),
+             rec.data(), m);
+        for (keel::usize i = 0; i < m * n; ++i) CHECK(keel::abs(rec[i] - A[i]) <= tol * 400.0);
+
+        keel::Array<T> Qir((m + 1) * (m + 1)), Rir((m + 1) * n), Qdr(m * m), Rdr(m * n);
+        qr_insert_row(Q.data(), R_mat.data(), m, n, 3, v.data(), Qir.data(), Rir.data());
+        qr_delete_row(Qir.data(), Rir.data(), m + 1, n, 3, Qdr.data(), Rdr.data());
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, m, T(1), Qdr.data(), m, Rdr.data(), m, T(0),
+             rec.data(), m);
+        for (keel::usize i = 0; i < m * n; ++i) CHECK(keel::abs(rec[i] - A[i]) <= tol * 400.0);
+
+        // Cholesky rank-1 update + downdate
+        keel::Array<T> S(n * n, T(0)), Rc(n * n), RtR(n * n, T(0));
+        herk(MatrixUplo::Upper, MatrixTranspose::ConjTrans, n, m, R(1), A.data(), m, R(0), S.data(), n);
+        for (keel::usize j = 0; j < n; ++j) {
+            S[j + j * n] += T(keel::as<R>(6));
+            for (keel::usize i = 0; i < j; ++i) S[j + i * n] = conj_c(S[i + j * n]);
+        }
+        CHECK(cholesky_upper(S.data(), Rc.data(), n) == 0);
+        CHECK(cholesky_update(Rc.data(), n, v.data(), false));
+        CHECK(cholesky_update(Rc.data(), n, v.data(), true));
+        gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, n, n, n, T(1), Rc.data(), n, Rc.data(), n, T(0),
+             RtR.data(), n);
+        for (keel::usize i = 0; i < n * n; ++i) CHECK(keel::abs(RtR[i] - S[i]) <= tol * 400.0);
+
+        // RREF rank-2 check
+        keel::Array<T> B(3 * 4);
+        for (keel::usize j = 0; j < 4; ++j) {
+            B[0 + j * 3] = make_scalar_val<T>(0, j, 6080);
+            B[1 + j * 3] = make_scalar_val<T>(1, j, 6081);
+            B[2 + j * 3] = T(keel::as<R>(2)) * B[0 + j * 3];
+        }
+        CHECK(rref(B.data(), 3, 4) == 2);
+    }
+}
+
+void test_stage6_qr_lstsq_full() {
+    test_stage6_type<keel::f32>(1e-4);
+    test_stage6_type<keel::f64>(1e-11);
+    test_stage6_type<keel::c32>(1e-4);
+    test_stage6_type<keel::c64>(1e-11);
+}
+
 void test_thread_control_and_types() {
     static_assert(!keel::linalg::ScalarTraits<keel::f32>::kIsComplex);
     static_assert(!keel::linalg::ScalarTraits<keel::f64>::kIsComplex);
@@ -4273,6 +4747,7 @@ int main(int argc, char** argv) {
     test_solve_lu_inv();
     test_small_solve_fastpaths();
     test_stage5_solvers_full();
+    test_stage6_qr_lstsq_full();
     test_cholesky();
     test_qr();
     test_svd();

@@ -64,11 +64,11 @@
 - [x] **Треугольные, трёхдиагональные и ленточные:** `tri_solve`, `tri_inv` (`trtri`), `tri_rcond` (`trcon`), `tridiag_solve` (`gtsv`), `spd_tridiag_solve` (`ptsv`), `band_lu_factor`/`solve` (`gbtrf`/`gbtrs`), `band_cholesky_factor`/`solve` (`pbtrf`/`pbtrs`).
 
 ## Этап 6. Блочные ортогональные разложения `QR`/`LQ`/`RQ`/`QL`, `QRCP`, МНК (`f32, f64, c32, c64`, `1T`)
-- [ ] Реализовать компактный WY-механизм (`larfg` SIMD, `larft`, `larfb` через `GEMM`/`TRMM`) и перевести `qr_householder` и `la_solve(m > n)` на блочный путь.
-- [ ] Добавить компактные факторизации и применение/генерацию `Q`: `qr_factor`/`qr_multiply`/`qr_generate`, `lq_*`, `ql_*`, `rq_*`.
-- [ ] Переписать `qr_pivoted` на блочный алгоритм `geqp3` с инкрементальным обновлением норм.
-- [ ] Реализовать линейный МНК для 4 типов: `lstsq` (`gels`), `lstsq_pivoted` (`gelsy` + `tzrzf`), `lstsq_svd` (`gelsd`).
-- [ ] Обобщить `qr_update`, `qr_insert_col/row`, `qr_delete_col/row` на все 4 типа.
+- [x] Реализовать компактный WY-механизм (`larfg` SIMD, `larft`, `larfb` через `GEMM`/`TRMM`) и перевести `qr_householder` и `la_solve(m > n)` на блочный путь.
+- [x] Добавить компактные факторизации и применение/генерацию `Q`: `qr_factor`/`qr_multiply`/`qr_generate`, `lq_*`, `ql_*`, `rq_*`.
+- [x] Переписать `qr_pivoted` на блочный алгоритм `geqp3` с инкрементальным обновлением норм.
+- [x] Реализовать линейный МНК для 4 типов: `lstsq` (`gels`), `lstsq_pivoted` (`gelsy` + `tzrzf`), `lstsq_svd` (`gelsd`).
+- [x] Обобщить `qr_update`, `qr_insert_col/row`, `qr_delete_col/row` на все 4 типа.
 
 ## Этап 7. Спектральные разложения, Divide-and-Conquer `SVD`/`Eig`, `AED Schur/QZ` и матричные функции (`f32, f64, c32, c64`, `1T`)
 - [ ] **SVD:** добавить `SvdJob` (`None`/`Thin`/`All`), QR/LQ-сжатие для вытянутых матриц, блочную бидиагонализацию (`labrd` + `GEMM`), Divide-and-Conquer (`bdsdc`) и быстрый `bdsqr` для `SvdJob::None` (Якоби оставить для `min(m,n) <= 40`).
@@ -147,7 +147,12 @@
 | `dgetri` / `dpotri(U)` / `dtrtri(U)` | 1024 | — | 43.4 / 44.4 / 41.9 GF/s | 46.5 / 47.8 / 42.9 GF/s | 93.4% / 92.9% / 97.7% |
 | `dsytrf(L)` / `zhetrf(U)` | 1024 | — | 36.0 / 47.3 GF/s | 29.3 / 47.8 GF/s | **122.7%** / 98.8% |
 | `dgtsv` / `dptsv` / `dgbtrf(8)` / `dpbtrf(8)` | 4096 / 4096 / 1024 / 1024 | — | 0.047 / 0.036 / 0.033 / 0.030 ms | 0.054 / 0.038 / 0.058 / 0.046 ms | **115.1%** / **103.3%** / **173.5%** / **153.5%** |
-| `QR` (`f64`) | 256 | 11.25 ms | 1.704 ms | 10.903 ms | 15.6% |
+| `QR` (`qr_householder`, `f64`) | 256 | 11.25 ms | 1.447 ms (30.9 GF/s) | 1.776 ms (25.2 GF/s) | **122.7%** |
+| `sgeqrf` / `dgeqrf` / `zgeqrf` | 1024 | — | 85.0 / 43.4 / 51.8 GF/s | 66.7 / 35.6 / 52.5 GF/s | **127.4%** / **121.8%** / 98.6% |
+| `dorgqr` / `zungqr` / `dormqr(L,T)` | 1024 | — | 42.2 / 51.3 / 46.8 GF/s | 36.8 / 45.3 / 34.7 GF/s | **114.5%** / **113.1%** / **134.9%** |
+| `dgelqf` / `zgelqf` | 1024 | — | 30.5 / 44.0 GF/s | 30.6 / 46.1 GF/s | 99.4% / 95.5% |
+| `dgeqp3` / `zgeqp3` | 1024 | — | 27.5 / 42.6 GF/s | 23.2 / 40.8 GF/s | **118.6%** / **104.6%** |
+| `dgels` / `zgels` / `dgelsy` | 512 / 256 / 512 | — | 28.5 / 32.8 / 19.8 GF/s | 27.7 / 26.6 / 16.3 GF/s | **102.9%** / **123.2%** / **121.4%** |
 | `eig_sym` (`f64`) | 256 | 35.97 ms | 4.086 ms | 34.546 ms | 11.8% |
 | `SVD` (`f64`) | 256 | 173.21 ms | 8.392 ms | 178.446 ms | 4.7% |
 
@@ -186,8 +191,13 @@
   - Реализованы общие адаптеры раскладки/шагов (`src/blas2_layout_inl.h`), portable-ветка (`src/blas2_portable.cpp`) и Highway SIMD ядра (`src/blas2_highway.cpp`): L1-strip-mined 8-колоночный/4-строчный `gemv` (interleaved SIMD для комплексного `c32`/`c64`), двунаправленный 4/2-колоночный `symv`/`hemv`, блочные `kNb=64` `trmv` и `trsv` поверх быстрых `gemv`, векторизованные rank-1/rank-2 и SIMD-сегментные ядра для banded и packed матриц с `NaN`-guard для `beta == 0`, `Unit`-диагонали и мнимой части эрмитовой диагонали.
   - Расширены [`tests/test_linalg.cpp`](tests/test_linalg.cpp) (`test_blas2_stage4_full`), [`tests/verify_reference.py`](tests/verify_reference.py) (**63/63**) и [`benchmarks/bench_vs_openblas.cpp`](benchmarks/bench_vs_openblas.cpp). Все три сборки (`Release`, `NO_EXCEPTIONS_RTTI=ON`, `WITH_HIGHWAY=OFF`) прошли `ctest` **3/3**.
   - В `1T` против OpenBLAS: `sgemv` **90.9%–98.6%**, `dgemv` **94.7%–129.7%**, `dgemv(T)` **101.0%–115.3%**, `zgemv` **93.5%–120.9%**, `zgemv(C)` **108.5%–117.1%**, `dsymv` **88.9%–105.9%**, `zhemv` **126.2%–201.8%**, блочные `dtrmv` **91.2%–148.8%**, `dtrsv` **97.4%–135.7%**, `ztrsv` **80.0%–503.1%**, `dger` **121.6%–153.7%**, `zgerc` **88.9%–117.4%**, `dsyr2` **107.6%–251.8%**, `dgbmv(bw=8)` **97.8%**, `dspmv` **133.8%**, `dtpsv` **106.0%**. Следующий шаг — **Этап 5 (Линейные решатели и треугольные/ленточные факторизации)**.
-- **2026-11-29 (Этап 5 выполнен):**
+- **2026-11-29 (Этап 5 выполнен, коммит `95d2f0a`):**
   - В [`include/keel/linalg/types.h`](include/keel/linalg/types.h), [`include/keel/linalg/blas3.h`](include/keel/linalg/blas3.h) и [`include/keel/linalg/lapack_solve.h`](include/keel/linalg/lapack_solve.h) добавлены `MatrixNorm`, `lu_panel` на `f32, f64, c32, c64` и полный API прямых решателей Этапа 5: `matrix_norm`, `sym_norm`, `herm_norm`, `tri_norm`, `row_permute`, `lu_factor`, `lu_factor_general`, `lu_solve`, `lu_inv`, `lu_rcond`, `equilibrate`, `la_solve`, `matrix_inv`, `cholesky_factor`, `cholesky_upper`, `cholesky_solve`, `cholesky_inv`, `cholesky_rcond`, `cholesky_pivoted`, `ldl_factor`, `ldl_bunch_kaufman` (`_solve`, `_inv`), `sym_bunch_kaufman` (`_solve`, `_inv`), `tri_solve`, `tri_inv`, `tri_rcond`, `tridiag_solve`, `spd_tridiag_solve`, `band_lu_factor`, `band_lu_solve`, `band_cholesky_factor`, `band_cholesky_solve`.
   - Реализация разнесена по модулям [`src/lu.cpp`](src/lu.cpp), [`src/cholesky_ldl.cpp`](src/cholesky_ldl.cpp), [`src/band_tridiag.cpp`](src/band_tridiag.cpp), [`src/solve.cpp`](src/solve.cpp) и [`src/solve_internal.h`](src/solve_internal.h) поверх BLAS3 (`syrk`/`herk`/`trsm`/`gemm`) и `lu_panel`, с оценщиком 1-нормы Хагера–Хайема для `rcond`.
   - Расширены [`tests/test_linalg.cpp`](tests/test_linalg.cpp) (`test_stage5_solvers_full`), [`tests/verify_reference.py`](tests/verify_reference.py) (**80/80 PASS**) и [`benchmarks/bench_vs_openblas.cpp`](benchmarks/bench_vs_openblas.cpp). Все три сборки (`Release`, `NO_EXCEPTIONS_RTTI=ON`, `WITH_HIGHWAY=OFF`) прошли `ctest` **3/3**.
-  - В `1T` против OpenBLAS: `la_solve(LU)` **111.0%–252.0%**, `sgetrf` **97.7%–164.7%**, `dgetrf` **101.1%–194.1%**, `zgetrf` **92.8%–109.0%**, `cholesky_upper` **83.1%–112.3%**, `zpotrf(U)` **99.7%–110.3%**, `spotrf(L)` **60.1%–70.8%**, `dpotrf(L)` **66.3%–80.6%**, `dgetri` **93.4%**, `dpotri(U)` **92.9%**, `dtrtri(U)` **97.7%**, `dsytrf(L)` **122.7%**, `zhetrf(U)` **98.8%**, `dgtsv` **115.1%**, `dptsv` **103.3%**, `dgbtrf(bw=8)` **173.5%**, `dpbtrf(kd=8)` **153.5%**. Следующий шаг — **Этап 6 (QR/LQ/QL/RQ, Bidiagonal/Tridiagonal/Hessenberg и линейный МНК)**.
+  - В `1T` против OpenBLAS: `la_solve(LU)` **111.0%–252.0%**, `sgetrf` **97.7%–164.7%**, `dgetrf` **101.1%–194.1%**, `zgetrf` **92.8%–109.0%**, `cholesky_upper` **83.1%–112.3%**, `zpotrf(U)` **99.7%–110.3%**, `spotrf(L)` **60.1%–70.8%**, `dpotrf(L)` **66.3%–80.6%**, `dgetri` **93.4%**, `dpotri(U)` **92.9%**, `dtrtri(U)` **97.7%**, `dsytrf(L)` **122.7%**, `zhetrf(U)` **98.8%**, `dgtsv` **115.1%**, `dptsv` **103.3%**, `dgbtrf(bw=8)` **173.5%**, `dpbtrf(kd=8)` **153.5%**.
+- **2026-11-29 (Этап 6 выполнен):**
+  - В [`include/keel/linalg/lapack_decomp.h`](include/keel/linalg/lapack_decomp.h) обобщён на `f32, f64, c32, c64` и добавлен полный блочный API Этапа 6: компактный WY (`householder_gen`), `qr_factor` / `qr_generate` / `qr_multiply`, `lq_*`, `ql_*`, `rq_*`, `rz_factor` / `rz_multiply`, блочный `qr_pivoted_factor` (`*geqp3`) / `qr_pivoted`, `qr_householder`, линейный МНК (`lstsq` / `lstsq_pivoted` / `lstsq_svd`), а также обобщённые обновления факторизаций (`qr_update`, `qr_insert_col`, `qr_delete_col`, `qr_insert_row`, `qr_delete_row`, `cholesky_update`, `rref`) и перевод `la_solve(m > n)` на блочный `lstsq`.
+  - Реализация оформлена в [`src/qr_internal.h`](src/qr_internal.h), [`src/qr_lq.cpp`](src/qr_lq.cpp) и [`src/lstsq.cpp`](src/lstsq.cpp) поверх BLAS-3 `gemm`/`trmm` (компактный WY `larft`/`larfb`), с без-вычитательной оценкой малого сингулярного числа в `laic1_step` и кэш-дружественным однопроходным обновлением строки `GEMV` + выборочным пересчётом норм в `qr_pivoted_factor`.
+  - Дополнены [`tests/test_linalg.cpp`](tests/test_linalg.cpp) (`test_stage6_qr_lstsq_full`), [`tests/verify_reference.py`](tests/verify_reference.py) (**98/98 PASS**) и [`benchmarks/bench_vs_openblas.cpp`](benchmarks/bench_vs_openblas.cpp). Все три сборки (`Release`, `NO_EXCEPTIONS_RTTI=ON`, `WITH_HIGHWAY=OFF`) прошли `ctest` **3/3**.
+  - В `1T` против OpenBLAS на `N=1024`: `sgeqrf` **127.4%** (`85.0 GF/s`), `dgeqrf` **121.8%** (`43.4 GF/s`), `zgeqrf` **98.6%** (`51.8 GF/s`), `dorgqr` **114.5%**, `zungqr` **113.1%**, `dormqr(L,T)` **134.9%**, `dgelqf` **99.4%**, `zgelqf` **95.5%**, `dgeqp3` **118.6%**, `zgeqp3` **104.6%**, а также `qr_householder(256)` **122.7%** (`1.447 ms` против `11.25 ms` baseline), `dgels(512)` **102.9%**, `zgels(256)` **123.2%** и `dgelsy(512)` **121.4%**. Следующий шаг — **Этап 7 (Спектральные разложения, Divide-and-Conquer SVD/Eig, AED Schur/QZ и матричные функции)**.

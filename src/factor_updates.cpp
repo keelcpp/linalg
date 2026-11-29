@@ -5,46 +5,34 @@
 #include "keel/linalg.h"
 #include "keel/math.h"
 #include "linalg_internal.h"
+#include "solve_internal.h"
 
 namespace keel::linalg {
 
 namespace {
 
-// Compute Givens rotation (c, s) that zeros y in [x; y] -> [r; 0].
-inline void givens(f64 x, f64 y, f64& c, f64& s, f64& r) noexcept {
-    if (y == 0.0) {
-        c = (x >= 0.0) ? 1.0 : -1.0;
-        s = 0.0;
-        r = keel::abs(x);
-        return;
-    }
-    if (x == 0.0) {
-        c = 0.0;
-        s = (y >= 0.0) ? 1.0 : -1.0;
-        r = keel::abs(y);
-        return;
-    }
-    r = keel::hypot(x, y);
-    c = x / r;
-    s = y / r;
+using solve_detail::abs_mod;
+using solve_detail::conj_val;
+using solve_detail::kIsComplex;
+using solve_detail::one_val;
+using solve_detail::real_part;
+using solve_detail::zero_val;
+
+template <typename T>
+inline void givens_rot(T& a, T b, RealOf<T>& c, T& s) noexcept {
+    rotg(a, b, c, s);
 }
 
-inline void apply_givens_rows(f64* M, usize ld, usize ncols, usize i, usize j, f64 c, f64 s) noexcept {
-    for (usize k = 0; k < ncols; ++k) {
-        const f64 a = M[i + k * ld];
-        const f64 b = M[j + k * ld];
-        M[i + k * ld] = c * a + s * b;
-        M[j + k * ld] = -s * a + c * b;
-    }
+template <typename T>
+inline void apply_rot_rows(T* M, usize ld, usize ncols, usize i, usize j, RealOf<T> c, const T& s) noexcept {
+    if (ncols == 0) return;
+    rot(ncols, M + i, as<isize>(ld), M + j, as<isize>(ld), c, s);
 }
 
-inline void apply_givens_cols(f64* M, usize ld, usize nrows, usize i, usize j, f64 c, f64 s) noexcept {
-    for (usize k = 0; k < nrows; ++k) {
-        const f64 a = M[k + i * ld];
-        const f64 b = M[k + j * ld];
-        M[k + i * ld] = c * a + s * b;
-        M[k + j * ld] = -s * a + c * b;
-    }
+template <typename T>
+inline void apply_rot_cols(T* M, usize ld, usize nrows, usize i, usize j, RealOf<T> c, const T& s) noexcept {
+    if (nrows == 0) return;
+    rot(nrows, M + i * ld, M + j * ld, c, conj_val(s));
 }
 
 template <typename T>
@@ -187,119 +175,108 @@ void balance_matrix_impl(T* B, usize n, bool permute, f64* scale, usize* perm, u
 // QR Updates (Daniel-Gragg-Kaufman-Stewart)
 // ============================================================================
 
-void qr_update(f64* Q, f64* R, usize m, usize n, const f64* u, const f64* v, Allocator* alloc) noexcept {
+template <typename T>
+void qr_update_impl(T* Q, T* R_mat, usize m, usize n, const T* u, const T* v, Allocator* alloc) noexcept {
+    using R = RealOf<T>;
     if (m == 0) return;
 
     ArenaTemp scratch = get_scratch(alloc);
-    Array<f64> w(m, 0.0, scratch.allocator());
+    Array<T> w(m, zero_val<T>(), scratch.allocator());
 
-    // w = Q^T * u
-    for (usize i = 0; i < m; ++i) {
-        f64 s = 0.0;
-        for (usize k = 0; k < m; ++k) s += Q[k + i * m] * u[k];
-        w[i] = s;
-    }
+    gemv(MatrixTranspose::ConjTrans, m, m, one_val<T>(), Q, m, u, 1, zero_val<T>(), w.data(), 1);
 
-    // Reduce w to [r; 0; ...; 0] via chained Givens rotations from bottom up.
     for (usize i = m - 1; i > 0; --i) {
-        f64 c = 0.0;
-        f64 s = 0.0;
-        f64 r = 0.0;
-        givens(w[i - 1], w[i], c, s, r);
-        w[i - 1] = r;
-        w[i] = 0.0;
-        apply_givens_rows(R, m, n, i - 1, i, c, s);
-        apply_givens_cols(Q, m, m, i - 1, i, c, s);
+        R c = R(0);
+        T s = zero_val<T>();
+        givens_rot(w[i - 1], w[i], c, s);
+        w[i] = zero_val<T>();
+        apply_rot_rows(R_mat, m, n, i - 1, i, c, s);
+        apply_rot_cols(Q, m, m, i - 1, i, c, s);
     }
 
-    const f64 w0 = w[0];
+    const T w0 = w[0];
     for (usize j = 0; j < n; ++j) {
-        R[0 + j * m] += w0 * v[j];
+        R_mat[0 + j * m] += w0 * conj_val(v[j]);
     }
 
-    // Restore upper triangular form by chasing subdiagonal bulge top-down.
     const usize kmax = linalg_detail::linalg_min(m - 1, n);
     for (usize i = 0; i < kmax; ++i) {
-        f64 c = 0.0;
-        f64 s = 0.0;
-        f64 r = 0.0;
-        givens(R[i + i * m], R[i + 1 + i * m], c, s, r);
-        R[i + i * m] = r;
-        R[i + 1 + i * m] = 0.0;
+        R c = R(0);
+        T s = zero_val<T>();
+        givens_rot(R_mat[i + i * m], R_mat[i + 1 + i * m], c, s);
+        R_mat[i + 1 + i * m] = zero_val<T>();
         if (i + 1 < n) {
-            apply_givens_rows(R + (i + 1) * m, m, n - i - 1, i, i + 1, c, s);
+            apply_rot_rows(R_mat + (i + 1) * m, m, n - i - 1, i, i + 1, c, s);
         }
-        apply_givens_cols(Q, m, m, i, i + 1, c, s);
+        apply_rot_cols(Q, m, m, i, i + 1, c, s);
     }
 }
 
-void qr_insert_col(const f64* Q_in, const f64* R_in, usize m, usize n, usize col, const f64* x, f64* Q_out, f64* R_out,
-                   Allocator* alloc) noexcept {
+template <typename T>
+void qr_insert_col_impl(const T* Q_in, const T* R_in, usize m, usize n, usize col, const T* x, T* Q_out, T* R_out,
+                        Allocator* alloc) noexcept {
+    using R = RealOf<T>;
     if (m == 0) return;
 
     ArenaTemp scratch = get_scratch(alloc);
-    Array<f64> y(m, 0.0, scratch.allocator());
+    Array<T> y(m, zero_val<T>(), scratch.allocator());
 
-    for (usize i = 0; i < m; ++i) {
-        f64 s = 0.0;
-        for (usize r = 0; r < m; ++r) s += Q_in[r + i * m] * x[r];
-        y[i] = s;
-    }
+    gemv(MatrixTranspose::ConjTrans, m, m, one_val<T>(), Q_in, m, x, 1, zero_val<T>(), y.data(), 1);
 
     for (usize j = 0; j < col; ++j) {
-        keel::mem_copy(R_out + j * m, R_in + j * m, m * sizeof(f64));
+        keel::mem_copy(R_out + j * m, R_in + j * m, m * sizeof(T));
     }
-    keel::mem_copy(R_out + col * m, y.data(), m * sizeof(f64));
+    keel::mem_copy(R_out + col * m, y.data(), m * sizeof(T));
     for (usize j = col; j < n; ++j) {
-        keel::mem_copy(R_out + (j + 1) * m, R_in + j * m, m * sizeof(f64));
+        keel::mem_copy(R_out + (j + 1) * m, R_in + j * m, m * sizeof(T));
     }
-    keel::mem_copy(Q_out, Q_in, m * m * sizeof(f64));
+    keel::mem_copy(Q_out, Q_in, m * m * sizeof(T));
 
     for (usize i = m - 1; i > col; --i) {
-        f64 c = 0.0;
-        f64 s = 0.0;
-        f64 r = 0.0;
-        givens(R_out[(i - 1) + col * m], R_out[i + col * m], c, s, r);
-        R_out[(i - 1) + col * m] = r;
-        R_out[i + col * m] = 0.0;
+        R c = R(0);
+        T s = zero_val<T>();
+        givens_rot(R_out[(i - 1) + col * m], R_out[i + col * m], c, s);
+        R_out[i + col * m] = zero_val<T>();
         if (col + 1 <= n) {
-            apply_givens_rows(R_out + (col + 1) * m, m, n - col, i - 1, i, c, s);
+            apply_rot_rows(R_out + (col + 1) * m, m, n - col, i - 1, i, c, s);
         }
-        apply_givens_cols(Q_out, m, m, i - 1, i, c, s);
+        apply_rot_cols(Q_out, m, m, i - 1, i, c, s);
     }
 }
 
-void qr_delete_col(const f64* Q_in, const f64* R_in, usize m, usize n, usize col, f64* Q_out, f64* R_out) noexcept {
+template <typename T>
+void qr_delete_col_impl(const T* Q_in, const T* R_in, usize m, usize n, usize col, T* Q_out, T* R_out) noexcept {
+    using R = RealOf<T>;
     if (m == 0 || n == 0) return;
 
     for (usize j = 0; j < col; ++j) {
-        keel::mem_copy(R_out + j * m, R_in + j * m, m * sizeof(f64));
+        keel::mem_copy(R_out + j * m, R_in + j * m, m * sizeof(T));
     }
     for (usize j = col + 1; j < n; ++j) {
-        keel::mem_copy(R_out + (j - 1) * m, R_in + j * m, m * sizeof(f64));
+        keel::mem_copy(R_out + (j - 1) * m, R_in + j * m, m * sizeof(T));
     }
-    keel::mem_copy(Q_out, Q_in, m * m * sizeof(f64));
+    keel::mem_copy(Q_out, Q_in, m * m * sizeof(T));
 
     const usize lim = linalg_detail::linalg_min(m - 1, n - 1);
     for (usize i = col; i < lim; ++i) {
-        f64 c = 0.0;
-        f64 s = 0.0;
-        f64 r = 0.0;
-        givens(R_out[i + i * m], R_out[i + 1 + i * m], c, s, r);
-        R_out[i + i * m] = r;
-        R_out[i + 1 + i * m] = 0.0;
+        R c = R(0);
+        T s = zero_val<T>();
+        givens_rot(R_out[i + i * m], R_out[i + 1 + i * m], c, s);
+        R_out[i + 1 + i * m] = zero_val<T>();
         if (i + 1 < n - 1) {
-            apply_givens_rows(R_out + (i + 1) * m, m, (n - 1) - (i + 1), i, i + 1, c, s);
+            apply_rot_rows(R_out + (i + 1) * m, m, (n - 1) - (i + 1), i, i + 1, c, s);
         }
-        apply_givens_cols(Q_out, m, m, i, i + 1, c, s);
+        apply_rot_cols(Q_out, m, m, i, i + 1, c, s);
     }
 }
 
-void qr_insert_row(const f64* Q_in, const f64* R_in, usize m, usize n, usize row, const f64* x, f64* Q_out,
-                   f64* R_out) noexcept {
+template <typename T>
+void qr_insert_row_impl(const T* Q_in, const T* R_in, usize m, usize n, usize row, const T* x, T* Q_out,
+                        T* R_out) noexcept {
+    using R = RealOf<T>;
     const usize m1 = m + 1;
-    for (usize i = 0; i < m1 * m1; ++i) Q_out[i] = 0.0;
-    Q_out[row + 0 * m1] = 1.0;
+    for (usize i = 0; i < m1 * m1; ++i) Q_out[i] = zero_val<T>();
+    Q_out[row + 0 * m1] = one_val<T>();
 
     for (usize c = 0; c < m; ++c) {
         for (usize r = 0; r < row; ++r) {
@@ -319,43 +296,41 @@ void qr_insert_row(const f64* Q_in, const f64* R_in, usize m, usize n, usize row
 
     const usize lim = linalg_detail::linalg_min(m, n);
     for (usize i = 0; i < lim; ++i) {
-        f64 c = 0.0;
-        f64 s = 0.0;
-        f64 r = 0.0;
-        givens(R_out[i + i * m1], R_out[(i + 1) + i * m1], c, s, r);
-        R_out[i + i * m1] = r;
-        R_out[(i + 1) + i * m1] = 0.0;
+        R c = R(0);
+        T s = zero_val<T>();
+        givens_rot(R_out[i + i * m1], R_out[(i + 1) + i * m1], c, s);
+        R_out[(i + 1) + i * m1] = zero_val<T>();
         if (i + 1 < n) {
-            apply_givens_rows(R_out + (i + 1) * m1, m1, n - (i + 1), i, i + 1, c, s);
+            apply_rot_rows(R_out + (i + 1) * m1, m1, n - (i + 1), i, i + 1, c, s);
         }
-        apply_givens_cols(Q_out, m1, m1, i, i + 1, c, s);
+        apply_rot_cols(Q_out, m1, m1, i, i + 1, c, s);
     }
 }
 
-void qr_delete_row(const f64* Q_in, const f64* R_in, usize m, usize n, usize row, f64* Q_out, f64* R_out,
-                   Allocator* alloc) noexcept {
+template <typename T>
+void qr_delete_row_impl(const T* Q_in, const T* R_in, usize m, usize n, usize row, T* Q_out, T* R_out,
+                        Allocator* alloc) noexcept {
+    using R = RealOf<T>;
     if (m == 0) return;
 
     ArenaTemp scratch = get_scratch(alloc);
-    Array<f64> Qd(m * m, 0.0, scratch.allocator());
-    Array<f64> Rd(m * n, 0.0, scratch.allocator());
-    keel::mem_copy(Qd.data(), Q_in, m * m * sizeof(f64));
+    Array<T> Qd(m * m, zero_val<T>(), scratch.allocator());
+    Array<T> Rd(m * n, zero_val<T>(), scratch.allocator());
+    keel::mem_copy(Qd.data(), Q_in, m * m * sizeof(T));
     if (n > 0) {
-        keel::mem_copy(Rd.data(), R_in, m * n * sizeof(f64));
+        keel::mem_copy(Rd.data(), R_in, m * n * sizeof(T));
     }
 
-    Array<f64> q(m, 0.0, scratch.allocator());
-    for (usize j = 0; j < m; ++j) q[j] = Qd[row + j * m];
+    Array<T> q(m, zero_val<T>(), scratch.allocator());
+    for (usize j = 0; j < m; ++j) q[j] = conj_val(Qd[row + j * m]);
 
     for (usize i = m - 1; i > 0; --i) {
-        f64 c = 0.0;
-        f64 s = 0.0;
-        f64 r = 0.0;
-        givens(q[i - 1], q[i], c, s, r);
-        q[i - 1] = r;
-        q[i] = 0.0;
-        apply_givens_rows(Rd.data(), m, n, i - 1, i, c, s);
-        apply_givens_cols(Qd.data(), m, m, i - 1, i, c, s);
+        R c = R(0);
+        T s = zero_val<T>();
+        givens_rot(q[i - 1], q[i], c, s);
+        q[i] = zero_val<T>();
+        apply_rot_rows(Rd.data(), m, n, i - 1, i, c, s);
+        apply_rot_cols(Qd.data(), m, m, i - 1, i, c, s);
     }
 
     const usize m1 = m - 1;
@@ -374,76 +349,118 @@ void qr_delete_row(const f64* Q_in, const f64* R_in, usize m, usize n, usize row
     }
 }
 
-// ============================================================================
-// Rank-1 Cholesky Update / Downdate (LINPACK dchud / dchdd)
-// ============================================================================
-
-bool cholesky_update(f64* R, usize n, const f64* x, bool downdate, Allocator* alloc) noexcept {
+template <typename T>
+bool cholesky_update_impl(T* R_mat, usize n, const T* x, bool downdate, Allocator* alloc) noexcept {
+    using R = RealOf<T>;
     if (n == 0) return true;
 
     ArenaTemp scratch = get_scratch(alloc);
 
     if (!downdate) {
-        Array<f64> xb(n, 0.0, scratch.allocator());
-        keel::mem_copy(xb.data(), x, n * sizeof(f64));
+        Array<T> xb(n, zero_val<T>(), scratch.allocator());
+        for (usize j = 0; j < n; ++j) xb[j] = conj_val(x[j]);
 
         for (usize k = 0; k < n; ++k) {
-            const f64 rkk = R[k + k * n];
-            const f64 xk = xb[k];
-            const f64 r = keel::hypot(rkk, xk);
-            if (r == 0.0) continue;
-            const f64 c = rkk / r;
-            const f64 s = xk / r;
-            R[k + k * n] = r;
-            for (usize j = k + 1; j < n; ++j) {
-                const f64 rkj = R[k + j * n];
-                R[k + j * n] = c * rkj + s * xb[j];
-                xb[j] = c * xb[j] - s * rkj;
+            R c = R(0);
+            T s = zero_val<T>();
+            givens_rot(R_mat[k + k * n], xb[k], c, s);
+            if (k + 1 < n) {
+                rot(n - k - 1, R_mat + k + (k + 1) * n, as<isize>(n), xb.data() + k + 1, 1, c, s);
+            }
+            if constexpr (kIsComplex<T>) {
+                const R r_abs = abs_mod(R_mat[k + k * n]);
+                if (r_abs > R(0)) {
+                    const T ph = conj_val(R_mat[k + k * n]) / r_abs;
+                    R_mat[k + k * n] = T(r_abs, R(0));
+                    for (usize j = k + 1; j < n; ++j) R_mat[k + j * n] *= ph;
+                } else {
+                    R_mat[k + k * n] = zero_val<T>();
+                }
             }
         }
         return true;
     }
 
-    // Zero strict lower triangle of R.
     for (usize j = 0; j < n; ++j) {
         for (usize i = j + 1; i < n; ++i) {
-            R[i + j * n] = 0.0;
+            R_mat[i + j * n] = zero_val<T>();
         }
     }
 
-    Array<f64> p(n, 0.0, scratch.allocator());
-    f64 norm_sq = 0.0;
+    Array<T> p(n, zero_val<T>(), scratch.allocator());
+    R norm_sq = R(0);
     for (usize k = 0; k < n; ++k) {
-        const f64 rkk = R[k + k * n];
-        if (!(rkk > 0.0) || !keel::is_finite(rkk)) return false;
-        f64 sum = x[k];
-        for (usize i = 0; i < k; ++i) sum -= R[i + k * n] * p[i];
-        if (!keel::is_finite(sum)) return false;
-        const f64 pk = sum / rkk;
+        const T rkk_conj = conj_val(R_mat[k + k * n]);
+        const R rkk_abs = abs_mod(rkk_conj);
+        if (!(rkk_abs > R(0)) || !keel::is_finite(rkk_abs)) return false;
+        T sum = x[k];
+        for (usize i = 0; i < k; ++i) sum -= conj_val(R_mat[i + k * n]) * p[i];
+        if (!keel::is_finite(abs_mod(sum))) return false;
+        const T pk = sum / rkk_conj;
         p[k] = pk;
-        norm_sq += pk * pk;
+        norm_sq += real_part(conj_val(pk) * pk);
     }
 
-    const f64 one_minus = 1.0 - norm_sq;
-    if (!(one_minus > 0.0)) return false;
+    const R one_minus = R(1) - norm_sq;
+    if (!(one_minus > R(0))) return false;
 
-    f64 alpha = keel::sqrt(one_minus);
-    Array<f64> z(n, 0.0, scratch.allocator());
+    R alpha = keel::sqrt(one_minus);
+    Array<T> z(n, zero_val<T>(), scratch.allocator());
     for (usize idx = n; idx > 0; --idx) {
         const usize k = idx - 1;
-        const f64 scale = keel::hypot(alpha, p[k]);
-        const f64 c = alpha / scale;
-        const f64 s = p[k] / scale;
+        const R p_abs = abs_mod(p[k]);
+        const R scale = keel::hypot(alpha, p_abs);
+        const R c = alpha / scale;
+        const T s = p[k] / scale;
+        const T s_conj = conj_val(s);
         alpha = scale;
         for (usize j = k; j < n; ++j) {
-            const f64 rkj = R[k + j * n];
-            R[k + j * n] = c * rkj - s * z[j];
-            z[j] = s * rkj + c * z[j];
+            const T rkj = R_mat[k + j * n];
+            R_mat[k + j * n] = c * rkj - s * z[j];
+            z[j] = s_conj * rkj + c * z[j];
         }
-        if (!(R[k + k * n] > 0.0)) return false;
+        if constexpr (kIsComplex<T>) {
+            const R d_abs = abs_mod(R_mat[k + k * n]);
+            if (!(d_abs > R(0))) return false;
+            const T ph = conj_val(R_mat[k + k * n]) / d_abs;
+            R_mat[k + k * n] = T(d_abs, R(0));
+            for (usize j = k + 1; j < n; ++j) R_mat[k + j * n] *= ph;
+        } else {
+            if (!(R_mat[k + k * n] > R(0))) return false;
+        }
     }
     return true;
 }
+
+#define KEEL_LINALG_DEFINE_UPDATES(T)                                                                                  \
+    void qr_update(T* Q, T* R_mat, usize m, usize n, const T* u, const T* v, Allocator* alloc) noexcept {              \
+        qr_update_impl(Q, R_mat, m, n, u, v, alloc);                                                                   \
+    }                                                                                                                  \
+    void qr_insert_col(const T* Q_in, const T* R_in, usize m, usize n, usize col, const T* x, T* Q_out, T* R_out,      \
+                       Allocator* alloc) noexcept {                                                                    \
+        qr_insert_col_impl(Q_in, R_in, m, n, col, x, Q_out, R_out, alloc);                                             \
+    }                                                                                                                  \
+    void qr_delete_col(const T* Q_in, const T* R_in, usize m, usize n, usize col, T* Q_out, T* R_out) noexcept {       \
+        qr_delete_col_impl(Q_in, R_in, m, n, col, Q_out, R_out);                                                       \
+    }                                                                                                                  \
+    void qr_insert_row(const T* Q_in, const T* R_in, usize m, usize n, usize row, const T* x, T* Q_out,                \
+                       T* R_out) noexcept {                                                                            \
+        qr_insert_row_impl(Q_in, R_in, m, n, row, x, Q_out, R_out);                                                    \
+    }                                                                                                                  \
+    void qr_delete_row(const T* Q_in, const T* R_in, usize m, usize n, usize row, T* Q_out, T* R_out,                  \
+                       Allocator* alloc) noexcept {                                                                    \
+        qr_delete_row_impl(Q_in, R_in, m, n, row, Q_out, R_out, alloc);                                                \
+    }                                                                                                                  \
+    bool cholesky_update(T* R_mat, usize n, const T* x, bool downdate, Allocator* alloc) noexcept {                    \
+        return cholesky_update_impl(R_mat, n, x, downdate, alloc);                                                     \
+    }
+
+KEEL_LINALG_DEFINE_UPDATES(f32)
+KEEL_LINALG_DEFINE_UPDATES(f64)
+KEEL_LINALG_DEFINE_UPDATES(c32)
+KEEL_LINALG_DEFINE_UPDATES(c64)
+
+#undef KEEL_LINALG_DEFINE_UPDATES
 
 // ============================================================================
 // Parlett-Reinsch Matrix Balancing

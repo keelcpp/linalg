@@ -261,71 +261,6 @@ RealOf<T> tri_norm_impl(MatrixNorm norm, MatrixUplo uplo, MatrixDiag diag, usize
 }
 
 // ============================================================================
-// Householder QR Solve for Tall Systems (m >= n) across all 4 types
-// ============================================================================
-
-template <typename T>
-bool qr_solve_house(T* A, usize m, usize n, T* B, usize nrhs, T* X, Allocator* mr) noexcept {
-    using R = RealOf<T>;
-    Array<T> v(m, mr);
-
-    for (usize k = 0; k < n; ++k) {
-        R norm_sq = R(0);
-        for (usize i = k; i < m; ++i) norm_sq += abs_sq(A[i + k * m]);
-        if (norm_sq == R(0)) return false;
-
-        const T xk = A[k + k * m];
-        const R norm = keel::sqrt(norm_sq);
-
-        T alpha;
-        if constexpr (kIsComplex<T>) {
-            const R ax = keel::abs(xk);
-            const T phase = (ax > R(0)) ? (xk / ax) : one_val<T>();
-            alpha = -phase * norm;
-        } else {
-            alpha = (xk >= R(0)) ? -norm : norm;
-        }
-
-        v[k] = xk - alpha;
-        for (usize i = k + 1; i < m; ++i) v[i] = A[i + k * m];
-
-        R v_norm_sq = abs_sq(v[k]);
-        for (usize i = k + 1; i < m; ++i) v_norm_sq += abs_sq(v[i]);
-        if (v_norm_sq == R(0)) {
-            A[k + k * m] = alpha;
-            continue;
-        }
-        const R tau = R(2) / v_norm_sq;
-
-        for (usize j = k + 1; j < n; ++j) {
-            T dot_v = zero_val<T>();
-            for (usize i = k; i < m; ++i) dot_v += conj_val(v[i]) * A[i + j * m];
-            const T s = T(tau) * dot_v;
-            for (usize i = k; i < m; ++i) A[i + j * m] -= s * v[i];
-        }
-        for (usize j = 0; j < nrhs; ++j) {
-            T dot_v = zero_val<T>();
-            for (usize i = k; i < m; ++i) dot_v += conj_val(v[i]) * B[i + j * m];
-            const T s = T(tau) * dot_v;
-            for (usize i = k; i < m; ++i) B[i + j * m] -= s * v[i];
-        }
-
-        A[k + k * m] = alpha;
-    }
-
-    for (usize j = 0; j < nrhs; ++j) {
-        for (usize i = n; i-- > 0;) {
-            T s = B[i + j * m];
-            for (usize k = i + 1; k < n; ++k) s -= A[i + k * m] * X[k + j * n];
-            const T r_ii = A[i + i * m];
-            if (is_zero_val(r_ii)) return false;
-            X[i + j * n] = s / r_ii;
-        }
-    }
-    return true;
-}
-
-// ============================================================================
 // Tiny & Small LU Solvers (4 types)
 // ============================================================================
 
@@ -574,11 +509,7 @@ bool la_solve_impl(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, A
         return lu_solve(MatrixTranspose::NoTrans, n, nrhs, A_lu.data(), n, piv.data(), X, n);
     }
 
-    Array<T> A_qr(m * n, arena.allocator());
-    Array<T> B_qr(m * nrhs, arena.allocator());
-    keel::mem_copy(A_qr.data(), A, m * n * sizeof(T));
-    keel::mem_copy(B_qr.data(), B, m * nrhs * sizeof(T));
-    return qr_solve_house(A_qr.data(), m, n, B_qr.data(), nrhs, X, arena.allocator());
+    return lstsq(A, m, n, B, nrhs, X, arena.allocator());
 }
 
 template <typename T>

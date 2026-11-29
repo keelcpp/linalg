@@ -145,8 +145,31 @@ struct OpenBlasApi {
                    usize uplo_len) = nullptr;
     void (*dgeqrf)(const i32* m, const i32* n, f64* a, const i32* lda, f64* tau, f64* work, const i32* lwork,
                    i32* info) = nullptr;
+    void (*sgeqrf)(const i32* m, const i32* n, f32* a, const i32* lda, f32* tau, f32* work, const i32* lwork,
+                   i32* info) = nullptr;
+    void (*zgeqrf)(const i32* m, const i32* n, void* a, const i32* lda, void* tau, void* work, const i32* lwork,
+                   i32* info) = nullptr;
     void (*dorgqr)(const i32* m, const i32* n, const i32* k, f64* a, const i32* lda, const f64* tau, f64* work,
                    const i32* lwork, i32* info) = nullptr;
+    void (*zungqr)(const i32* m, const i32* n, const i32* k, void* a, const i32* lda, const void* tau, void* work,
+                   const i32* lwork, i32* info) = nullptr;
+    void (*dormqr)(const char* side, const char* trans, const i32* m, const i32* n, const i32* k, const f64* a,
+                   const i32* lda, const f64* tau, f64* c, const i32* ldc, f64* work, const i32* lwork, i32* info,
+                   usize side_len, usize trans_len) = nullptr;
+    void (*dgelqf)(const i32* m, const i32* n, f64* a, const i32* lda, f64* tau, f64* work, const i32* lwork,
+                   i32* info) = nullptr;
+    void (*zgelqf)(const i32* m, const i32* n, void* a, const i32* lda, void* tau, void* work, const i32* lwork,
+                   i32* info) = nullptr;
+    void (*dgeqp3)(const i32* m, const i32* n, f64* a, const i32* lda, i32* jpvt, f64* tau, f64* work,
+                   const i32* lwork, i32* info) = nullptr;
+    void (*zgeqp3)(const i32* m, const i32* n, void* a, const i32* lda, i32* jpvt, void* tau, void* work,
+                   const i32* lwork, f64* rwork, i32* info) = nullptr;
+    void (*dgels)(const char* trans, const i32* m, const i32* n, const i32* nrhs, f64* a, const i32* lda, f64* b,
+                  const i32* ldb, f64* work, const i32* lwork, i32* info, usize trans_len) = nullptr;
+    void (*zgels)(const char* trans, const i32* m, const i32* n, const i32* nrhs, void* a, const i32* lda, void* b,
+                  const i32* ldb, void* work, const i32* lwork, i32* info, usize trans_len) = nullptr;
+    void (*dgelsy)(const i32* m, const i32* n, const i32* nrhs, f64* a, const i32* lda, f64* b, const i32* ldb,
+                   i32* jpvt, const f64* rcond, i32* rank, f64* work, const i32* lwork, i32* info) = nullptr;
     void (*dsyevd)(const char* jobz, const char* uplo, const i32* n, f64* a, const i32* lda, f64* w, f64* work,
                    const i32* lwork, i32* iwork, const i32* liwork, i32* info, usize jobz_len,
                    usize uplo_len) = nullptr;
@@ -299,8 +322,19 @@ bool try_load_openblas(OpenBlasApi& api, StringRef explicit_path, u32 threads) {
         api.dptsv = resolve_sym<decltype(api.dptsv)>(api.lib, "dptsv_");
         api.dgbtrf = resolve_sym<decltype(api.dgbtrf)>(api.lib, "dgbtrf_");
         api.dpbtrf = resolve_sym<decltype(api.dpbtrf)>(api.lib, "dpbtrf_");
+        api.sgeqrf = resolve_sym<decltype(api.sgeqrf)>(api.lib, "sgeqrf_");
         api.dgeqrf = resolve_sym<decltype(api.dgeqrf)>(api.lib, "dgeqrf_");
+        api.zgeqrf = resolve_sym<decltype(api.zgeqrf)>(api.lib, "zgeqrf_");
         api.dorgqr = resolve_sym<decltype(api.dorgqr)>(api.lib, "dorgqr_");
+        api.zungqr = resolve_sym<decltype(api.zungqr)>(api.lib, "zungqr_");
+        api.dormqr = resolve_sym<decltype(api.dormqr)>(api.lib, "dormqr_");
+        api.dgelqf = resolve_sym<decltype(api.dgelqf)>(api.lib, "dgelqf_");
+        api.zgelqf = resolve_sym<decltype(api.zgelqf)>(api.lib, "zgelqf_");
+        api.dgeqp3 = resolve_sym<decltype(api.dgeqp3)>(api.lib, "dgeqp3_");
+        api.zgeqp3 = resolve_sym<decltype(api.zgeqp3)>(api.lib, "zgeqp3_");
+        api.dgels = resolve_sym<decltype(api.dgels)>(api.lib, "dgels_");
+        api.zgels = resolve_sym<decltype(api.zgels)>(api.lib, "zgels_");
+        api.dgelsy = resolve_sym<decltype(api.dgelsy)>(api.lib, "dgelsy_");
         api.dsyevd = resolve_sym<decltype(api.dsyevd)>(api.lib, "dsyevd_");
         api.dgesdd = resolve_sym<decltype(api.dgesdd)>(api.lib, "dgesdd_");
 
@@ -2322,8 +2356,10 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 if (d > err_qr) err_qr = d;
             }
         }
-        print_row("qr_householder", n, kt_qr * 1e3, 0.0, ob.dgeqrf != nullptr && ob.dorgqr != nullptr, ot_qr * 1e3,
-                  0.0, err_qr);
+        const f64 qr_flops = (8.0 / 3.0) * as<f64>(n) * as<f64>(n) * as<f64>(n);
+        print_row("qr_householder", n, kt_qr * 1e3, qr_flops / kt_qr * 1e-9,
+                  ob.dgeqrf != nullptr && ob.dorgqr != nullptr, ot_qr * 1e3,
+                  (ot_qr > 0.0) ? qr_flops / ot_qr * 1e-9 : 0.0, err_qr);
 
         // eig_sym
         Array<f64> V_k(n * n), D_k(n), A_eig(n * n), D_ob(n);
@@ -2382,6 +2418,465 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             err_svd = max_abs_diff_f64(S_k.data(), S_ob.data(), n);
         }
         print_row("svd_full", n, kt_svd * 1e3, 0.0, ob.dgesdd != nullptr, ot_svd * 1e3, 0.0, err_svd);
+    }
+
+    // Stage 6: sgeqrf / dgeqrf / zgeqrf across {64, 256, 512, 1024} + dorgqr/zungqr/dormqr/gelqf/geqp3/gels/gelsy
+    const usize qr_sizes[] = {64, 256, 512, 1024};
+    const usize qr_count = quick ? 3 : 4;
+    for (usize si = 0; si < qr_count; ++si) {
+        const usize n = qr_sizes[si];
+        const u32 reps = (n <= 64) ? 200u : (n <= 256) ? 20u : (n <= 512) ? 6u : 2u;
+        const i32 ni = as<i32>(n);
+        const f64 dn = as<f64>(n);
+
+        // sgeqrf
+        {
+            Array<f32> A(n * n), Ak(n * n), Ao(n * n), tau_k(n), tau_o(n);
+            Array<f64> Ad(n * n);
+            fill_rand_f64(Ad.data(), n * n, 120 + si);
+            for (usize i = 0; i < n * n; ++i) A[i] = as<f32>(Ad[i]);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(f32));
+                    keel::linalg::qr_factor(n, n, Ak.data(), n, tau_k.data());
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.sgeqrf) {
+                i32 info = 0, q_lw = -1;
+                f32 wopt = 0.0f;
+                ob.sgeqrf(&ni, &ni, Ao.data(), &ni, tau_o.data(), &wopt, &q_lw, &info);
+                Array<f32> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                const i32 lw = as<i32>(work.size());
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(f32));
+                        ob.sgeqrf(&ni, &ni, Ao.data(), &ni, tau_o.data(), work.data(), &lw, &info);
+                    },
+                    reps);
+                for (usize i = 0; i < n; ++i) {
+                    const f64 d = keel::abs(as<f64>(Ak[i + i * n] - Ao[i + i * n]));
+                    if (d > err) err = d;
+                }
+            }
+            const f64 flops = (4.0 / 3.0) * dn * dn * dn;
+            print_row("sgeqrf", n, kt * 1e3, flops / kt * 1e-9, ob.sgeqrf != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        // dgeqrf
+        {
+            Array<f64> A(n * n), Ak(n * n), Ao(n * n), tau_k(n), tau_o(n);
+            fill_rand_f64(A.data(), n * n, 121 + si);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
+                    keel::linalg::qr_factor(n, n, Ak.data(), n, tau_k.data());
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.dgeqrf) {
+                i32 info = 0, q_lw = -1;
+                f64 wopt = 0.0;
+                ob.dgeqrf(&ni, &ni, Ao.data(), &ni, tau_o.data(), &wopt, &q_lw, &info);
+                Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                const i32 lw = as<i32>(work.size());
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                        ob.dgeqrf(&ni, &ni, Ao.data(), &ni, tau_o.data(), work.data(), &lw, &info);
+                    },
+                    reps);
+                err = max_abs_diff_f64(Ak.data(), Ao.data(), n * n);
+            }
+            const f64 flops = (4.0 / 3.0) * dn * dn * dn;
+            print_row("dgeqrf", n, kt * 1e3, flops / kt * 1e-9, ob.dgeqrf != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        // zgeqrf
+        {
+            Array<c64> A(n * n), Ak(n * n), Ao(n * n), tau_k(n), tau_o(n);
+            fill_cmat(A.data(), n, 122 + si);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
+                    keel::linalg::qr_factor(n, n, Ak.data(), n, tau_k.data());
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.zgeqrf) {
+                i32 info = 0, q_lw = -1;
+                c64 wopt(0.0, 0.0);
+                ob.zgeqrf(&ni, &ni, Ao.data(), &ni, tau_o.data(), &wopt, &q_lw, &info);
+                Array<c64> work(as<usize>(wopt.real()) > 0 ? as<usize>(wopt.real()) : n * 64);
+                const i32 lw = as<i32>(work.size());
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(c64));
+                        ob.zgeqrf(&ni, &ni, Ao.data(), &ni, tau_o.data(), work.data(), &lw, &info);
+                    },
+                    reps);
+                err = max_abs_diff_c64(Ak.data(), Ao.data(), n * n);
+            }
+            const f64 flops = (16.0 / 3.0) * dn * dn * dn;
+            print_row("zgeqrf", n, kt * 1e3, flops / kt * 1e-9, ob.zgeqrf != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+    }
+
+    // Stage 6 single-size benchmarks (N = 1024, or 256 in quick mode)
+    {
+        const usize n = quick ? 256 : 1024;
+        const i32 ni = as<i32>(n);
+        const u32 reps = quick ? 10u : 2u;
+        const f64 dn = as<f64>(n);
+
+        // dorgqr
+        {
+            Array<f64> A(n * n), Qk(n * n), Qo(n * n), tau(n);
+            fill_rand_f64(A.data(), n * n, 130);
+            keel::linalg::qr_factor(n, n, A.data(), n, tau.data());
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Qk.data(), A.data(), n * n * sizeof(f64));
+                    keel::linalg::qr_generate(n, n, n, Qk.data(), n, tau.data());
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.dorgqr) {
+                i32 info = 0, q_lw = -1;
+                f64 wopt = 0.0;
+                ob.dorgqr(&ni, &ni, &ni, Qo.data(), &ni, tau.data(), &wopt, &q_lw, &info);
+                Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                const i32 lw = as<i32>(work.size());
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Qo.data(), A.data(), n * n * sizeof(f64));
+                        ob.dorgqr(&ni, &ni, &ni, Qo.data(), &ni, tau.data(), work.data(), &lw, &info);
+                    },
+                    reps);
+                err = max_abs_diff_f64(Qk.data(), Qo.data(), n * n);
+            }
+            const f64 flops = (4.0 / 3.0) * dn * dn * dn;
+            print_row("dorgqr", n, kt * 1e3, flops / kt * 1e-9, ob.dorgqr != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        // zungqr
+        {
+            Array<c64> A(n * n), Qk(n * n), Qo(n * n), tau(n);
+            fill_cmat(A.data(), n, 131);
+            keel::linalg::qr_factor(n, n, A.data(), n, tau.data());
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Qk.data(), A.data(), n * n * sizeof(c64));
+                    keel::linalg::qr_generate(n, n, n, Qk.data(), n, tau.data());
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.zungqr) {
+                i32 info = 0, q_lw = -1;
+                c64 wopt(0.0, 0.0);
+                ob.zungqr(&ni, &ni, &ni, Qo.data(), &ni, tau.data(), &wopt, &q_lw, &info);
+                Array<c64> work(as<usize>(wopt.real()) > 0 ? as<usize>(wopt.real()) : n * 64);
+                const i32 lw = as<i32>(work.size());
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Qo.data(), A.data(), n * n * sizeof(c64));
+                        ob.zungqr(&ni, &ni, &ni, Qo.data(), &ni, tau.data(), work.data(), &lw, &info);
+                    },
+                    reps);
+                err = max_abs_diff_c64(Qk.data(), Qo.data(), n * n);
+            }
+            const f64 flops = (16.0 / 3.0) * dn * dn * dn;
+            print_row("zungqr", n, kt * 1e3, flops / kt * 1e-9, ob.zungqr != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        // dormqr(L, T)
+        {
+            Array<f64> A(n * n), C0(n * n), Ck(n * n), Co(n * n), tau(n);
+            fill_rand_f64(A.data(), n * n, 132);
+            fill_rand_f64(C0.data(), n * n, 133);
+            keel::linalg::qr_factor(n, n, A.data(), n, tau.data());
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ck.data(), C0.data(), n * n * sizeof(f64));
+                    keel::linalg::qr_multiply(MatrixSide::Left, MatrixTranspose::Trans, n, n, n, A.data(), n,
+                                              tau.data(), Ck.data(), n);
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.dormqr) {
+                i32 info = 0, q_lw = -1;
+                f64 wopt = 0.0;
+                ob.dormqr("L", "T", &ni, &ni, &ni, A.data(), &ni, tau.data(), Co.data(), &ni, &wopt, &q_lw, &info, 1, 1);
+                Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                const i32 lw = as<i32>(work.size());
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Co.data(), C0.data(), n * n * sizeof(f64));
+                        ob.dormqr("L", "T", &ni, &ni, &ni, A.data(), &ni, tau.data(), Co.data(), &ni, work.data(), &lw,
+                                  &info, 1, 1);
+                    },
+                    reps);
+                err = max_abs_diff_f64(Ck.data(), Co.data(), n * n);
+            }
+            const f64 flops = 2.0 * dn * dn * dn;
+            print_row("dormqr(L,T)", n, kt * 1e3, flops / kt * 1e-9, ob.dormqr != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        // dgelqf & zgelqf
+        {
+            Array<f64> A(n * n), Ak(n * n), Ao(n * n), tau_k(n), tau_o(n);
+            fill_rand_f64(A.data(), n * n, 134);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
+                    keel::linalg::lq_factor(n, n, Ak.data(), n, tau_k.data());
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.dgelqf) {
+                i32 info = 0, q_lw = -1;
+                f64 wopt = 0.0;
+                ob.dgelqf(&ni, &ni, Ao.data(), &ni, tau_o.data(), &wopt, &q_lw, &info);
+                Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                const i32 lw = as<i32>(work.size());
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                        ob.dgelqf(&ni, &ni, Ao.data(), &ni, tau_o.data(), work.data(), &lw, &info);
+                    },
+                    reps);
+                err = max_abs_diff_f64(Ak.data(), Ao.data(), n * n);
+            }
+            const f64 flops = (4.0 / 3.0) * dn * dn * dn;
+            print_row("dgelqf", n, kt * 1e3, flops / kt * 1e-9, ob.dgelqf != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+
+            Array<c64> Z(n * n), Zk(n * n), Zo(n * n), ztau_k(n), ztau_o(n);
+            fill_cmat(Z.data(), n, 135);
+            const f64 kt_z = measure_sec(
+                [&]() {
+                    mem_copy(Zk.data(), Z.data(), n * n * sizeof(c64));
+                    keel::linalg::lq_factor(n, n, Zk.data(), n, ztau_k.data());
+                },
+                reps);
+            f64 ot_z = 0.0, err_z = 0.0;
+            if (ob.zgelqf) {
+                i32 info = 0, q_lw = -1;
+                c64 wopt(0.0, 0.0);
+                ob.zgelqf(&ni, &ni, Zo.data(), &ni, ztau_o.data(), &wopt, &q_lw, &info);
+                Array<c64> work(as<usize>(wopt.real()) > 0 ? as<usize>(wopt.real()) : n * 64);
+                const i32 lw = as<i32>(work.size());
+                ot_z = measure_sec(
+                    [&]() {
+                        mem_copy(Zo.data(), Z.data(), n * n * sizeof(c64));
+                        ob.zgelqf(&ni, &ni, Zo.data(), &ni, ztau_o.data(), work.data(), &lw, &info);
+                    },
+                    reps);
+                err_z = max_abs_diff_c64(Zk.data(), Zo.data(), n * n);
+            }
+            const f64 zflops = (16.0 / 3.0) * dn * dn * dn;
+            print_row("zgelqf", n, kt_z * 1e3, zflops / kt_z * 1e-9, ob.zgelqf != nullptr, ot_z * 1e3,
+                      (ot_z > 0.0) ? zflops / ot_z * 1e-9 : 0.0, err_z);
+        }
+
+        // dgeqp3 & zgeqp3 (zero jpvt on EVERY repetition!)
+        {
+            Array<f64> A(n * n), Ak(n * n), Ao(n * n), tau_k(n), tau_o(n);
+            Array<usize> perm(n);
+            Array<i32> jpvt(n, 0);
+            fill_rand_f64(A.data(), n * n, 136);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
+                    keel::linalg::qr_pivoted_factor(n, n, Ak.data(), n, perm.data(), tau_k.data());
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.dgeqp3) {
+                i32 info = 0, q_lw = -1;
+                f64 wopt = 0.0;
+                ob.dgeqp3(&ni, &ni, Ao.data(), &ni, jpvt.data(), tau_o.data(), &wopt, &q_lw, &info);
+                Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                const i32 lw = as<i32>(work.size());
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                        for (usize i = 0; i < n; ++i) jpvt[i] = 0;
+                        ob.dgeqp3(&ni, &ni, Ao.data(), &ni, jpvt.data(), tau_o.data(), work.data(), &lw, &info);
+                    },
+                    reps);
+                for (usize i = 0; i < n; ++i) {
+                    const f64 d = keel::abs(Ak[i + i * n] - Ao[i + i * n]);
+                    if (d > err) err = d;
+                }
+            }
+            const f64 flops = (4.0 / 3.0) * dn * dn * dn;
+            print_row("dgeqp3", n, kt * 1e3, flops / kt * 1e-9, ob.dgeqp3 != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+
+            Array<c64> Z(n * n), Zk(n * n), Zo(n * n), ztau_k(n), ztau_o(n);
+            fill_cmat(Z.data(), n, 137);
+            const f64 kt_z = measure_sec(
+                [&]() {
+                    mem_copy(Zk.data(), Z.data(), n * n * sizeof(c64));
+                    keel::linalg::qr_pivoted_factor(n, n, Zk.data(), n, perm.data(), ztau_k.data());
+                },
+                reps);
+            f64 ot_z = 0.0, err_z = 0.0;
+            if (ob.zgeqp3) {
+                i32 info = 0, q_lw = -1;
+                c64 wopt(0.0, 0.0);
+                Array<f64> rwork(2 * n);
+                ob.zgeqp3(&ni, &ni, Zo.data(), &ni, jpvt.data(), ztau_o.data(), &wopt, &q_lw, rwork.data(), &info);
+                Array<c64> work(as<usize>(wopt.real()) > 0 ? as<usize>(wopt.real()) : n * 64);
+                const i32 lw = as<i32>(work.size());
+                ot_z = measure_sec(
+                    [&]() {
+                        mem_copy(Zo.data(), Z.data(), n * n * sizeof(c64));
+                        for (usize i = 0; i < n; ++i) jpvt[i] = 0;
+                        ob.zgeqp3(&ni, &ni, Zo.data(), &ni, jpvt.data(), ztau_o.data(), work.data(), &lw, rwork.data(),
+                                  &info);
+                    },
+                    reps);
+                for (usize i = 0; i < n; ++i) {
+                    const f64 d = keel::abs(Zk[i + i * n] - Zo[i + i * n]);
+                    if (d > err_z) err_z = d;
+                }
+            }
+            const f64 zflops = (16.0 / 3.0) * dn * dn * dn;
+            print_row("zgeqp3", n, kt_z * 1e3, zflops / kt_z * 1e-9, ob.zgeqp3 != nullptr, ot_z * 1e3,
+                      (ot_z > 0.0) ? zflops / ot_z * 1e-9 : 0.0, err_z);
+        }
+
+        // dgels(1024x512, nrhs=8) & zgels(512x256, nrhs=4) & dgelsy(512, nrhs=4)
+        {
+            const usize mg = n, ng = n / 2, nr = 8;
+            const i32 mgi = as<i32>(mg), ngi = as<i32>(ng), nri = as<i32>(nr);
+            Array<f64> A(mg * ng), Ak(mg * ng), Ao(mg * ng), B(mg * nr), Bk(mg * nr), Bo(mg * nr);
+            fill_rand_f64(A.data(), mg * ng, 138);
+            fill_rand_f64(B.data(), mg * nr, 139);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), A.size() * sizeof(f64));
+                    mem_copy(Bk.data(), B.data(), B.size() * sizeof(f64));
+                    (void)keel::linalg::lstsq(MatrixTranspose::NoTrans, mg, ng, nr, Ak.data(), mg, Bk.data(), mg);
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.dgels) {
+                i32 info = 0, q_lw = -1;
+                f64 wopt = 0.0;
+                ob.dgels("N", &mgi, &ngi, &nri, Ao.data(), &mgi, Bo.data(), &mgi, &wopt, &q_lw, &info, 1);
+                Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : mg * 64);
+                const i32 lw = as<i32>(work.size());
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), A.size() * sizeof(f64));
+                        mem_copy(Bo.data(), B.data(), B.size() * sizeof(f64));
+                        ob.dgels("N", &mgi, &ngi, &nri, Ao.data(), &mgi, Bo.data(), &mgi, work.data(), &lw, &info, 1);
+                    },
+                    reps);
+                for (usize j = 0; j < nr; ++j)
+                    for (usize i = 0; i < ng; ++i) {
+                        const f64 d = keel::abs(Bk[i + j * mg] - Bo[i + j * mg]);
+                        if (d > err) err = d;
+                    }
+            }
+            const f64 flops = 2.0 * as<f64>(ng) * as<f64>(ng) * (as<f64>(mg) - as<f64>(ng) / 3.0);
+            print_row("dgels", ng, kt * 1e3, flops / kt * 1e-9, ob.dgels != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        {
+            const usize mz = quick ? 256 : 512, nz = mz / 2, nr = 4;
+            const i32 mzi = as<i32>(mz), nzi = as<i32>(nz), nri = as<i32>(nr);
+            Array<c64> A(mz * nz), Ak(mz * nz), Ao(mz * nz), B(mz * nr), Bk(mz * nr), Bo(mz * nr);
+            fill_cmat(A.data(), mz * nz / mz, 140);
+            Array<f64> rnd_re(mz * nz), rnd_im(mz * nz);
+            fill_rand_f64(rnd_re.data(), mz * nz, 140);
+            fill_rand_f64(rnd_im.data(), mz * nz, 141);
+            for (usize i = 0; i < mz * nz; ++i) {
+                A[i] = c64(rnd_re[i], rnd_im[i]);
+            }
+            for (usize i = 0; i < mz * nr; ++i) B[i] = c64(as<f64>(i % 29) * 0.03, as<f64>(i % 19) * -0.02);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), A.size() * sizeof(c64));
+                    mem_copy(Bk.data(), B.data(), B.size() * sizeof(c64));
+                    (void)keel::linalg::lstsq(MatrixTranspose::NoTrans, mz, nz, nr, Ak.data(), mz, Bk.data(), mz);
+                },
+                reps * 2u);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.zgels) {
+                i32 info = 0, q_lw = -1;
+                c64 wopt(0.0, 0.0);
+                ob.zgels("N", &mzi, &nzi, &nri, Ao.data(), &mzi, Bo.data(), &mzi, &wopt, &q_lw, &info, 1);
+                Array<c64> work(as<usize>(wopt.real()) > 0 ? as<usize>(wopt.real()) : mz * 64);
+                const i32 lw = as<i32>(work.size());
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), A.size() * sizeof(c64));
+                        mem_copy(Bo.data(), B.data(), B.size() * sizeof(c64));
+                        ob.zgels("N", &mzi, &nzi, &nri, Ao.data(), &mzi, Bo.data(), &mzi, work.data(), &lw, &info, 1);
+                    },
+                    reps * 2u);
+                for (usize j = 0; j < nr; ++j)
+                    for (usize i = 0; i < nz; ++i) {
+                        const f64 d = keel::abs(Bk[i + j * mz] - Bo[i + j * mz]);
+                        if (d > err) err = d;
+                    }
+            }
+            const f64 flops = 8.0 * as<f64>(nz) * as<f64>(nz) * (as<f64>(mz) - as<f64>(nz) / 3.0);
+            print_row("zgels", nz, kt * 1e3, flops / kt * 1e-9, ob.zgels != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        // dgelsy(512, nrhs=4) - zero jpvt every rep!
+        {
+            const usize ny = quick ? 256 : 512, nr = 4;
+            const i32 nyi = as<i32>(ny), nri = as<i32>(nr);
+            Array<f64> A(ny * ny), Ak(ny * ny), Ao(ny * ny), B(ny * nr), Bk(ny * nr), Bo(ny * nr);
+            Array<i32> jpvt(ny, 0);
+            fill_rand_f64(A.data(), ny * ny, 141);
+            fill_rand_f64(B.data(), ny * nr, 142);
+            const f64 rcond = 1e-12;
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), A.size() * sizeof(f64));
+                    mem_copy(Bk.data(), B.data(), B.size() * sizeof(f64));
+                    usize rnk = 0;
+                    (void)keel::linalg::lstsq_pivoted(ny, ny, nr, Ak.data(), ny, Bk.data(), ny, rcond, &rnk);
+                },
+                reps * 2u);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.dgelsy) {
+                i32 info = 0, q_lw = -1, rnk_o = 0;
+                f64 wopt = 0.0;
+                ob.dgelsy(&nyi, &nyi, &nri, Ao.data(), &nyi, Bo.data(), &nyi, jpvt.data(), &rcond, &rnk_o, &wopt,
+                          &q_lw, &info);
+                Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : ny * 64);
+                const i32 lw = as<i32>(work.size());
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), A.size() * sizeof(f64));
+                        mem_copy(Bo.data(), B.data(), B.size() * sizeof(f64));
+                        for (usize i = 0; i < ny; ++i) jpvt[i] = 0;
+                        ob.dgelsy(&nyi, &nyi, &nri, Ao.data(), &nyi, Bo.data(), &nyi, jpvt.data(), &rcond, &rnk_o,
+                                  work.data(), &lw, &info);
+                    },
+                    reps * 2u);
+                err = max_abs_diff_f64(Bk.data(), Bo.data(), ny * nr);
+            }
+            const f64 flops = (4.0 / 3.0) * as<f64>(ny) * as<f64>(ny) * as<f64>(ny);
+            print_row("dgelsy", ny, kt * 1e3, flops / kt * 1e-9, ob.dgelsy != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
     }
 }
 

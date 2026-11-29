@@ -11,40 +11,48 @@ namespace keel::linalg {
 namespace {
 
 template <typename T>
-[[nodiscard]] f64 matrix_inf_norm(const T* A, usize m, usize n) noexcept {
-    if (m == 0 || n == 0) return 0.0;
-    f64 maxv = 0.0;
+[[nodiscard]] RealOf<T> matrix_inf_norm(const T* A, usize m, usize n) noexcept {
+    using R = RealOf<T>;
+    if (m == 0 || n == 0) return R(0);
+    R maxv = R(0);
     for (usize i = 0; i < m; ++i) {
-        f64 s = 0.0;
+        R s = R(0);
         for (usize j = 0; j < n; ++j) s += keel::abs(A[i + j * m]);
         if (s > maxv) maxv = s;
     }
     return maxv;
 }
 
-[[nodiscard]] inline f64 ulp_positive(f64 x) noexcept {
-    if (x <= 0.0 || !keel::is_finite(x)) return Limits<f64>::kEpsilon;
-    const u64 bits = __builtin_bit_cast(u64, x);
-    return __builtin_bit_cast(f64, bits + 1ULL) - x;
+template <typename R>
+[[nodiscard]] inline R ulp_positive(R x) noexcept {
+    if (x <= R(0) || !keel::is_finite(x)) return Limits<R>::kEpsilon;
+    if constexpr (IsSame<R, f32>) {
+        const u32 bits = __builtin_bit_cast(u32, x);
+        return __builtin_bit_cast(f32, bits + 1U) - x;
+    } else {
+        const u64 bits = __builtin_bit_cast(u64, x);
+        return __builtin_bit_cast(f64, bits + 1ULL) - x;
+    }
 }
 
 template <typename T>
-usize rref_impl(T* B, usize m, usize n, f64 tol_in, usize* pivot_cols) noexcept {
+usize rref_impl(T* B, usize m, usize n, RealOf<T> tol_in, usize* pivot_cols) noexcept {
+    using R = RealOf<T>;
     if (m == 0 || n == 0) return 0;
 
-    f64 tol = tol_in;
-    if (tol < 0.0) {
-        const f64 anorm = matrix_inf_norm(B, m, n);
-        const f64 eps_anorm = (anorm == 0.0) ? Limits<f64>::kEpsilon : ulp_positive(anorm);
-        tol = as<f64>(linalg_detail::linalg_max(m, n)) * eps_anorm;
+    R tol = tol_in;
+    if (tol < R(0)) {
+        const R anorm = matrix_inf_norm(B, m, n);
+        const R eps_anorm = (anorm == R(0)) ? Limits<R>::kEpsilon : ulp_positive(anorm);
+        tol = as<R>(linalg_detail::linalg_max(m, n)) * eps_anorm;
     }
 
     usize row = 0;
     for (usize col = 0; col < n && row < m; ++col) {
         usize piv_row = row;
-        f64 piv_val = keel::abs(B[row + col * m]);
+        R piv_val = keel::abs(B[row + col * m]);
         for (usize k = row + 1; k < m; ++k) {
-            const f64 v = keel::abs(B[k + col * m]);
+            const R v = keel::abs(B[k + col * m]);
             if (v > piv_val) {
                 piv_val = v;
                 piv_row = k;
@@ -310,7 +318,15 @@ NnlsStats lsqnonneg(const f64* C, usize m, usize n, const f64* d, f64* x, f64* r
     return stats;
 }
 
+usize rref(f32* A, usize m, usize n, f32 tol, usize* pivot_cols) noexcept {
+    return rref_impl(A, m, n, tol, pivot_cols);
+}
+
 usize rref(f64* A, usize m, usize n, f64 tol, usize* pivot_cols) noexcept {
+    return rref_impl(A, m, n, tol, pivot_cols);
+}
+
+usize rref(c32* A, usize m, usize n, f32 tol, usize* pivot_cols) noexcept {
     return rref_impl(A, m, n, tol, pivot_cols);
 }
 
