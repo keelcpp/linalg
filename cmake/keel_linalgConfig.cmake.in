@@ -4,4 +4,7 @@ include(CMakeFindDependencyMacro)
 find_dependency(keel)
 
 include("${CMAKE_CURRENT_LIST_DIR}/keel_linalgTargets.cmake")
+if(TARGET keel::keel_linalg AND NOT TARGET keel::linalg)
+    add_library(keel::linalg ALIAS keel::keel_linalg)
+endif()
 check_required_components(keel_linalg)
