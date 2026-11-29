@@ -1432,14 +1432,14 @@ void test_complex_gemv_and_small_gemm() {
             const auto tr = trs[t];
             const keel::usize xlen = (tr == keel::linalg::MatrixTranspose::NoTrans) ? n : m;
             const keel::usize ylen = (tr == keel::linalg::MatrixTranspose::NoTrans) ? m : n;
-            const keel::usize incx = (s == 1) ? 2 : 1;
-            const keel::usize incy = (s == 2) ? 2 : 1;
+            const keel::isize incx = (s == 1) ? 2 : 1;
+            const keel::isize incy = (s == 2) ? 2 : 1;
 
-            keel::Array<keel::c64> x(xlen * incx, keel::c64(0.0, 0.0));
-            keel::Array<keel::c64> y(ylen * incy, keel::c64(0.0, 0.0));
-            keel::Array<keel::c64> y_ref(ylen * incy, keel::c64(0.0, 0.0));
-            for (keel::usize i = 0; i < xlen; ++i) x[i * incx] = det_cval(i, t, 510 + s);
-            for (keel::usize i = 0; i < ylen; ++i) y[i * incy] = y_ref[i * incy] = det_cval(i, t + 5, 520 + s);
+            keel::Array<keel::c64> x(xlen * keel::as<keel::usize>(incx), keel::c64(0.0, 0.0));
+            keel::Array<keel::c64> y(ylen * keel::as<keel::usize>(incy), keel::c64(0.0, 0.0));
+            keel::Array<keel::c64> y_ref(ylen * keel::as<keel::usize>(incy), keel::c64(0.0, 0.0));
+            for (keel::usize i = 0; i < xlen; ++i) x[i * keel::as<keel::usize>(incx)] = det_cval(i, t, 510 + s);
+            for (keel::usize i = 0; i < ylen; ++i) y[i * keel::as<keel::usize>(incy)] = y_ref[i * keel::as<keel::usize>(incy)] = det_cval(i, t + 5, 520 + s);
 
             const keel::c64 alpha = (s == 3 && t == 0) ? keel::c64(1.0, 0.0) : keel::c64(1.3, -0.6);
             const keel::c64 beta = (s == 3 && t == 0) ? keel::c64(0.0, 0.0)
@@ -1454,11 +1454,13 @@ void test_complex_gemv_and_small_gemm() {
                                                : ((tr == keel::linalg::MatrixTranspose::ConjTrans)
                                                       ? keel::conj(A[j + i * lda])
                                                       : A[j + i * lda]);
-                    acc += a_ij * x[j * incx];
+                    acc += a_ij * x[j * keel::as<keel::usize>(incx)];
                 }
-                y_ref[i * incy] = (beta == keel::c64(0.0, 0.0)) ? (alpha * acc) : (beta * y_ref[i * incy] + alpha * acc);
+                y_ref[i * keel::as<keel::usize>(incy)] =
+                    (beta == keel::c64(0.0, 0.0)) ? (alpha * acc)
+                                                  : (beta * y_ref[i * keel::as<keel::usize>(incy)] + alpha * acc);
             }
-            CHECK(max_diff(y.data(), y_ref.data(), ylen * incy) < 1e-10);
+            CHECK(max_diff(y.data(), y_ref.data(), ylen * keel::as<keel::usize>(incy)) < 1e-10);
         }
     }
 
@@ -1834,6 +1836,175 @@ keel::i32 dump_reference(keel::StringRef dir) {
         gemmt(MatrixUplo::Upper, MatrixTranspose::ConjTrans, MatrixTranspose::Trans, n, k, keel::c64(0.8, -0.2),
               zKt.data(), k, zK2.data(), n, keel::c64(0.3, 0.4), out_zgemmt.data(), n);
         if (!write_bin(dir, "b3_zgemmt.bin", out_zgemmt.data(), out_zgemmt.size())) return 2;
+    }
+
+    // 1c. BLAS Level 2 full Stage 4 dumps
+    {
+        using namespace keel::linalg;
+        const keel::usize bm = 83, bn = 77, kl = 5, ku = 7, bk = 6;
+        const keel::usize pack_cnt = bn * (bn + 1) / 2;
+        keel::Array<keel::f64> A_rect(bm * bn), A_sym(bn * bn), A_tri(bn * bn), A_gb((kl + ku + 1) * bn);
+        keel::Array<keel::f64> A_sb((bk + 1) * bn), A_tb((bk + 1) * bn), Ap_s(pack_cnt), Ap_t(pack_cnt);
+        keel::Array<keel::f64> x_m(bm * 2), x_n(bn * 2), y_m(bm * 3), y_n(bn * 3);
+        for (keel::usize i = 0; i < A_rect.size(); ++i) A_rect[i] = det_val(i, 31, 981);
+        for (keel::usize i = 0; i < A_sym.size(); ++i) A_sym[i] = det_val(i, 32, 982);
+        for (keel::usize i = 0; i < A_tri.size(); ++i) A_tri[i] = 0.05 * det_val(i, 33, 983);
+        for (keel::usize i = 0; i < bn; ++i) A_tri[i + i * bn] += 15.0;
+        for (keel::usize i = 0; i < A_gb.size(); ++i) A_gb[i] = det_val(i, 34, 984);
+        for (keel::usize i = 0; i < A_sb.size(); ++i) A_sb[i] = det_val(i, 35, 985);
+        for (keel::usize i = 0; i < A_tb.size(); ++i) A_tb[i] = 0.05 * det_val(i, 36, 986);
+        for (keel::usize j = 0; j < bn; ++j) A_tb[bk + j * (bk + 1)] += 12.0;
+        for (keel::usize i = 0; i < pack_cnt; ++i) {
+            Ap_s[i] = det_val(i, 37, 987);
+            Ap_t[i] = 0.05 * det_val(i, 38, 988);
+        }
+        keel::usize p_off = 0;
+        for (keel::usize j = 0; j < bn; ++j) {
+            Ap_t[p_off + j] += 12.0;
+            p_off += j + 1;
+        }
+        for (keel::usize i = 0; i < x_m.size(); ++i) x_m[i] = det_val(i, 39, 989);
+        for (keel::usize i = 0; i < x_n.size(); ++i) x_n[i] = det_val(i, 40, 990);
+        for (keel::usize i = 0; i < y_m.size(); ++i) y_m[i] = det_val(i, 41, 991);
+        for (keel::usize i = 0; i < y_n.size(); ++i) y_n[i] = det_val(i, 42, 992);
+
+        if (!write_bin(dir, "b2_A_rect.bin", A_rect.data(), A_rect.size())) return 2;
+        if (!write_bin(dir, "b2_A_sym.bin", A_sym.data(), A_sym.size())) return 2;
+        if (!write_bin(dir, "b2_A_tri.bin", A_tri.data(), A_tri.size())) return 2;
+        if (!write_bin(dir, "b2_A_gb.bin", A_gb.data(), A_gb.size())) return 2;
+        if (!write_bin(dir, "b2_A_sb.bin", A_sb.data(), A_sb.size())) return 2;
+        if (!write_bin(dir, "b2_A_tb.bin", A_tb.data(), A_tb.size())) return 2;
+        if (!write_bin(dir, "b2_Ap_s.bin", Ap_s.data(), Ap_s.size())) return 2;
+        if (!write_bin(dir, "b2_Ap_t.bin", Ap_t.data(), Ap_t.size())) return 2;
+        if (!write_bin(dir, "b2_xm.bin", x_m.data(), x_m.size())) return 2;
+        if (!write_bin(dir, "b2_xn.bin", x_n.data(), x_n.size())) return 2;
+        if (!write_bin(dir, "b2_ym.bin", y_m.data(), y_m.size())) return 2;
+        if (!write_bin(dir, "b2_yn.bin", y_n.data(), y_n.size())) return 2;
+
+        auto dup_f = [](const keel::Array<keel::f64>& s) {
+            keel::Array<keel::f64> r(s.size());
+            keel::mem_copy(r.data(), s.data(), s.size() * sizeof(keel::f64));
+            return r;
+        };
+        auto dup_z = [](const keel::Array<keel::c64>& s) {
+            keel::Array<keel::c64> r(s.size());
+            keel::mem_copy(r.data(), s.data(), s.size() * sizeof(keel::c64));
+            return r;
+        };
+
+        keel::Array<keel::f64> o_dgemv = dup_f(y_m);
+        gemv(MatrixTranspose::NoTrans, bm, bn, 1.3, A_rect.data(), bm, x_n.data(), -2, -0.4, o_dgemv.data(), 3);
+        if (!write_bin(dir, "b2_dgemv.bin", o_dgemv.data(), o_dgemv.size())) return 2;
+
+        keel::Array<keel::f64> o_dsymv = dup_f(y_n);
+        symv(MatrixUplo::Lower, bn, 0.85, A_sym.data(), bn, x_n.data(), 1, 0.25, o_dsymv.data(), -2);
+        if (!write_bin(dir, "b2_dsymv.bin", o_dsymv.data(), o_dsymv.size())) return 2;
+
+        keel::Array<keel::f64> o_dtrmv = dup_f(x_n);
+        trmv(MatrixUplo::Upper, MatrixTranspose::Trans, MatrixDiag::NonUnit, bn, A_tri.data(), bn, o_dtrmv.data(), 2);
+        if (!write_bin(dir, "b2_dtrmv.bin", o_dtrmv.data(), o_dtrmv.size())) return 2;
+
+        keel::Array<keel::f64> o_dger = dup_f(A_rect);
+        ger(bm, bn, -0.6, x_m.data(), 2, y_n.data(), -2, o_dger.data(), bm);
+        if (!write_bin(dir, "b2_dger.bin", o_dger.data(), o_dger.size())) return 2;
+
+        keel::Array<keel::f64> o_dsyr2 = dup_f(A_sym);
+        syr2(MatrixUplo::Upper, bn, 0.7, x_n.data(), 2, y_n.data(), 3, o_dsyr2.data(), bn);
+        if (!write_bin(dir, "b2_dsyr2.bin", o_dsyr2.data(), o_dsyr2.size())) return 2;
+
+        keel::Array<keel::f64> o_dgbmv = dup_f(y_n);
+        gbmv(MatrixTranspose::Trans, bm, bn, kl, ku, 1.1, A_gb.data(), kl + ku + 1, x_m.data(), 1, -0.3,
+             o_dgbmv.data(), 2);
+        if (!write_bin(dir, "b2_dgbmv.bin", o_dgbmv.data(), o_dgbmv.size())) return 2;
+
+        keel::Array<keel::f64> o_dtbsv = dup_f(x_n);
+        tbsv(MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, bn, bk, A_tb.data(), bk + 1,
+             o_dtbsv.data(), 1);
+        if (!write_bin(dir, "b2_dtbsv.bin", o_dtbsv.data(), o_dtbsv.size())) return 2;
+
+        keel::Array<keel::f64> o_dspmv = dup_f(y_n);
+        spmv(MatrixUplo::Upper, bn, 0.9, Ap_s.data(), x_n.data(), 2, 0.4, o_dspmv.data(), 1);
+        if (!write_bin(dir, "b2_dspmv.bin", o_dspmv.data(), o_dspmv.size())) return 2;
+
+        keel::Array<keel::f64> o_dspr2 = dup_f(Ap_s);
+        spr2(MatrixUplo::Upper, bn, -0.5, x_n.data(), 1, y_n.data(), 2, o_dspr2.data());
+        if (!write_bin(dir, "b2_dspr2.bin", o_dspr2.data(), o_dspr2.size())) return 2;
+
+        // Complex Stage 4 dumps
+        keel::Array<keel::c64> zA_rect(bm * bn), zA_herm(bn * bn), zA_tri(bn * bn);
+        keel::Array<keel::c64> zA_hb((bk + 1) * bn), zAp_h(pack_cnt), zAp_t(pack_cnt);
+        keel::Array<keel::c64> zx_m(bm * 2), zx_n(bn * 2), zy_m(bm * 3), zy_n(bn * 3);
+        for (keel::usize i = 0; i < zA_rect.size(); ++i) zA_rect[i] = det_cval(i, 43, 993);
+        for (keel::usize i = 0; i < zA_herm.size(); ++i) zA_herm[i] = det_cval(i, 44, 994);
+        for (keel::usize i = 0; i < zA_tri.size(); ++i) zA_tri[i] = keel::c64(0.05, 0.05) * det_cval(i, 45, 995);
+        for (keel::usize i = 0; i < bn; ++i) zA_tri[i + i * bn] += keel::c64(15.0, 2.0);
+        for (keel::usize i = 0; i < zA_hb.size(); ++i) zA_hb[i] = det_cval(i, 46, 996);
+        for (keel::usize i = 0; i < pack_cnt; ++i) {
+            zAp_h[i] = det_cval(i, 47, 997);
+            zAp_t[i] = keel::c64(0.05, 0.05) * det_cval(i, 48, 998);
+        }
+        p_off = 0;
+        for (keel::usize j = 0; j < bn; ++j) {
+            zAp_t[p_off] += keel::c64(12.0, -1.5);
+            p_off += bn - j;
+        }
+        for (keel::usize i = 0; i < zx_m.size(); ++i) zx_m[i] = det_cval(i, 49, 999);
+        for (keel::usize i = 0; i < zx_n.size(); ++i) zx_n[i] = det_cval(i, 50, 1000);
+        for (keel::usize i = 0; i < zy_m.size(); ++i) zy_m[i] = det_cval(i, 51, 1001);
+        for (keel::usize i = 0; i < zy_n.size(); ++i) zy_n[i] = det_cval(i, 52, 1002);
+
+        if (!write_bin(dir, "b2_zA_rect.bin", zA_rect.data(), zA_rect.size())) return 2;
+        if (!write_bin(dir, "b2_zA_herm.bin", zA_herm.data(), zA_herm.size())) return 2;
+        if (!write_bin(dir, "b2_zA_tri.bin", zA_tri.data(), zA_tri.size())) return 2;
+        if (!write_bin(dir, "b2_zA_hb.bin", zA_hb.data(), zA_hb.size())) return 2;
+        if (!write_bin(dir, "b2_zAp_h.bin", zAp_h.data(), zAp_h.size())) return 2;
+        if (!write_bin(dir, "b2_zAp_t.bin", zAp_t.data(), zAp_t.size())) return 2;
+        if (!write_bin(dir, "b2_zxm.bin", zx_m.data(), zx_m.size())) return 2;
+        if (!write_bin(dir, "b2_zxn.bin", zx_n.data(), zx_n.size())) return 2;
+        if (!write_bin(dir, "b2_zym.bin", zy_m.data(), zy_m.size())) return 2;
+        if (!write_bin(dir, "b2_zyn.bin", zy_n.data(), zy_n.size())) return 2;
+
+        keel::Array<keel::c64> o_zgemv_rm = dup_z(zy_n);
+        gemv(MatrixLayout::RowMajor, MatrixTranspose::ConjTrans, bm, bn, keel::c64(1.1, -0.3), zA_rect.data(), bn,
+             zx_m.data(), 2, keel::c64(0.2, 0.5), o_zgemv_rm.data(), -3);
+        if (!write_bin(dir, "b2_zgemv_rm.bin", o_zgemv_rm.data(), o_zgemv_rm.size())) return 2;
+
+        keel::Array<keel::c64> o_zhemv_rm = dup_z(zy_n);
+        hemv(MatrixLayout::RowMajor, MatrixUplo::Upper, bn, keel::c64(0.9, 0.2), zA_herm.data(), bn, zx_n.data(), 1,
+             keel::c64(-0.4, 0.1), o_zhemv_rm.data(), 1);
+        if (!write_bin(dir, "b2_zhemv_rm.bin", o_zhemv_rm.data(), o_zhemv_rm.size())) return 2;
+
+        keel::Array<keel::c64> o_ztrsv = dup_z(zx_n);
+        trsv(MatrixUplo::Lower, MatrixTranspose::ConjTrans, MatrixDiag::Unit, bn, zA_tri.data(), bn, o_ztrsv.data(),
+             -2);
+        if (!write_bin(dir, "b2_ztrsv.bin", o_ztrsv.data(), o_ztrsv.size())) return 2;
+
+        keel::Array<keel::c64> o_zgerc = dup_z(zA_rect);
+        gerc(bm, bn, keel::c64(0.6, -0.4), zx_m.data(), 1, zy_n.data(), 2, o_zgerc.data(), bm);
+        if (!write_bin(dir, "b2_zgerc.bin", o_zgerc.data(), o_zgerc.size())) return 2;
+
+        keel::Array<keel::c64> o_zher2_rm = dup_z(zA_herm);
+        her2(MatrixLayout::RowMajor, MatrixUplo::Lower, bn, keel::c64(0.7, -0.5), zx_n.data(), 2, zy_n.data(), 3,
+             o_zher2_rm.data(), bn);
+        if (!write_bin(dir, "b2_zher2_rm.bin", o_zher2_rm.data(), o_zher2_rm.size())) return 2;
+
+        keel::Array<keel::c64> o_zhbmv = dup_z(zy_n);
+        hbmv(MatrixUplo::Lower, bn, bk, keel::c64(0.8, -0.3), zA_hb.data(), bk + 1, zx_n.data(), 1,
+             keel::c64(0.1, 0.2), o_zhbmv.data(), 2);
+        if (!write_bin(dir, "b2_zhbmv.bin", o_zhbmv.data(), o_zhbmv.size())) return 2;
+
+        keel::Array<keel::c64> o_zhpmv = dup_z(zy_n);
+        hpmv(MatrixUplo::Lower, bn, keel::c64(0.5, 0.7), zAp_h.data(), zx_n.data(), 1, keel::c64(0.3, -0.1),
+             o_zhpmv.data(), 1);
+        if (!write_bin(dir, "b2_zhpmv.bin", o_zhpmv.data(), o_zhpmv.size())) return 2;
+
+        keel::Array<keel::c64> o_ztpsv = dup_z(zx_n);
+        tpsv(MatrixUplo::Lower, MatrixTranspose::ConjTrans, MatrixDiag::NonUnit, bn, zAp_t.data(), o_ztpsv.data(), 2);
+        if (!write_bin(dir, "b2_ztpsv.bin", o_ztpsv.data(), o_ztpsv.size())) return 2;
+
+        keel::Array<keel::c64> o_zhpr2 = dup_z(zAp_h);
+        hpr2(MatrixUplo::Upper, bn, keel::c64(-0.4, 0.6), zx_n.data(), 2, zy_n.data(), -3, o_zhpr2.data());
+        if (!write_bin(dir, "b2_zhpr2.bin", o_zhpr2.data(), o_zhpr2.size())) return 2;
     }
 
     // 2. Square real solve (n = 140), complex inv (n = 18), tall QR solve (24x6)
@@ -2711,6 +2882,540 @@ void test_blas3_stage3_full() {
     test_blas3_stage3_type<keel::c64>(1e-11);
 }
 
+template <typename T>
+void test_blas2_stage4_type(keel::f64 tol) {
+    using namespace keel::linalg;
+    using R = RealOf<T>;
+    const T nan_val = []() {
+        if constexpr (ComplexScalar<T>) {
+            return T(keel::Limits<R>::quiet_nan(), keel::Limits<R>::quiet_nan());
+        } else {
+            return keel::Limits<R>::quiet_nan();
+        }
+    }();
+    const T alpha_gen = []() {
+        if constexpr (ComplexScalar<T>) {
+            return T(keel::as<R>(1.15), keel::as<R>(-0.45));
+        } else {
+            return keel::as<R>(1.15);
+        }
+    }();
+    const T beta_gen = []() {
+        if constexpr (ComplexScalar<T>) {
+            return T(keel::as<R>(-0.35), keel::as<R>(0.25));
+        } else {
+            return keel::as<R>(-0.35);
+        }
+    }();
+    auto conj_c = [](T v) -> T {
+        if constexpr (ComplexScalar<T>) return keel::conj(v);
+        return v;
+    };
+    auto to_c64 = [](T v) -> keel::c64 {
+        if constexpr (ComplexScalar<T>) {
+            return keel::c64(keel::as<keel::f64>(v.real()), keel::as<keel::f64>(v.imag()));
+        } else {
+            return keel::c64(keel::as<keel::f64>(v), 0.0);
+        }
+    };
+    auto v_off = [](keel::usize n, keel::isize inc) -> keel::isize {
+        return (n == 0 || inc >= 0) ? keel::isize(0) : ((-inc) * (keel::as<keel::isize>(n) - 1));
+    };
+    auto v_at = [&](const T* v, keel::usize n, keel::isize inc, keel::usize i) -> T {
+        return v[v_off(n, inc) + keel::as<keel::isize>(i) * inc];
+    };
+    auto m_at = [](MatrixLayout lay, const T* M, keel::usize ld, keel::usize r, keel::usize c) -> T {
+        return (lay == MatrixLayout::ColMajor) ? M[r + c * ld] : M[r * ld + c];
+    };
+    auto m_set = [](MatrixLayout lay, T* M, keel::usize ld, keel::usize r, keel::usize c, T val) {
+        if (lay == MatrixLayout::ColMajor) {
+            M[r + c * ld] = val;
+        } else {
+            M[r * ld + c] = val;
+        }
+    };
+    auto dup_arr = [](const keel::Array<T>& s) {
+        keel::Array<T> r(s.size());
+        keel::mem_copy(r.data(), s.data(), s.size() * sizeof(T));
+        return r;
+    };
+
+    const MatrixLayout layouts[] = {MatrixLayout::ColMajor, MatrixLayout::RowMajor};
+    const MatrixUplo uplos[] = {MatrixUplo::Upper, MatrixUplo::Lower};
+    const MatrixTranspose transes[] = {MatrixTranspose::NoTrans, MatrixTranspose::Trans, MatrixTranspose::ConjTrans};
+    const MatrixDiag diags[] = {MatrixDiag::NonUnit, MatrixDiag::Unit};
+    const keel::isize incs[] = {1, 2, -3};
+
+    // 1. Dense GEMV + GER/GERU/GERC
+    {
+        const keel::usize m = 137, n = 129;
+        for (MatrixLayout lay : layouts) {
+            const keel::usize lda = ((lay == MatrixLayout::ColMajor) ? m : n) + 3;
+            const keel::usize a_elems = ((lay == MatrixLayout::ColMajor) ? n : m) * lda;
+            keel::Array<T> A(a_elems);
+            for (keel::usize i = 0; i < a_elems; ++i) A[i] = make_scalar_val<T>(i, 1, 3101);
+
+            for (MatrixTranspose tr : transes) {
+                const keel::usize xlen = (tr == MatrixTranspose::NoTrans) ? n : m;
+                const keel::usize ylen = (tr == MatrixTranspose::NoTrans) ? m : n;
+                for (keel::isize incx : incs) {
+                    for (keel::isize incy : incs) {
+                        const keel::usize ax = keel::as<keel::usize>((incx < 0) ? -incx : incx);
+                        const keel::usize ay = keel::as<keel::usize>((incy < 0) ? -incy : incy);
+                        keel::Array<T> x(xlen * ax), y(ylen * ay), y_nan(ylen * ay, nan_val);
+                        for (keel::usize i = 0; i < x.size(); ++i) x[i] = make_scalar_val<T>(i, 2, 3102);
+                        for (keel::usize i = 0; i < y.size(); ++i) y[i] = make_scalar_val<T>(i, 3, 3103);
+
+                        keel::Array<T> y_orig = dup_arr(y);
+                        gemv(lay, tr, m, n, alpha_gen, A.data(), lda, x.data(), incx, beta_gen, y.data(), incy);
+                        gemv(lay, tr, m, n, alpha_gen, A.data(), lda, x.data(), incx, T(0), y_nan.data(), incy);
+
+                        for (keel::usize r = 0; r < ylen; ++r) {
+                            keel::c64 acc(0.0, 0.0);
+                            for (keel::usize c = 0; c < xlen; ++c) {
+                                T av = (tr == MatrixTranspose::NoTrans) ? m_at(lay, A.data(), lda, r, c)
+                                                                        : m_at(lay, A.data(), lda, c, r);
+                                if (tr == MatrixTranspose::ConjTrans) av = conj_c(av);
+                                acc += to_c64(av) * to_c64(v_at(x.data(), xlen, incx, c));
+                            }
+                            const keel::c64 ref_b0 = to_c64(alpha_gen) * acc;
+                            const keel::c64 ref_bg = ref_b0 + to_c64(beta_gen) * to_c64(v_at(y_orig.data(), ylen, incy, r));
+                            CHECK(keel::is_finite(keel::abs(v_at(y_nan.data(), ylen, incy, r))));
+                            CHECK(keel::abs(to_c64(v_at(y.data(), ylen, incy, r)) - ref_bg) <= tol * 400.0);
+                            CHECK(keel::abs(to_c64(v_at(y_nan.data(), ylen, incy, r)) - ref_b0) <= tol * 400.0);
+                        }
+                    }
+                }
+            }
+
+            // GER, GERU, GERC
+            for (keel::isize incx : incs) {
+                const keel::isize incy = (incx == 1) ? 2 : -2;
+                const keel::usize ax = keel::as<keel::usize>((incx < 0) ? -incx : incx);
+                const keel::usize ay = keel::as<keel::usize>((incy < 0) ? -incy : incy);
+                keel::Array<T> x(m * ax), y(n * ay);
+                for (keel::usize i = 0; i < x.size(); ++i) x[i] = make_scalar_val<T>(i, 4, 3104);
+                for (keel::usize i = 0; i < y.size(); ++i) y[i] = make_scalar_val<T>(i, 5, 3105);
+
+                keel::Array<T> A_ger = dup_arr(A), A_geru = dup_arr(A), A_gerc = dup_arr(A);
+                ger(lay, m, n, alpha_gen, x.data(), incx, y.data(), incy, A_ger.data(), lda);
+                geru(lay, m, n, alpha_gen, x.data(), incx, y.data(), incy, A_geru.data(), lda);
+                gerc(lay, m, n, alpha_gen, x.data(), incx, y.data(), incy, A_gerc.data(), lda);
+                for (keel::usize r = 0; r < m; ++r) {
+                    const T xr = v_at(x.data(), m, incx, r);
+                    for (keel::usize c = 0; c < n; ++c) {
+                        const T yc = v_at(y.data(), n, incy, c);
+                        const T a0 = m_at(lay, A.data(), lda, r, c);
+                        CHECK(keel::abs(m_at(lay, A_ger.data(), lda, r, c) - (a0 + alpha_gen * xr * yc)) <= tol * 20.0);
+                        CHECK(keel::abs(m_at(lay, A_geru.data(), lda, r, c) - (a0 + alpha_gen * xr * yc)) <= tol * 20.0);
+                        CHECK(keel::abs(m_at(lay, A_gerc.data(), lda, r, c) - (a0 + alpha_gen * xr * conj_c(yc))) <=
+                              tol * 20.0);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Dense SYMV/HEMV/SYR/HER/SYR2/HER2 + TRMV/TRSV
+    {
+        const keel::usize n = 115;
+        for (MatrixLayout lay : layouts) {
+            const keel::usize lda = n + 3;
+            for (MatrixUplo uplo : uplos) {
+                keel::Array<T> A_sym_nan(n * lda, nan_val), A_tri_nan(n * lda, nan_val);
+                keel::Array<T> A_sym_full(n * n, T(0)), A_herm_full(n * n, T(0)), A_tri_full(n * n, T(0));
+                for (keel::usize r = 0; r < n; ++r) {
+                    for (keel::usize c = 0; c < n; ++c) {
+                        const bool active = (uplo == MatrixUplo::Upper) ? (r <= c) : (r >= c);
+                        if (!active) continue;
+                        const T sv = make_scalar_val<T>(r, c, 3110);
+                        m_set(lay, A_sym_nan.data(), lda, r, c, sv);
+                        m_set(lay, A_sym_full.data(), n, r, c, sv);
+                        if (r != c) m_set(lay, A_sym_full.data(), n, c, r, sv);
+                        if constexpr (ComplexScalar<T>) {
+                            const T hv = (r == c) ? T(sv.real(), R(0)) : sv;
+                            m_set(lay, A_herm_full.data(), n, r, c, hv);
+                            if (r != c) m_set(lay, A_herm_full.data(), n, c, r, keel::conj(hv));
+                        } else {
+                            m_set(lay, A_herm_full.data(), n, r, c, sv);
+                            if (r != c) m_set(lay, A_herm_full.data(), n, c, r, sv);
+                        }
+                        T tv = sv * keel::as<R>(0.05);
+                        if (r == c) tv = sv + T(keel::as<R>(n + 10));
+                        m_set(lay, A_tri_nan.data(), lda, r, c, tv);
+                        m_set(lay, A_tri_full.data(), n, r, c, tv);
+                    }
+                }
+
+                for (keel::isize incx : incs) {
+                    const keel::isize incy = (incx == 1) ? -2 : 2;
+                    const keel::usize ax = keel::as<keel::usize>((incx < 0) ? -incx : incx);
+                    const keel::usize ay = keel::as<keel::usize>((incy < 0) ? -incy : incy);
+                    keel::Array<T> x(n * ax), y(n * ay);
+                    for (keel::usize i = 0; i < x.size(); ++i) x[i] = make_scalar_val<T>(i, 6, 3111);
+                    for (keel::usize i = 0; i < y.size(); ++i) y[i] = make_scalar_val<T>(i, 7, 3112);
+
+                    keel::Array<T> y_sym = dup_arr(y), y_hem = dup_arr(y), y_hem0(n * ay, nan_val);
+                    symv(lay, uplo, n, alpha_gen, A_sym_nan.data(), lda, x.data(), incx, beta_gen, y_sym.data(), incy);
+                    hemv(lay, uplo, n, alpha_gen, A_sym_nan.data(), lda, x.data(), incx, beta_gen, y_hem.data(), incy);
+                    hemv(lay, uplo, n, alpha_gen, A_sym_nan.data(), lda, x.data(), incx, T(0), y_hem0.data(), incy);
+
+                    for (keel::usize r = 0; r < n; ++r) {
+                        keel::c64 acc_s(0.0, 0.0), acc_h(0.0, 0.0);
+                        for (keel::usize c = 0; c < n; ++c) {
+                            const keel::c64 xv = to_c64(v_at(x.data(), n, incx, c));
+                            acc_s += to_c64(m_at(lay, A_sym_full.data(), n, r, c)) * xv;
+                            acc_h += to_c64(m_at(lay, A_herm_full.data(), n, r, c)) * xv;
+                        }
+                        const keel::c64 yb = to_c64(beta_gen) * to_c64(v_at(y.data(), n, incy, r));
+                        CHECK(keel::is_finite(keel::abs(v_at(y_sym.data(), n, incy, r))));
+                        CHECK(keel::is_finite(keel::abs(v_at(y_hem0.data(), n, incy, r))));
+                        CHECK(keel::abs(to_c64(v_at(y_sym.data(), n, incy, r)) - (to_c64(alpha_gen) * acc_s + yb)) <=
+                              tol * 400.0);
+                        CHECK(keel::abs(to_c64(v_at(y_hem.data(), n, incy, r)) - (to_c64(alpha_gen) * acc_h + yb)) <=
+                              tol * 400.0);
+                        CHECK(keel::abs(to_c64(v_at(y_hem0.data(), n, incy, r)) - (to_c64(alpha_gen) * acc_h)) <=
+                              tol * 400.0);
+                    }
+
+                    // SYR / HER / SYR2 / HER2
+                    keel::Array<T> A_syr = dup_arr(A_sym_nan), A_her = dup_arr(A_sym_nan);
+                    keel::Array<T> A_syr2 = dup_arr(A_sym_nan), A_her2 = dup_arr(A_sym_nan);
+                    const R r_alpha = keel::as<R>(0.8);
+                    syr(lay, uplo, n, alpha_gen, x.data(), incx, A_syr.data(), lda);
+                    her(lay, uplo, n, r_alpha, x.data(), incx, A_her.data(), lda);
+                    syr2(lay, uplo, n, alpha_gen, x.data(), incx, y.data(), incy, A_syr2.data(), lda);
+                    her2(lay, uplo, n, alpha_gen, x.data(), incx, y.data(), incy, A_her2.data(), lda);
+
+                    for (keel::usize r = 0; r < n; ++r) {
+                        const T xr = v_at(x.data(), n, incx, r);
+                        const T yr = v_at(y.data(), n, incy, r);
+                        for (keel::usize c = 0; c < n; ++c) {
+                            const bool active = (uplo == MatrixUplo::Upper) ? (r <= c) : (r >= c);
+                            if (!active) {
+                                CHECK(!keel::is_finite(keel::abs(m_at(lay, A_syr.data(), lda, r, c))));
+                                continue;
+                            }
+                            const T xc = v_at(x.data(), n, incx, c);
+                            const T yc = v_at(y.data(), n, incy, c);
+                            const T orig = m_at(lay, A_sym_nan.data(), lda, r, c);
+                            T orig_h = orig;
+                            if constexpr (ComplexScalar<T>) {
+                                if (r == c) orig_h = T(orig.real(), R(0));
+                            }
+                            CHECK(keel::abs(m_at(lay, A_syr.data(), lda, r, c) - (orig + alpha_gen * xr * xc)) <=
+                                  tol * 40.0);
+                            CHECK(keel::abs(m_at(lay, A_her.data(), lda, r, c) -
+                                            (orig_h + T(r_alpha) * xr * conj_c(xc))) <= tol * 40.0);
+                            CHECK(keel::abs(m_at(lay, A_syr2.data(), lda, r, c) -
+                                            (orig + alpha_gen * (xr * yc + yr * xc))) <= tol * 40.0);
+                            CHECK(keel::abs(m_at(lay, A_her2.data(), lda, r, c) -
+                                            (orig_h + alpha_gen * xr * conj_c(yc) +
+                                             conj_c(alpha_gen) * yr * conj_c(xc))) <= tol * 40.0);
+                            if constexpr (ComplexScalar<T>) {
+                                if (r == c) {
+                                    CHECK(m_at(lay, A_her.data(), lda, r, c).imag() == R(0));
+                                    CHECK(m_at(lay, A_her2.data(), lda, r, c).imag() == R(0));
+                                }
+                            }
+                        }
+                    }
+
+                    // TRMV + TRSV
+                    for (MatrixDiag dg : diags) {
+                        keel::Array<T> A_dg_nan = dup_arr(A_tri_nan), A_dg_full = dup_arr(A_tri_full);
+                        if (dg == MatrixDiag::Unit) {
+                            for (keel::usize i = 0; i < n; ++i) {
+                                m_set(lay, A_dg_nan.data(), lda, i, i, nan_val);
+                                m_set(lay, A_dg_full.data(), n, i, i, T(1));
+                            }
+                        }
+                        for (MatrixTranspose tr : transes) {
+                            keel::Array<T> x_mv = dup_arr(x), x_sv = dup_arr(x);
+                            trmv(lay, uplo, tr, dg, n, A_dg_nan.data(), lda, x_mv.data(), incx);
+                            trsv(lay, uplo, tr, dg, n, A_dg_nan.data(), lda, x_sv.data(), incx);
+                            for (keel::usize r = 0; r < n; ++r) {
+                                keel::c64 acc_mv(0.0, 0.0), acc_sv(0.0, 0.0);
+                                for (keel::usize c = 0; c < n; ++c) {
+                                    T av = (tr == MatrixTranspose::NoTrans) ? m_at(lay, A_dg_full.data(), n, r, c)
+                                                                            : m_at(lay, A_dg_full.data(), n, c, r);
+                                    if (tr == MatrixTranspose::ConjTrans) av = conj_c(av);
+                                    acc_mv += to_c64(av) * to_c64(v_at(x.data(), n, incx, c));
+                                    acc_sv += to_c64(av) * to_c64(v_at(x_sv.data(), n, incx, c));
+                                }
+                                CHECK(keel::is_finite(keel::abs(v_at(x_mv.data(), n, incx, r))));
+                                CHECK(keel::is_finite(keel::abs(v_at(x_sv.data(), n, incx, r))));
+                                CHECK(keel::abs(to_c64(v_at(x_mv.data(), n, incx, r)) - acc_mv) <= tol * 500.0);
+                                CHECK(keel::abs(acc_sv - to_c64(v_at(x.data(), n, incx, r))) <= tol * 500.0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Banded BLAS-2: GBMV, SBMV, HBMV, TBMV, TBSV
+    {
+        const keel::usize bm = 79, bn = 73, kl = 5, ku = 7, k = 6;
+        for (MatrixLayout lay : layouts) {
+            const keel::usize ldgb = kl + ku + 3;
+            const keel::usize gb_cols = (lay == MatrixLayout::ColMajor) ? bn : bm;
+            keel::Array<T> A_gb(ldgb * gb_cols, nan_val), A_gb_dense(bm * bn, T(0));
+            for (keel::usize r = 0; r < bm; ++r) {
+                for (keel::usize c = 0; c < bn; ++c) {
+                    if (c + kl < r || r + ku < c) continue;
+                    const T v = make_scalar_val<T>(r, c, 3120);
+                    A_gb_dense[r + c * bm] = v;
+                    if (lay == MatrixLayout::ColMajor) {
+                        A_gb[(ku + r - c) + c * ldgb] = v;
+                    } else {
+                        A_gb[r * ldgb + (kl + c - r)] = v;
+                    }
+                }
+            }
+
+            for (MatrixTranspose tr : transes) {
+                const keel::usize xlen = (tr == MatrixTranspose::NoTrans) ? bn : bm;
+                const keel::usize ylen = (tr == MatrixTranspose::NoTrans) ? bm : bn;
+                const keel::isize incx = -2, incy = 3;
+                keel::Array<T> x(xlen * 2), y(ylen * 3);
+                for (keel::usize i = 0; i < x.size(); ++i) x[i] = make_scalar_val<T>(i, 1, 3121);
+                for (keel::usize i = 0; i < y.size(); ++i) y[i] = make_scalar_val<T>(i, 2, 3122);
+                keel::Array<T> yo = dup_arr(y);
+                gbmv(lay, tr, bm, bn, kl, ku, alpha_gen, A_gb.data(), ldgb, x.data(), incx, beta_gen, y.data(), incy);
+                for (keel::usize r = 0; r < ylen; ++r) {
+                    keel::c64 acc(0.0, 0.0);
+                    for (keel::usize c = 0; c < xlen; ++c) {
+                        T av = (tr == MatrixTranspose::NoTrans) ? A_gb_dense[r + c * bm] : A_gb_dense[c + r * bm];
+                        if (tr == MatrixTranspose::ConjTrans) av = conj_c(av);
+                        acc += to_c64(av) * to_c64(v_at(x.data(), xlen, incx, c));
+                    }
+                    const keel::c64 ref =
+                        to_c64(alpha_gen) * acc + to_c64(beta_gen) * to_c64(v_at(yo.data(), ylen, incy, r));
+                    CHECK(keel::is_finite(keel::abs(v_at(y.data(), ylen, incy, r))));
+                    CHECK(keel::abs(to_c64(v_at(y.data(), ylen, incy, r)) - ref) <= tol * 200.0);
+                }
+            }
+
+            // SBMV, HBMV, TBMV, TBSV on (bn x bn, band k)
+            const keel::usize ldsb = k + 3;
+            for (MatrixUplo uplo : uplos) {
+                keel::Array<T> A_sb(ldsb * bn, nan_val), A_sym_d(bn * bn, T(0)), A_herm_d(bn * bn, T(0));
+                keel::Array<T> A_tb(ldsb * bn, nan_val), A_tri_d(bn * bn, T(0));
+                for (keel::usize r = 0; r < bn; ++r) {
+                    for (keel::usize c = 0; c < bn; ++c) {
+                        const bool in_band = (uplo == MatrixUplo::Upper) ? (r <= c && c <= r + k)
+                                                                         : (r >= c && r <= c + k);
+                        if (!in_band) continue;
+                        const T v = make_scalar_val<T>(r, c, 3123);
+                        A_sym_d[r + c * bn] = v;
+                        if (r != c) A_sym_d[c + r * bn] = v;
+                        T hv = v;
+                        if constexpr (ComplexScalar<T>) {
+                            if (r == c) hv = T(v.real(), R(0));
+                        }
+                        A_herm_d[r + c * bn] = hv;
+                        if (r != c) A_herm_d[c + r * bn] = conj_c(hv);
+                        const T tv = (r == c) ? (v + T(keel::as<R>(14))) : (v * keel::as<R>(0.05));
+                        A_tri_d[r + c * bn] = tv;
+                        if (lay == MatrixLayout::ColMajor) {
+                            const keel::usize band_r = (uplo == MatrixUplo::Upper) ? (k + r - c) : (r - c);
+                            A_sb[band_r + c * ldsb] = v;
+                            A_tb[band_r + c * ldsb] = tv;
+                        } else {
+                            const keel::usize band_c = (uplo == MatrixUplo::Upper) ? (c - r) : (k + c - r);
+                            A_sb[r * ldsb + band_c] = v;
+                            A_tb[r * ldsb + band_c] = tv;
+                        }
+                    }
+                }
+                keel::Array<T> x(bn * 2), y(bn * 3);
+                for (keel::usize i = 0; i < x.size(); ++i) x[i] = make_scalar_val<T>(i, 3, 3124);
+                for (keel::usize i = 0; i < y.size(); ++i) y[i] = make_scalar_val<T>(i, 4, 3125);
+                keel::Array<T> y_sb = dup_arr(y), y_hb = dup_arr(y);
+                sbmv(lay, uplo, bn, k, alpha_gen, A_sb.data(), ldsb, x.data(), 2, beta_gen, y_sb.data(), -3);
+                hbmv(lay, uplo, bn, k, alpha_gen, A_sb.data(), ldsb, x.data(), 2, beta_gen, y_hb.data(), -3);
+                for (keel::usize r = 0; r < bn; ++r) {
+                    keel::c64 acc_s(0.0, 0.0), acc_h(0.0, 0.0);
+                    for (keel::usize c = 0; c < bn; ++c) {
+                        const keel::c64 xv = to_c64(v_at(x.data(), bn, 2, c));
+                        acc_s += to_c64(A_sym_d[r + c * bn]) * xv;
+                        acc_h += to_c64(A_herm_d[r + c * bn]) * xv;
+                    }
+                    const keel::c64 yb = to_c64(beta_gen) * to_c64(v_at(y.data(), bn, -3, r));
+                    CHECK(keel::is_finite(keel::abs(v_at(y_sb.data(), bn, -3, r))));
+                    CHECK(keel::is_finite(keel::abs(v_at(y_hb.data(), bn, -3, r))));
+                    CHECK(keel::abs(to_c64(v_at(y_sb.data(), bn, -3, r)) - (to_c64(alpha_gen) * acc_s + yb)) <=
+                          tol * 200.0);
+                    CHECK(keel::abs(to_c64(v_at(y_hb.data(), bn, -3, r)) - (to_c64(alpha_gen) * acc_h + yb)) <=
+                          tol * 200.0);
+                }
+
+                for (MatrixDiag dg : diags) {
+                    keel::Array<T> A_tb_u = dup_arr(A_tb), A_tri_u = dup_arr(A_tri_d);
+                    if (dg == MatrixDiag::Unit) {
+                        for (keel::usize j = 0; j < bn; ++j) {
+                            A_tri_u[j + j * bn] = T(1);
+                            if (lay == MatrixLayout::ColMajor) {
+                                A_tb_u[((uplo == MatrixUplo::Upper) ? k : 0) + j * ldsb] = nan_val;
+                            } else {
+                                A_tb_u[j * ldsb + ((uplo == MatrixUplo::Upper) ? 0 : k)] = nan_val;
+                            }
+                        }
+                    }
+                    for (MatrixTranspose tr : transes) {
+                        keel::Array<T> x_mv = dup_arr(x), x_sv = dup_arr(x);
+                        tbmv(lay, uplo, tr, dg, bn, k, A_tb_u.data(), ldsb, x_mv.data(), -2);
+                        tbsv(lay, uplo, tr, dg, bn, k, A_tb_u.data(), ldsb, x_sv.data(), -2);
+                        for (keel::usize r = 0; r < bn; ++r) {
+                            keel::c64 acc_mv(0.0, 0.0), acc_sv(0.0, 0.0);
+                            for (keel::usize c = 0; c < bn; ++c) {
+                                T av = (tr == MatrixTranspose::NoTrans) ? A_tri_u[r + c * bn] : A_tri_u[c + r * bn];
+                                if (tr == MatrixTranspose::ConjTrans) av = conj_c(av);
+                                acc_mv += to_c64(av) * to_c64(v_at(x.data(), bn, -2, c));
+                                acc_sv += to_c64(av) * to_c64(v_at(x_sv.data(), bn, -2, c));
+                            }
+                            CHECK(keel::is_finite(keel::abs(v_at(x_mv.data(), bn, -2, r))));
+                            CHECK(keel::is_finite(keel::abs(v_at(x_sv.data(), bn, -2, r))));
+                            CHECK(keel::abs(to_c64(v_at(x_mv.data(), bn, -2, r)) - acc_mv) <= tol * 300.0);
+                            CHECK(keel::abs(acc_sv - to_c64(v_at(x.data(), bn, -2, r))) <= tol * 300.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Packed BLAS-2: SPMV, HPMV, TPMV, TPSV, SPR, HPR, SPR2, HPR2
+    {
+        const keel::usize n = 67;
+        const keel::usize pack_cnt = n * (n + 1) / 2;
+        auto pack_idx = [&](MatrixLayout lay, MatrixUplo uplo, keel::usize r, keel::usize c) -> keel::usize {
+            if (lay == MatrixLayout::ColMajor) {
+                return (uplo == MatrixUplo::Upper) ? (r + c * (c + 1) / 2)
+                                                   : ((n * (n + 1) / 2) - ((n - c) * (n - c + 1) / 2) + (r - c));
+            }
+            return (uplo == MatrixUplo::Lower) ? (c + r * (r + 1) / 2)
+                                               : ((n * (n + 1) / 2) - ((n - r) * (n - r + 1) / 2) + (c - r));
+        };
+
+        for (MatrixLayout lay : layouts) {
+            for (MatrixUplo uplo : uplos) {
+                keel::Array<T> Ap_sym(pack_cnt), Ap_tri(pack_cnt);
+                keel::Array<T> A_sym_d(n * n, T(0)), A_herm_d(n * n, T(0)), A_tri_d(n * n, T(0));
+                for (keel::usize r = 0; r < n; ++r) {
+                    for (keel::usize c = 0; c < n; ++c) {
+                        const bool active = (uplo == MatrixUplo::Upper) ? (r <= c) : (r >= c);
+                        if (!active) continue;
+                        const T v = make_scalar_val<T>(r, c, 3130);
+                        const keel::usize pidx = pack_idx(lay, uplo, r, c);
+                        Ap_sym[pidx] = v;
+                        A_sym_d[r + c * n] = v;
+                        if (r != c) A_sym_d[c + r * n] = v;
+                        T hv = v;
+                        if constexpr (ComplexScalar<T>) {
+                            if (r == c) hv = T(v.real(), R(0));
+                        }
+                        A_herm_d[r + c * n] = hv;
+                        if (r != c) A_herm_d[c + r * n] = conj_c(hv);
+                        const T tv = (r == c) ? (v + T(keel::as<R>(n + 10))) : (v * keel::as<R>(0.05));
+                        Ap_tri[pidx] = tv;
+                        A_tri_d[r + c * n] = tv;
+                    }
+                }
+                keel::Array<T> x(n * 2), y(n * 3);
+                for (keel::usize i = 0; i < x.size(); ++i) x[i] = make_scalar_val<T>(i, 5, 3131);
+                for (keel::usize i = 0; i < y.size(); ++i) y[i] = make_scalar_val<T>(i, 6, 3132);
+
+                keel::Array<T> y_sp = dup_arr(y), y_hp = dup_arr(y);
+                spmv(lay, uplo, n, alpha_gen, Ap_sym.data(), x.data(), -2, beta_gen, y_sp.data(), 3);
+                hpmv(lay, uplo, n, alpha_gen, Ap_sym.data(), x.data(), -2, beta_gen, y_hp.data(), 3);
+                for (keel::usize r = 0; r < n; ++r) {
+                    keel::c64 acc_s(0.0, 0.0), acc_h(0.0, 0.0);
+                    for (keel::usize c = 0; c < n; ++c) {
+                        const keel::c64 xv = to_c64(v_at(x.data(), n, -2, c));
+                        acc_s += to_c64(A_sym_d[r + c * n]) * xv;
+                        acc_h += to_c64(A_herm_d[r + c * n]) * xv;
+                    }
+                    const keel::c64 yb = to_c64(beta_gen) * to_c64(v_at(y.data(), n, 3, r));
+                    CHECK(keel::abs(to_c64(v_at(y_sp.data(), n, 3, r)) - (to_c64(alpha_gen) * acc_s + yb)) <=
+                          tol * 300.0);
+                    CHECK(keel::abs(to_c64(v_at(y_hp.data(), n, 3, r)) - (to_c64(alpha_gen) * acc_h + yb)) <=
+                          tol * 300.0);
+                }
+
+                // SPR, HPR, SPR2, HPR2
+                keel::Array<T> Ap_spr = dup_arr(Ap_sym), Ap_hpr = dup_arr(Ap_sym);
+                keel::Array<T> Ap_spr2 = dup_arr(Ap_sym), Ap_hpr2 = dup_arr(Ap_sym);
+                const R r_alpha = keel::as<R>(0.8);
+                spr(lay, uplo, n, alpha_gen, x.data(), -2, Ap_spr.data());
+                hpr(lay, uplo, n, r_alpha, x.data(), -2, Ap_hpr.data());
+                spr2(lay, uplo, n, alpha_gen, x.data(), -2, y.data(), 3, Ap_spr2.data());
+                hpr2(lay, uplo, n, alpha_gen, x.data(), -2, y.data(), 3, Ap_hpr2.data());
+                for (keel::usize r = 0; r < n; ++r) {
+                    const T xr = v_at(x.data(), n, -2, r);
+                    const T yr = v_at(y.data(), n, 3, r);
+                    for (keel::usize c = 0; c < n; ++c) {
+                        const bool active = (uplo == MatrixUplo::Upper) ? (r <= c) : (r >= c);
+                        if (!active) continue;
+                        const keel::usize pidx = pack_idx(lay, uplo, r, c);
+                        const T xc = v_at(x.data(), n, -2, c);
+                        const T yc = v_at(y.data(), n, 3, c);
+                        const T orig = Ap_sym[pidx];
+                        T orig_h = orig;
+                        if constexpr (ComplexScalar<T>) {
+                            if (r == c) orig_h = T(orig.real(), R(0));
+                        }
+                        CHECK(keel::abs(Ap_spr[pidx] - (orig + alpha_gen * xr * xc)) <= tol * 40.0);
+                        CHECK(keel::abs(Ap_hpr[pidx] - (orig_h + T(r_alpha) * xr * conj_c(xc))) <= tol * 40.0);
+                        CHECK(keel::abs(Ap_spr2[pidx] - (orig + alpha_gen * (xr * yc + yr * xc))) <= tol * 40.0);
+                        CHECK(keel::abs(Ap_hpr2[pidx] -
+                                        (orig_h + alpha_gen * xr * conj_c(yc) + conj_c(alpha_gen) * yr * conj_c(xc))) <=
+                              tol * 40.0);
+                    }
+                }
+
+                // TPMV, TPSV
+                for (MatrixDiag dg : diags) {
+                    keel::Array<T> Ap_tu = dup_arr(Ap_tri), A_td = dup_arr(A_tri_d);
+                    if (dg == MatrixDiag::Unit) {
+                        for (keel::usize j = 0; j < n; ++j) {
+                            Ap_tu[pack_idx(lay, uplo, j, j)] = nan_val;
+                            A_td[j + j * n] = T(1);
+                        }
+                    }
+                    for (MatrixTranspose tr : transes) {
+                        keel::Array<T> x_mv = dup_arr(x), x_sv = dup_arr(x);
+                        tpmv(lay, uplo, tr, dg, n, Ap_tu.data(), x_mv.data(), 2);
+                        tpsv(lay, uplo, tr, dg, n, Ap_tu.data(), x_sv.data(), 2);
+                        for (keel::usize r = 0; r < n; ++r) {
+                            keel::c64 acc_mv(0.0, 0.0), acc_sv(0.0, 0.0);
+                            for (keel::usize c = 0; c < n; ++c) {
+                                T av = (tr == MatrixTranspose::NoTrans) ? A_td[r + c * n] : A_td[c + r * n];
+                                if (tr == MatrixTranspose::ConjTrans) av = conj_c(av);
+                                acc_mv += to_c64(av) * to_c64(v_at(x.data(), n, 2, c));
+                                acc_sv += to_c64(av) * to_c64(v_at(x_sv.data(), n, 2, c));
+                            }
+                            CHECK(keel::is_finite(keel::abs(v_at(x_mv.data(), n, 2, r))));
+                            CHECK(keel::is_finite(keel::abs(v_at(x_sv.data(), n, 2, r))));
+                            CHECK(keel::abs(to_c64(v_at(x_mv.data(), n, 2, r)) - acc_mv) <= tol * 400.0);
+                            CHECK(keel::abs(acc_sv - to_c64(v_at(x.data(), n, 2, r))) <= tol * 400.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+void test_blas2_stage4_full() {
+    test_blas2_stage4_type<keel::f32>(1e-4);
+    test_blas2_stage4_type<keel::f64>(1e-11);
+    test_blas2_stage4_type<keel::c32>(1e-4);
+    test_blas2_stage4_type<keel::c64>(1e-11);
+}
+
 void test_thread_control_and_types() {
     static_assert(!keel::linalg::ScalarTraits<keel::f32>::kIsComplex);
     static_assert(!keel::linalg::ScalarTraits<keel::f64>::kIsComplex);
@@ -2751,6 +3456,7 @@ int main(int argc, char** argv) {
     test_blas1();
     test_blas1_full();
     test_blas2();
+    test_blas2_stage4_full();
     test_gemm();
     test_gemm_stage2_full();
     test_blas3_stage3_full();

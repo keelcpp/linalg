@@ -201,6 +201,170 @@ def main():
         assert_close("numpy:zgemmt_UCT", np.triu(out_zgemmt),
                      np.triu((0.8 - 0.2j) * (zKt.conj().T @ zK2.T) + (0.3 + 0.4j) * zC0), 1e-12, results)
 
+        # 1c. BLAS Level 2 full Stage 4 verification
+        b2m, b2n, kl, ku, bk = 83, 77, 5, 7, 6
+        b2A_rect = load_mat_f64(os.path.join(tmp, "b2_A_rect.bin"), b2m, b2n)
+        b2A_sym = load_mat_f64(os.path.join(tmp, "b2_A_sym.bin"), b2n, b2n)
+        b2A_tri = load_mat_f64(os.path.join(tmp, "b2_A_tri.bin"), b2n, b2n)
+        b2A_gb = load_mat_f64(os.path.join(tmp, "b2_A_gb.bin"), kl + ku + 1, b2n)
+        b2A_tb = load_mat_f64(os.path.join(tmp, "b2_A_tb.bin"), bk + 1, b2n)
+        b2Ap_s = load_vec_f64(os.path.join(tmp, "b2_Ap_s.bin"))
+        b2_xm = load_vec_f64(os.path.join(tmp, "b2_xm.bin"))
+        b2_xn = load_vec_f64(os.path.join(tmp, "b2_xn.bin"))
+        b2_ym = load_vec_f64(os.path.join(tmp, "b2_ym.bin"))
+        b2_yn = load_vec_f64(os.path.join(tmp, "b2_yn.bin"))
+
+        def strided_view(v, length, inc):
+            if inc > 0:
+                return v[:length * inc:inc]
+            step = -inc
+            return v[:length * step:step][::-1]
+
+        out_dgemv = load_vec_f64(os.path.join(tmp, "b2_dgemv.bin"))
+        assert_close("numpy:dgemv_neg_inc", strided_view(out_dgemv, b2m, 3),
+                     1.3 * (b2A_rect @ strided_view(b2_xn, b2n, -2)) - 0.4 * strided_view(b2_ym, b2m, 3), 1e-12, results)
+
+        b2A_symL = np.tril(b2A_sym) + np.tril(b2A_sym, -1).T
+        out_dsymv = load_vec_f64(os.path.join(tmp, "b2_dsymv.bin"))
+        assert_close("numpy:dsymv_L_neg_incy", strided_view(out_dsymv, b2n, -2),
+                     0.85 * (b2A_symL @ strided_view(b2_xn, b2n, 1)) + 0.25 * strided_view(b2_yn, b2n, -2), 1e-12, results)
+
+        out_dtrmv = load_vec_f64(os.path.join(tmp, "b2_dtrmv.bin"))
+        assert_close("numpy:dtrmv_UT", strided_view(out_dtrmv, b2n, 2),
+                     np.triu(b2A_tri).T @ strided_view(b2_xn, b2n, 2), 1e-12, results)
+
+        out_dger = load_mat_f64(os.path.join(tmp, "b2_dger.bin"), b2m, b2n)
+        assert_close("numpy:dger_neg_incy", out_dger,
+                     b2A_rect - 0.6 * np.outer(strided_view(b2_xm, b2m, 2), strided_view(b2_yn, b2n, -2)), 1e-12, results)
+
+        out_dsyr2 = load_mat_f64(os.path.join(tmp, "b2_dsyr2.bin"), b2n, b2n)
+        xv2 = strided_view(b2_xn, b2n, 2)
+        yv3 = strided_view(b2_yn, b2n, 3)
+        assert_close("numpy:dsyr2_U", np.triu(out_dsyr2),
+                     np.triu(b2A_sym + 0.7 * (np.outer(xv2, yv3) + np.outer(yv3, xv2))), 1e-12, results)
+
+        gb_dense = np.zeros((b2m, b2n))
+        for j in range(b2n):
+            for i in range(max(0, j - ku), min(b2m, j + kl + 1)):
+                gb_dense[i, j] = b2A_gb[ku + i - j, j]
+        out_dgbmv = load_vec_f64(os.path.join(tmp, "b2_dgbmv.bin"))
+        assert_close("numpy:dgbmv_T", strided_view(out_dgbmv, b2n, 2),
+                     1.1 * (gb_dense.T @ strided_view(b2_xm, b2m, 1)) - 0.3 * strided_view(b2_yn, b2n, 2), 1e-12, results)
+
+        tb_dense = np.zeros((b2n, b2n))
+        for j in range(b2n):
+            for i in range(max(0, j - bk), j + 1):
+                tb_dense[i, j] = b2A_tb[bk + i - j, j]
+        out_dtbsv = load_vec_f64(os.path.join(tmp, "b2_dtbsv.bin"))
+        assert_close("scipy:dtbsv_UN", strided_view(out_dtbsv, b2n, 1),
+                     sla.solve_triangular(tb_dense, strided_view(b2_xn, b2n, 1), lower=False), 1e-12, results)
+
+        sp_dense = np.zeros((b2n, b2n))
+        p = 0
+        for j in range(b2n):
+            sp_dense[:j + 1, j] = b2Ap_s[p:p + j + 1]
+            p += j + 1
+        sp_symU = sp_dense + np.triu(sp_dense, 1).T
+        out_dspmv = load_vec_f64(os.path.join(tmp, "b2_dspmv.bin"))
+        assert_close("numpy:dspmv_U", strided_view(out_dspmv, b2n, 1),
+                     0.9 * (sp_symU @ xv2) + 0.4 * strided_view(b2_yn, b2n, 1), 1e-12, results)
+
+        out_dspr2 = load_vec_f64(os.path.join(tmp, "b2_dspr2.bin"))
+        ref_spr2_mat = sp_symU - 0.5 * (np.outer(strided_view(b2_xn, b2n, 1), strided_view(b2_yn, b2n, 2)) +
+                                        np.outer(strided_view(b2_yn, b2n, 2), strided_view(b2_xn, b2n, 1)))
+        ref_spr2 = np.concatenate([ref_spr2_mat[:j + 1, j] for j in range(b2n)])
+        assert_close("numpy:dspr2_U", out_dspr2, ref_spr2, 1e-12, results)
+
+        # Complex Stage 4 checks
+        zA_rect = load_mat_c64(os.path.join(tmp, "b2_zA_rect.bin"), b2m, b2n)
+        zA_herm = load_mat_c64(os.path.join(tmp, "b2_zA_herm.bin"), b2n, b2n)
+        zA_tri = load_mat_c64(os.path.join(tmp, "b2_zA_tri.bin"), b2n, b2n)
+        zA_hb = load_mat_c64(os.path.join(tmp, "b2_zA_hb.bin"), bk + 1, b2n)
+        zAp_h = load_vec_c64(os.path.join(tmp, "b2_zAp_h.bin"))
+        zAp_t = load_vec_c64(os.path.join(tmp, "b2_zAp_t.bin"))
+        z_xm = load_vec_c64(os.path.join(tmp, "b2_zxm.bin"))
+        z_xn = load_vec_c64(os.path.join(tmp, "b2_zxn.bin"))
+        z_ym = load_vec_c64(os.path.join(tmp, "b2_zym.bin"))
+        z_yn = load_vec_c64(os.path.join(tmp, "b2_zyn.bin"))
+
+        zA_rect_rm = np.fromfile(os.path.join(tmp, "b2_zA_rect.bin"), dtype="<c16").reshape((b2m, b2n), order="C")
+        out_zgemv_rm = load_vec_c64(os.path.join(tmp, "b2_zgemv_rm.bin"))
+        assert_close("numpy:zgemv_rm_C", strided_view(out_zgemv_rm, b2n, -3),
+                     (1.1 - 0.3j) * (zA_rect_rm.conj().T @ strided_view(z_xm, b2m, 2)) +
+                     (0.2 + 0.5j) * strided_view(z_yn, b2n, -3), 1e-12, results)
+
+        zA_herm_rm = np.fromfile(os.path.join(tmp, "b2_zA_herm.bin"), dtype="<c16").reshape((b2n, b2n), order="C")
+        zH_u = np.triu(zA_herm_rm, 1) + np.triu(zA_herm_rm, 1).conj().T + np.diag(np.real(np.diag(zA_herm_rm)))
+        out_zhemv_rm = load_vec_c64(os.path.join(tmp, "b2_zhemv_rm.bin"))
+        assert_close("numpy:zhemv_rm_U", strided_view(out_zhemv_rm, b2n, 1),
+                     (0.9 + 0.2j) * (zH_u @ strided_view(z_xn, b2n, 1)) +
+                     (-0.4 + 0.1j) * strided_view(z_yn, b2n, 1), 1e-12, results)
+
+        zL_u = np.tril(zA_tri, -1) + np.eye(b2n)
+        out_ztrsv = load_vec_c64(os.path.join(tmp, "b2_ztrsv.bin"))
+        assert_close("scipy:ztrsv_LCU", strided_view(out_ztrsv, b2n, -2),
+                     sla.inv(zL_u.conj().T) @ strided_view(z_xn, b2n, -2), 1e-11, results)
+
+        out_zgerc = load_mat_c64(os.path.join(tmp, "b2_zgerc.bin"), b2m, b2n)
+        assert_close("numpy:zgerc", out_zgerc,
+                     zA_rect + (0.6 - 0.4j) * np.outer(strided_view(z_xm, b2m, 1),
+                                                       np.conj(strided_view(z_yn, b2n, 2))), 1e-12, results)
+
+        out_zher2_rm = np.fromfile(os.path.join(tmp, "b2_zher2_rm.bin"), dtype="<c16").reshape((b2n, b2n), order="C")
+        zx2 = strided_view(z_xn, b2n, 2)
+        zy3 = strided_view(z_yn, b2n, 3)
+        ah2 = 0.7 - 0.5j
+        zher2_ref = np.tril(zA_herm_rm + ah2 * np.outer(zx2, np.conj(zy3)) + np.conj(ah2) * np.outer(zy3, np.conj(zx2)))
+        np.fill_diagonal(zher2_ref, np.real(np.diag(zher2_ref)))
+        assert_close("numpy:zher2_rm_L", np.tril(out_zher2_rm), zher2_ref, 1e-12, results)
+
+        zhb_dense = np.zeros((b2n, b2n), dtype=np.complex128)
+        for j in range(b2n):
+            zhb_dense[j, j] = np.real(zA_hb[0, j])
+            for i in range(j + 1, min(b2n, j + bk + 1)):
+                v = zA_hb[i - j, j]
+                zhb_dense[i, j] = v
+                zhb_dense[j, i] = np.conj(v)
+        out_zhbmv = load_vec_c64(os.path.join(tmp, "b2_zhbmv.bin"))
+        assert_close("numpy:zhbmv_L", strided_view(out_zhbmv, b2n, 2),
+                     (0.8 - 0.3j) * (zhb_dense @ strided_view(z_xn, b2n, 1)) +
+                     (0.1 + 0.2j) * strided_view(z_yn, b2n, 2), 1e-12, results)
+
+        zhp_dense = np.zeros((b2n, b2n), dtype=np.complex128)
+        tp_dense = np.zeros((b2n, b2n), dtype=np.complex128)
+        p = 0
+        for j in range(b2n):
+            zhp_dense[j, j] = np.real(zAp_h[p])
+            zhp_dense[j + 1:, j] = zAp_h[p + 1:p + b2n - j]
+            zhp_dense[j, j + 1:] = np.conj(zAp_h[p + 1:p + b2n - j])
+            tp_dense[j:, j] = zAp_t[p:p + b2n - j]
+            p += b2n - j
+        out_zhpmv = load_vec_c64(os.path.join(tmp, "b2_zhpmv.bin"))
+        assert_close("numpy:zhpmv_L", strided_view(out_zhpmv, b2n, 1),
+                     (0.5 + 0.7j) * (zhp_dense @ strided_view(z_xn, b2n, 1)) +
+                     (0.3 - 0.1j) * strided_view(z_yn, b2n, 1), 1e-12, results)
+
+        out_ztpsv = load_vec_c64(os.path.join(tmp, "b2_ztpsv.bin"))
+        assert_close("scipy:ztpsv_LCN", strided_view(out_ztpsv, b2n, 2),
+                     sla.inv(tp_dense.conj().T) @ strided_view(z_xn, b2n, 2), 1e-11, results)
+
+        out_zhpr2 = load_vec_c64(os.path.join(tmp, "b2_zhpr2.bin"))
+        zhp_u_raw = np.zeros((b2n, b2n), dtype=np.complex128)
+        p = 0
+        for j in range(b2n):
+            zhp_u_raw[:j + 1, j] = zAp_h[p:p + j + 1]
+            p += j + 1
+        zhp_u_raw = np.triu(zhp_u_raw)
+        np.fill_diagonal(zhp_u_raw, np.real(np.diag(zhp_u_raw)))
+        zx_m2 = strided_view(z_xn, b2n, 2)
+        zy_n3 = strided_view(z_yn, b2n, -3)
+        ahp2 = -0.4 + 0.6j
+        ref_zhpr2_m = np.triu(zhp_u_raw + ahp2 * np.outer(zx_m2, np.conj(zy_n3)) +
+                              np.conj(ahp2) * np.outer(zy_n3, np.conj(zx_m2)))
+        np.fill_diagonal(ref_zhpr2_m, np.real(np.diag(ref_zhpr2_m)))
+        ref_zhpr2 = np.concatenate([ref_zhpr2_m[:j + 1, j] for j in range(b2n)])
+        assert_close("numpy:zhpr2_U", out_zhpr2, ref_zhpr2, 1e-12, results)
+
         # 2. Linear solve, complex inv, tall least squares
         sA = load_mat_f64(os.path.join(tmp, "solve_A.bin"), 140, 140)
         sB = load_mat_f64(os.path.join(tmp, "solve_B.bin"), 140, 4)

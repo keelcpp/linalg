@@ -52,10 +52,10 @@
 - [x] Проверить точность и скорость против `OpenBLAS 1T` во всех режимах `Side`/`Uplo`/`Trans`/`Diag`.
 
 ## Этап 4. Полный BLAS Level 2 (`f32, f64, c32, c64`, `1T`)
-- [ ] Ускорить плотные операции (Highway + L2-тайлинг): `gemv` (4-колоночное/4-строчное слияние, `NoTrans`/`Trans`/`ConjTrans`), `symv`, `hemv`, `trmv`, `trsv`, `ger`, `geru`, `gerc`, `syr`, `her`, `syr2`, `her2`.
-- [ ] Добавить ленточные матрицы: `gbmv`, `sbmv`, `hbmv`, `tbmv`, `tbsv`.
-- [ ] Добавить упакованные (packed) матрицы: `spmv`, `hpmv`, `tpmv`, `tpsv`, `spr`, `hpr`, `spr2`, `hpr2`.
-- [ ] Покрыть тестами, `verify_reference.py` и замерами `bench_vs_openblas` (`1T`).
+- [x] Ускорить плотные операции (Highway + L2-тайлинг): `gemv` (4-колоночное/4-строчное слияние, `NoTrans`/`Trans`/`ConjTrans`), `symv`, `hemv`, `trmv`, `trsv`, `ger`, `geru`, `gerc`, `syr`, `her`, `syr2`, `her2`.
+- [x] Добавить ленточные матрицы: `gbmv`, `sbmv`, `hbmv`, `tbmv`, `tbsv`.
+- [x] Добавить упакованные (packed) матрицы: `spmv`, `hpmv`, `tpmv`, `tpsv`, `spr`, `hpr`, `spr2`, `hpr2`.
+- [x] Покрыть тестами, `verify_reference.py` и замерами `bench_vs_openblas` (`1T`).
 
 ## Этап 5. Линейные решатели и треугольные/ленточные факторизации (`f32, f64, c32, c64`, `1T`)
 - [ ] **Cholesky (`Upper`/`Lower`):** fast-path для `N <= 64` + блочный алгоритм на новых `syrk`/`herk` и `trsm`; добавить `cholesky_solve` (`potrs`), `cholesky_inv` (`potri`), `cholesky_rcond` (`pocon`), `cholesky_pivoted` (`pstrf`).
@@ -101,7 +101,22 @@
 | `dasum` (`f64`) | 4096 / 1048576 | — | 24.9 / 15.4 GF/s | 24.2 / 12.1 GF/s | 97.1% / 79.0% |
 | `idamax` (`f64`) | 4096 / 1048576 | — | 9.8 / 7.4 GF/s | 9.3 / 9.4 GF/s | 94.8% / **127.7%** |
 | `drot` (`f64`) | 4096 / 1048576 | — | 24.6 / 23.5 GF/s | 29.8 / 22.9 GF/s | **120.9%** / 97.3% |
-| `dgemv` (`f64`) | 1024 | — | 0.085 ms (24.7 GF/s) | 0.121 ms (17.4 GF/s) | 70.4% |
+| `sgemv` (`f32`) | 64 / 256 / 1024 | — | 60.8 / 61.6 / 50.9 GF/s | 60.0 / 58.6 / 46.3 GF/s | 98.6% / 95.0% / 90.9% |
+| `dgemv` (`f64`) | 64 / 256 / 1024 | — | 34.1 / 25.2 / 23.6 GF/s | 44.2 / 28.6 / 22.3 GF/s | **129.7% / 113.6%** / 94.7% |
+| `dgemv(T)` (`f64`) | 64 / 256 / 1024 | — | 32.5 / 28.5 / 25.0 GF/s | 37.5 / 30.2 / 25.2 GF/s | **115.3% / 106.0% / 101.0%** |
+| `zgemv` (`c64`) | 64 / 256 / 1024 | — | 48.8 / 42.2 / 43.2 GF/s | 59.0 / 42.1 / 40.4 GF/s | **120.9%** / 99.8% / 93.5% |
+| `zgemv(C)` (`c64`) | 64 / 256 / 1024 | — | 42.8 / 38.7 / 40.3 GF/s | 50.1 / 42.2 / 43.7 GF/s | **117.1% / 109.2% / 108.5%** |
+| `dsymv` (`f64`) | 64 / 256 / 1024 | — | 25.8 / 35.2 / 34.6 GF/s | 26.7 / 37.2 / 30.8 GF/s | **103.3% / 105.9%** / 88.9% |
+| `zhemv` (`c64`) | 64 / 256 / 1024 | — | 22.8 / 21.7 / 21.6 GF/s | 28.8 / 38.2 / 43.5 GF/s | **126.2% / 176.0% / 201.8%** |
+| `dtrmv` (`f64`) | 64 / 256 / 1024 | — | 9.1 / 16.3 / 18.8 GF/s | 13.5 / 20.1 / 17.1 GF/s | **148.8% / 123.3%** / 91.2% |
+| `dtrsv` (`f64`) | 64 / 256 / 1024 | — | 6.3 / 13.9 / 18.3 GF/s | 8.5 / 17.6 / 17.8 GF/s | **135.7% / 126.8%** / 97.4% |
+| `ztrsv` (`c64`) | 64 / 256 / 1024 | — | 13.4 / 24.3 / 33.2 GF/s | 67.2 / 39.2 / 26.6 GF/s | **503.1% / 161.5%** / 80.0% |
+| `dger` (`f64`) | 64 / 256 / 1024 | — | 15.0 / 15.3 / 15.6 GF/s | 23.0 / 18.6 / 19.2 GF/s | **153.7% / 121.6% / 123.0%** |
+| `zgerc` (`c64`) | 64 / 256 / 1024 | — | 29.5 / 30.8 / 24.4 GF/s | 26.2 / 30.6 / 28.6 GF/s | 88.9% / 99.3% / **117.4%** |
+| `dsyr2` (`f64`) | 64 / 256 / 1024 | — | 10.5 / 16.6 / 17.9 GF/s | 26.5 / 29.6 / 19.2 GF/s | **251.8% / 178.0% / 107.6%** |
+| `dgbmv(bw=8)` (`f64`) | 1024 | — | 5.5 GF/s | 5.3 GF/s | 97.8% |
+| `dspmv` (`f64`) | 1024 | — | 20.3 GF/s | 27.2 GF/s | **133.8%** |
+| `dtpsv` (`f64`) | 1024 | — | 15.3 GF/s | 16.3 GF/s | **106.0%** |
 | `SGEMM` (`f32`) | 8 / 32 / 64 | — | 14.6 / 94.3 / 118.8 GF/s | 30.8 / 131.4 / 142.2 GF/s | **211.1% / 139.4% / 119.7%** |
 | `SGEMM` (`f32`) | 256 / 512 / 1024 | — | 138.6 / 138.9 / 140.8 GF/s | 131.1 / 135.7 / 133.2 GF/s | 94.5% / 97.7% / 94.6% |
 | `DGEMM` (`f64`) | 8 / 32 / 64 | 30.1 GF/s (@64) | 13.5 / 46.7 / 56.8 GF/s | 29.1 / 66.6 / 52.6 GF/s | **215.3% / 142.6%** / 92.7% |
@@ -155,9 +170,14 @@
   - Комплексное микроядро `MicrokernelComplexInterleaved` (`2vec × 3` на 16 регистрах с чистыми `MulAdd` по `u`/`v` и `Reverse2` в эпилоге) дало 100% загрузку FMA без спиллов при сохранении побитовой эрмитовой симметрии для `A * A^H` и `A^H * A`.
   - Дополнены `tests/test_linalg.cpp`, `tests/verify_reference.py` (**31/31**), `benchmarks/bench_vs_openblas.cpp`. Все три сборки (`Release`, `NO_EXCEPTIONS_RTTI=ON`, `WITH_HIGHWAY=OFF`) прошли `ctest` **3/3**.
   - В `1T` против OpenBLAS: `dgemm` **103.6%–215.3%** (до `67.7 GF/s`), `dgemm(NT)` **103.1%–105.3%**, `zgemm` **99.5%–124.4%** (до `70.2 GF/s`), `zgemm(CN)` **101.8%–102.1%**, `cgemm` **95.5%–142.7%** (до `142.0 GF/s`), `sgemm` **88.9%–211.1%** (до `142.2 GF/s`). Следующий шаг — **Этап 3 (Полный BLAS Level 3)**.
-- **2026-11-29 (Этап 3 выполнен):**
+- **2026-11-29 (Этап 3 выполнен, коммит `5ca8582`):**
   - В [`include/keel/linalg/blas3.h`](include/keel/linalg/blas3.h) добавлены все перегрузки Stage 3 (`trsm`, `trmm`, `syrk`, `herk`, `syr2k`, `her2k`, `symm`, `hemm`, `gemmt` для `f32, f64, c32, c64`, `ColMajor` и `RowMajor`).
   - Микроядра и упаковка `GEMM` вынесены в переиспользуемый заголовок `src/blas3_microkernels_inl.h` (multi-target без `#pragma once`) и `src/blas3_layout_inl.h`; Stage 3 реализован в `src/trsm_syrk_highway.cpp` и `src/trsm_syrk_portable.cpp` с нулём кучевых аллокаций (`keel::get_scratch(nullptr)` + стековые буферы) и строгой защитой от чтения неактивных треугольников, диагонали при `Unit` и мнимой части диагонали в `hemm`/`herk`/`her2k` (`NaN`-guard).
   - Реализованы рекурсивный `trsm` (базовый SIMD-решатель `32×32` с предвычисленными `inv_d` и развёрткой на `2 * N` столбцов + `gemm`), рекурсивный `trmm` (базовый `64×64` микроядерный блок поверх упакованного `B`), треугольный `gemmt`/`syrk`/`herk`/`syr2k`/`her2k` и симметрично/эрмитово-панельный `symm`/`hemm` (повторно использующие быстрые `PackA`/`PackB` на внедиагональных макроблоках).
   - Дополнены [`tests/test_linalg.cpp`](tests/test_linalg.cpp) (`test_blas3_stage3_full`), [`tests/verify_reference.py`](tests/verify_reference.py) (**45/45**) и [`benchmarks/bench_vs_openblas.cpp`](benchmarks/bench_vs_openblas.cpp). Все три сборки (`Release`, `KEEL_LINALG_NO_EXCEPTIONS_RTTI=ON`, `KEEL_LINALG_WITH_HIGHWAY=OFF`) прошли `ctest` **3/3**.
   - В `1T` против OpenBLAS: `dtrsm` **93.7%–105.5%**, `ztrsm` **102.4%–128.3%**, `strsm` **60.8%–81.8%** (`109.6 GF/s` при `N=1024`), `dtrmm` **91.6%–100.7%**, `ztrmm` **85.7%–94.2%**, `ssyrk` **88.2%–96.3%**, `dsyrk` **92.7%–98.8%**, `zherk` **95.7%–98.7%**, `dsyr2k` **91.9%–97.9%**, `zher2k` **95.0%–96.8%**, `dsymm` **93.4%–102.5%**, `zhemm` **100.0%–101.5%**, `dgemmt` **144.4%–359.7%**. За счёт ускорения `trsm`/`syrk` косвенно вырос `cholesky_upper` (`40.2 GF/s`, `82.5%` при `N=1024`). Следующий шаг — **Этап 4 (Полный BLAS Level 2)**.
+- **2026-11-29 (Этап 4 выполнен):**
+  - В [`include/keel/linalg/blas2.h`](include/keel/linalg/blas2.h) добавлены все 25 операций BLAS Level 2 для `f32, f64, c32, c64` (`ColMajor` и `RowMajor`, произвольные `isize` шаги `incx`/`incy`, включая отрицательные): плотные (`gemv`, `symv`, `hemv`, `trmv`, `trsv`, `ger`, `geru`, `gerc`, `syr`, `her`, `syr2`, `her2`), ленточные (`gbmv`, `sbmv`, `hbmv`, `tbmv`, `tbsv`) и упакованные (`spmv`, `hpmv`, `tpmv`, `tpsv`, `spr`, `hpr`, `spr2`, `hpr2`).
+  - Реализованы общие адаптеры раскладки/шагов (`src/blas2_layout_inl.h`), portable-ветка (`src/blas2_portable.cpp`) и Highway SIMD ядра (`src/blas2_highway.cpp`): L1-strip-mined 8-колоночный/4-строчный `gemv` (interleaved SIMD для комплексного `c32`/`c64`), двунаправленный 4/2-колоночный `symv`/`hemv`, блочные `kNb=64` `trmv` и `trsv` поверх быстрых `gemv`, векторизованные rank-1/rank-2 и SIMD-сегментные ядра для banded и packed матриц с `NaN`-guard для `beta == 0`, `Unit`-диагонали и мнимой части эрмитовой диагонали.
+  - Расширены [`tests/test_linalg.cpp`](tests/test_linalg.cpp) (`test_blas2_stage4_full`), [`tests/verify_reference.py`](tests/verify_reference.py) (**63/63**) и [`benchmarks/bench_vs_openblas.cpp`](benchmarks/bench_vs_openblas.cpp). Все три сборки (`Release`, `NO_EXCEPTIONS_RTTI=ON`, `WITH_HIGHWAY=OFF`) прошли `ctest` **3/3**.
+  - В `1T` против OpenBLAS: `sgemv` **90.9%–98.6%**, `dgemv` **94.7%–129.7%**, `dgemv(T)` **101.0%–115.3%**, `zgemv` **93.5%–120.9%**, `zgemv(C)` **108.5%–117.1%**, `dsymv` **88.9%–105.9%**, `zhemv` **126.2%–201.8%**, блочные `dtrmv` **91.2%–148.8%**, `dtrsv` **97.4%–135.7%**, `ztrsv` **80.0%–503.1%**, `dger` **121.6%–153.7%**, `zgerc` **88.9%–117.4%**, `dsyr2` **107.6%–251.8%**, `dgbmv(bw=8)` **97.8%**, `dspmv` **133.8%**, `dtpsv` **106.0%**. Следующий шаг — **Этап 5 (Прямые решатели, факторизации LU/Cholesky/QR и `Bidiag/Tridiag`)**.

@@ -429,36 +429,4 @@ void rotm(usize n, f64* x, isize incx, f64* y, isize incy, const f64* param) noe
     blas1_scalar::rotm_strided(n, x, incx, y, incy, param);
 }
 
-// ============================================================================
-// BLAS Level 2 (Transposed Real GEMV)
-// ============================================================================
-
-void gemv(MatrixTranspose trans, usize m, usize n, f64 alpha, const f64* A, usize lda, const f64* x, usize incx,
-          f64 beta, f64* y, usize incy) noexcept {
-    if (trans == MatrixTranspose::NoTrans) {
-        gemv(m, n, alpha, A, lda, x, incx, beta, y, incy);
-        return;
-    }
-    // op(A) = A^T is n x m, y has length n, x has length m.
-    if (n == 0) return;
-    if (beta == 0.0) {
-        for (usize j = 0; j < n; ++j) y[j * incy] = 0.0;
-    } else if (beta != 1.0) {
-        for (usize j = 0; j < n; ++j) y[j * incy] *= beta;
-    }
-    if (alpha == 0.0 || m == 0) return;
-    for (usize j = 0; j < n; ++j) {
-        const f64* aj = A + j * lda;
-        f64 sum = 0.0;
-        if (incx == 1) {
-            sum = dot(m, aj, x);
-        } else {
-            for (usize i = 0; i < m; ++i) {
-                sum += aj[i] * x[i * incx];
-            }
-        }
-        y[j * incy] += alpha * sum;
-    }
-}
-
 } // namespace keel::linalg

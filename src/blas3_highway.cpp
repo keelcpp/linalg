@@ -1266,7 +1266,7 @@ void gemm(MatrixTranspose transa, MatrixTranspose transb,
 
     // Fast GEMV dispatch for single-column RHS (avoids BLIS packing overhead).
     if (n == 1) {
-        const keel::usize incx = (transb == MatrixTranspose::NoTrans) ? 1 : ldb;
+        const keel::isize incx = (transb == MatrixTranspose::NoTrans) ? keel::isize(1) : keel::as<keel::isize>(ldb);
         const keel::usize a_rows = (transa == MatrixTranspose::NoTrans) ? m : k;
         const keel::usize a_cols = (transa == MatrixTranspose::NoTrans) ? k : m;
         gemv(transa, a_rows, a_cols, alpha, A, lda, B, incx, beta, C, 1);
@@ -1311,7 +1311,7 @@ void gemm(MatrixTranspose transa, MatrixTranspose transb,
         if (transb == MatrixTranspose::NoTrans) {
             gemv(transa, a_rows, a_cols, alpha, A, lda, B, 1, beta, C, 1);
         } else if (transb == MatrixTranspose::Trans) {
-            gemv(transa, a_rows, a_cols, alpha, A, lda, B, ldb, beta, C, 1);
+            gemv(transa, a_rows, a_cols, alpha, A, lda, B, keel::as<keel::isize>(ldb), beta, C, 1);
         } else {
             // ConjTrans on a 1 x k row vector B: conjugate into contiguous scratch buffer.
             keel::ArenaTemp scratch = keel::get_scratch(nullptr);
