@@ -121,7 +121,28 @@ struct OpenBlasApi {
 
     void (*dgesv)(const i32* n, const i32* nrhs, f64* a, const i32* lda, i32* ipiv, f64* b, const i32* ldb,
                   i32* info) = nullptr;
+    void (*spotrf)(const char* uplo, const i32* n, f32* a, const i32* lda, i32* info, usize uplo_len) = nullptr;
     void (*dpotrf)(const char* uplo, const i32* n, f64* a, const i32* lda, i32* info, usize uplo_len) = nullptr;
+    void (*zpotrf)(const char* uplo, const i32* n, void* a, const i32* lda, i32* info, usize uplo_len) = nullptr;
+    void (*sgetrf)(const i32* m, const i32* n, f32* a, const i32* lda, i32* ipiv, i32* info) = nullptr;
+    void (*dgetrf)(const i32* m, const i32* n, f64* a, const i32* lda, i32* ipiv, i32* info) = nullptr;
+    void (*zgetrf)(const i32* m, const i32* n, void* a, const i32* lda, i32* ipiv, i32* info) = nullptr;
+    void (*dgetri)(const i32* n, f64* a, const i32* lda, const i32* ipiv, f64* work, const i32* lwork,
+                   i32* info) = nullptr;
+    void (*dpotri)(const char* uplo, const i32* n, f64* a, const i32* lda, i32* info, usize uplo_len) = nullptr;
+    void (*dtrtri)(const char* uplo, const char* diag, const i32* n, f64* a, const i32* lda, i32* info,
+                   usize uplo_len, usize diag_len) = nullptr;
+    void (*dsytrf)(const char* uplo, const i32* n, f64* a, const i32* lda, i32* ipiv, f64* work, const i32* lwork,
+                   i32* info, usize uplo_len) = nullptr;
+    void (*zhetrf)(const char* uplo, const i32* n, void* a, const i32* lda, i32* ipiv, void* work, const i32* lwork,
+                   i32* info, usize uplo_len) = nullptr;
+    void (*dgtsv)(const i32* n, const i32* nrhs, f64* dl, f64* d, f64* du, f64* b, const i32* ldb,
+                  i32* info) = nullptr;
+    void (*dptsv)(const i32* n, const i32* nrhs, f64* d, f64* e, f64* b, const i32* ldb, i32* info) = nullptr;
+    void (*dgbtrf)(const i32* m, const i32* n, const i32* kl, const i32* ku, f64* ab, const i32* ldab, i32* ipiv,
+                   i32* info) = nullptr;
+    void (*dpbtrf)(const char* uplo, const i32* n, const i32* kd, f64* ab, const i32* ldab, i32* info,
+                   usize uplo_len) = nullptr;
     void (*dgeqrf)(const i32* m, const i32* n, f64* a, const i32* lda, f64* tau, f64* work, const i32* lwork,
                    i32* info) = nullptr;
     void (*dorgqr)(const i32* m, const i32* n, const i32* k, f64* a, const i32* lda, const f64* tau, f64* work,
@@ -263,7 +284,21 @@ bool try_load_openblas(OpenBlasApi& api, StringRef explicit_path, u32 threads) {
         api.cblas_zhemm = resolve_sym<decltype(api.cblas_zhemm)>(api.lib, "cblas_zhemm");
         api.cblas_dgemmt = resolve_sym<decltype(api.cblas_dgemmt)>(api.lib, "cblas_dgemmt");
         api.dgesv = resolve_sym<decltype(api.dgesv)>(api.lib, "dgesv_");
+        api.spotrf = resolve_sym<decltype(api.spotrf)>(api.lib, "spotrf_");
         api.dpotrf = resolve_sym<decltype(api.dpotrf)>(api.lib, "dpotrf_");
+        api.zpotrf = resolve_sym<decltype(api.zpotrf)>(api.lib, "zpotrf_");
+        api.sgetrf = resolve_sym<decltype(api.sgetrf)>(api.lib, "sgetrf_");
+        api.dgetrf = resolve_sym<decltype(api.dgetrf)>(api.lib, "dgetrf_");
+        api.zgetrf = resolve_sym<decltype(api.zgetrf)>(api.lib, "zgetrf_");
+        api.dgetri = resolve_sym<decltype(api.dgetri)>(api.lib, "dgetri_");
+        api.dpotri = resolve_sym<decltype(api.dpotri)>(api.lib, "dpotri_");
+        api.dtrtri = resolve_sym<decltype(api.dtrtri)>(api.lib, "dtrtri_");
+        api.dsytrf = resolve_sym<decltype(api.dsytrf)>(api.lib, "dsytrf_");
+        api.zhetrf = resolve_sym<decltype(api.zhetrf)>(api.lib, "zhetrf_");
+        api.dgtsv = resolve_sym<decltype(api.dgtsv)>(api.lib, "dgtsv_");
+        api.dptsv = resolve_sym<decltype(api.dptsv)>(api.lib, "dptsv_");
+        api.dgbtrf = resolve_sym<decltype(api.dgbtrf)>(api.lib, "dgbtrf_");
+        api.dpbtrf = resolve_sym<decltype(api.dpbtrf)>(api.lib, "dpbtrf_");
         api.dgeqrf = resolve_sym<decltype(api.dgeqrf)>(api.lib, "dgeqrf_");
         api.dorgqr = resolve_sym<decltype(api.dorgqr)>(api.lib, "dorgqr_");
         api.dsyevd = resolve_sym<decltype(api.dsyevd)>(api.lib, "dsyevd_");
@@ -325,6 +360,25 @@ void fill_cmat(c64* dst, usize n, u64 seed) {
     }
     for (usize i = 0; i < n; ++i) {
         dst[i + i * n] += c64(as<f64>(n) + 2.0, 0.0);
+    }
+}
+
+void fill_diag_dom_c64(c64* dst, usize n, u64 seed) {
+    fill_cmat(dst, n, seed);
+    for (usize i = 0; i < n; ++i) {
+        dst[i + i * n] += c64(as<f64>(n) + 2.0, 0.5);
+    }
+}
+
+void fill_hpd_c64(c64* dst, usize n, u64 seed) {
+    fill_cmat(dst, n, seed);
+    for (usize j = 0; j < n; ++j) {
+        for (usize i = 0; i < j; ++i) {
+            const c64 v = 0.5 * (dst[i + j * n] + keel::conj(dst[j + i * n]));
+            dst[i + j * n] = v;
+            dst[j + i * n] = keel::conj(v);
+        }
+        dst[j + j * n] = c64(dst[j + j * n].real() + as<f64>(n) + 4.0, 0.0);
     }
 }
 
@@ -1761,6 +1815,469 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         const f64 flops = (1.0 / 3.0) * as<f64>(n) * as<f64>(n) * as<f64>(n);
         print_row("cholesky_upper", n, kt * 1e3, flops / kt * 1e-9, ob.dpotrf != nullptr, ot * 1e3,
                   (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+    }
+
+    // Stage 5 in-place Cholesky (spotrf, dpotrf_L, zpotrf) & LU (sgetrf, dgetrf, zgetrf)
+    for (usize si = 0; si < chol_count; ++si) {
+        const usize n = chol_sizes[si];
+        const i32 ni = as<i32>(n);
+        const u32 reps = (n <= 64) ? 400u : (n <= 256) ? 30u : (n <= 512) ? 8u : 2u;
+        const f64 dn = as<f64>(n);
+
+        // spotrf(L)
+        {
+            Array<f32> A(n * n), Ak(n * n), Ao(n * n);
+            Array<f64> Ad(n * n);
+            fill_spd_f64(Ad.data(), n, 92 + si);
+            for (usize i = 0; i < n * n; ++i) A[i] = as<f32>(Ad[i]);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(f32));
+                    (void)keel::linalg::cholesky_factor(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n);
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.spotrf) {
+                i32 info = 0;
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(f32));
+                        ob.spotrf("L", &ni, Ao.data(), &ni, &info, 1);
+                    },
+                    reps);
+                for (usize j = 0; j < n; ++j)
+                    for (usize i = j; i < n; ++i) {
+                        const f64 d = keel::abs(as<f64>(Ak[i + j * n] - Ao[i + j * n]));
+                        if (d > err) err = d;
+                    }
+            }
+            const f64 flops = (1.0 / 3.0) * dn * dn * dn;
+            print_row("spotrf(L)", n, kt * 1e3, flops / kt * 1e-9, ob.spotrf != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        // dpotrf(L)
+        {
+            Array<f64> A(n * n), Ak(n * n), Ao(n * n);
+            fill_spd_f64(A.data(), n, 93 + si);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
+                    (void)keel::linalg::cholesky_factor(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n);
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.dpotrf) {
+                i32 info = 0;
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                        ob.dpotrf("L", &ni, Ao.data(), &ni, &info, 1);
+                    },
+                    reps);
+                for (usize j = 0; j < n; ++j)
+                    for (usize i = j; i < n; ++i) {
+                        const f64 d = keel::abs(Ak[i + j * n] - Ao[i + j * n]);
+                        if (d > err) err = d;
+                    }
+            }
+            const f64 flops = (1.0 / 3.0) * dn * dn * dn;
+            print_row("dpotrf(L)", n, kt * 1e3, flops / kt * 1e-9, ob.dpotrf != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        // zpotrf(U)
+        {
+            Array<c64> A(n * n), Ak(n * n), Ao(n * n);
+            fill_hpd_c64(A.data(), n, 94 + si);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
+                    (void)keel::linalg::cholesky_factor(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n);
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.zpotrf) {
+                i32 info = 0;
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(c64));
+                        ob.zpotrf("U", &ni, Ao.data(), &ni, &info, 1);
+                    },
+                    reps);
+                for (usize j = 0; j < n; ++j)
+                    for (usize i = 0; i <= j; ++i) {
+                        const f64 d = keel::abs(Ak[i + j * n] - Ao[i + j * n]);
+                        if (d > err) err = d;
+                    }
+            }
+            const f64 flops = (4.0 / 3.0) * dn * dn * dn;
+            print_row("zpotrf(U)", n, kt * 1e3, flops / kt * 1e-9, ob.zpotrf != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        // sgetrf
+        {
+            Array<f32> A(n * n), Ak(n * n), Ao(n * n);
+            Array<f64> Ad(n * n);
+            fill_diag_dom_f64(Ad.data(), n, 95 + si);
+            for (usize i = 0; i < n * n; ++i) A[i] = as<f32>(Ad[i]);
+            Array<i32> piv_k(n), piv_o(n);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(f32));
+                    (void)keel::linalg::lu_factor(Ak.data(), n, piv_k.data(), n, n);
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.sgetrf) {
+                i32 info = 0;
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(f32));
+                        ob.sgetrf(&ni, &ni, Ao.data(), &ni, piv_o.data(), &info);
+                    },
+                    reps);
+                err = as<f64>(max_abs_diff_f32(Ak.data(), Ao.data(), n * n));
+            }
+            const f64 flops = (2.0 / 3.0) * dn * dn * dn;
+            print_row("sgetrf", n, kt * 1e3, flops / kt * 1e-9, ob.sgetrf != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        // dgetrf
+        {
+            Array<f64> A(n * n), Ak(n * n), Ao(n * n);
+            fill_diag_dom_f64(A.data(), n, 96 + si);
+            Array<i32> piv_k(n), piv_o(n);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
+                    (void)keel::linalg::lu_factor(Ak.data(), n, piv_k.data(), n, n);
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.dgetrf) {
+                i32 info = 0;
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                        ob.dgetrf(&ni, &ni, Ao.data(), &ni, piv_o.data(), &info);
+                    },
+                    reps);
+                err = max_abs_diff_f64(Ak.data(), Ao.data(), n * n);
+            }
+            const f64 flops = (2.0 / 3.0) * dn * dn * dn;
+            print_row("dgetrf", n, kt * 1e3, flops / kt * 1e-9, ob.dgetrf != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        // zgetrf
+        {
+            Array<c64> A(n * n), Ak(n * n), Ao(n * n);
+            fill_diag_dom_c64(A.data(), n, 97 + si);
+            Array<i32> piv_k(n), piv_o(n);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
+                    (void)keel::linalg::lu_factor(Ak.data(), n, piv_k.data(), n, n);
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.zgetrf) {
+                i32 info = 0;
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(c64));
+                        ob.zgetrf(&ni, &ni, Ao.data(), &ni, piv_o.data(), &info);
+                    },
+                    reps);
+                err = max_abs_diff_c64(Ak.data(), Ao.data(), n * n);
+            }
+            const f64 flops = (8.0 / 3.0) * dn * dn * dn;
+            print_row("zgetrf", n, kt * 1e3, flops / kt * 1e-9, ob.zgetrf != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+    }
+
+    // Stage 5: dgetri, dpotri, dtrtri, dsytrf, zhetrf, dgtsv, dptsv, dgbtrf, dpbtrf (n=256/1024 or 4096)
+    {
+        const usize n = quick ? 256 : 1024;
+        const i32 ni = as<i32>(n);
+        const u32 reps = quick ? 20u : 2u;
+        const f64 dn = as<f64>(n);
+
+        // dgetri
+        {
+            Array<f64> A(n * n), Ak(n * n), Ao(n * n);
+            fill_diag_dom_f64(A.data(), n, 110);
+            Array<i32> piv_k(n), piv_o(n);
+            (void)keel::linalg::lu_factor(A.data(), n, piv_k.data(), n, n);
+            for (usize i = 0; i < n; ++i) piv_o[i] = piv_k[i] + 1;
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
+                    (void)keel::linalg::lu_inv(n, Ak.data(), n, piv_k.data());
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.dgetri) {
+                i32 info = 0, q_lw = -1;
+                f64 wopt = 0.0;
+                ob.dgetri(&ni, Ao.data(), &ni, piv_o.data(), &wopt, &q_lw, &info);
+                Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                const i32 lw = as<i32>(work.size());
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                        ob.dgetri(&ni, Ao.data(), &ni, piv_o.data(), work.data(), &lw, &info);
+                    },
+                    reps);
+                err = max_abs_diff_f64(Ak.data(), Ao.data(), n * n);
+            }
+            const f64 flops = (4.0 / 3.0) * dn * dn * dn;
+            print_row("dgetri", n, kt * 1e3, flops / kt * 1e-9, ob.dgetri != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        // dpotri(U)
+        {
+            Array<f64> A(n * n), Ak(n * n), Ao(n * n);
+            fill_spd_f64(A.data(), n, 111);
+            (void)keel::linalg::cholesky_factor(keel::linalg::MatrixUplo::Upper, n, A.data(), n);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
+                    (void)keel::linalg::cholesky_inv(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n);
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.dpotri) {
+                i32 info = 0;
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                        ob.dpotri("U", &ni, Ao.data(), &ni, &info, 1);
+                    },
+                    reps);
+                for (usize j = 0; j < n; ++j)
+                    for (usize i = 0; i <= j; ++i) {
+                        const f64 d = keel::abs(Ak[i + j * n] - Ao[i + j * n]);
+                        if (d > err) err = d;
+                    }
+            }
+            const f64 flops = (2.0 / 3.0) * dn * dn * dn;
+            print_row("dpotri(U)", n, kt * 1e3, flops / kt * 1e-9, ob.dpotri != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        // dtrtri(U, N)
+        {
+            Array<f64> A(n * n), Ak(n * n), Ao(n * n);
+            fill_spd_f64(A.data(), n, 112);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
+                    (void)keel::linalg::tri_inv(keel::linalg::MatrixUplo::Upper, keel::linalg::MatrixDiag::NonUnit, n,
+                                                Ak.data(), n);
+                },
+                reps);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.dtrtri) {
+                i32 info = 0;
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                        ob.dtrtri("U", "N", &ni, Ao.data(), &ni, &info, 1, 1);
+                    },
+                    reps);
+                for (usize j = 0; j < n; ++j)
+                    for (usize i = 0; i <= j; ++i) {
+                        const f64 d = keel::abs(Ak[i + j * n] - Ao[i + j * n]);
+                        if (d > err) err = d;
+                    }
+            }
+            const f64 flops = (1.0 / 3.0) * dn * dn * dn;
+            print_row("dtrtri(U)", n, kt * 1e3, flops / kt * 1e-9, ob.dtrtri != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+
+        // dsytrf(L)
+        {
+            Array<f64> A(n * n), Ak(n * n), Ao(n * n);
+            fill_spd_f64(A.data(), n, 113);
+            for (usize i = 0; i < n; ++i) A[i + i * n] = (i % 2 == 0) ? 4.0 : -4.0;
+            Array<i32> piv_k(n), piv_o(n);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
+                    (void)keel::linalg::ldl_bunch_kaufman(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n,
+                                                          piv_k.data());
+                },
+                reps);
+            f64 ot = 0.0;
+            if (ob.dsytrf) {
+                i32 info = 0, q_lw = -1;
+                f64 wopt = 0.0;
+                ob.dsytrf("L", &ni, Ao.data(), &ni, piv_o.data(), &wopt, &q_lw, &info, 1);
+                Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                const i32 lw = as<i32>(work.size());
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                        ob.dsytrf("L", &ni, Ao.data(), &ni, piv_o.data(), work.data(), &lw, &info, 1);
+                    },
+                    reps);
+            }
+            const f64 flops = (1.0 / 3.0) * dn * dn * dn;
+            print_row("dsytrf(L)", n, kt * 1e3, flops / kt * 1e-9, ob.dsytrf != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, 0.0);
+        }
+
+        // zhetrf(U)
+        {
+            Array<c64> A(n * n), Ak(n * n), Ao(n * n);
+            fill_hpd_c64(A.data(), n, 114);
+            for (usize i = 0; i < n; ++i) A[i + i * n] = c64((i % 2 == 0) ? 5.0 : -5.0, 0.0);
+            Array<i32> piv_k(n), piv_o(n);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
+                    (void)keel::linalg::ldl_bunch_kaufman(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n,
+                                                          piv_k.data());
+                },
+                reps);
+            f64 ot = 0.0;
+            if (ob.zhetrf) {
+                i32 info = 0, q_lw = -1;
+                c64 wopt(0.0, 0.0);
+                ob.zhetrf("U", &ni, Ao.data(), &ni, piv_o.data(), &wopt, &q_lw, &info, 1);
+                Array<c64> work(as<usize>(wopt.real()) > 0 ? as<usize>(wopt.real()) : n * 64);
+                const i32 lw = as<i32>(work.size());
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(Ao.data(), A.data(), n * n * sizeof(c64));
+                        ob.zhetrf("U", &ni, Ao.data(), &ni, piv_o.data(), work.data(), &lw, &info, 1);
+                    },
+                    reps);
+            }
+            const f64 flops = (4.0 / 3.0) * dn * dn * dn;
+            print_row("zhetrf(U)", n, kt * 1e3, flops / kt * 1e-9, ob.zhetrf != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, 0.0);
+        }
+
+        // dgtsv & dptsv (N=4096)
+        {
+            const usize nt = 4096;
+            const i32 nti = as<i32>(nt), nrhs1 = 1;
+            Array<f64> dl(nt - 1, 0.25), d(nt, 4.0), du(nt - 1, -0.2), B(nt);
+            Array<f64> dlw(nt - 1), dw(nt), duw(nt - 1), Xk(nt), Xo(nt);
+            fill_rand_f64(B.data(), nt, 115);
+            const f64 kt_g = measure_sec(
+                [&]() {
+                    mem_copy(dlw.data(), dl.data(), (nt - 1) * sizeof(f64));
+                    mem_copy(dw.data(), d.data(), nt * sizeof(f64));
+                    mem_copy(duw.data(), du.data(), (nt - 1) * sizeof(f64));
+                    mem_copy(Xk.data(), B.data(), nt * sizeof(f64));
+                    (void)keel::linalg::tridiag_solve(nt, 1, dlw.data(), dw.data(), duw.data(), Xk.data(), nt);
+                },
+                300u);
+            f64 ot_g = 0.0, err_g = 0.0;
+            if (ob.dgtsv) {
+                i32 info = 0;
+                ot_g = measure_sec(
+                    [&]() {
+                        mem_copy(dlw.data(), dl.data(), (nt - 1) * sizeof(f64));
+                        mem_copy(dw.data(), d.data(), nt * sizeof(f64));
+                        mem_copy(duw.data(), du.data(), (nt - 1) * sizeof(f64));
+                        mem_copy(Xo.data(), B.data(), nt * sizeof(f64));
+                        ob.dgtsv(&nti, &nrhs1, dlw.data(), dw.data(), duw.data(), Xo.data(), &nti, &info);
+                    },
+                    300u);
+                err_g = max_abs_diff_f64(Xk.data(), Xo.data(), nt);
+            }
+            print_row("dgtsv", nt, kt_g * 1e3, (9.0 * as<f64>(nt)) / kt_g * 1e-9, ob.dgtsv != nullptr, ot_g * 1e3,
+                      (ot_g > 0.0) ? (9.0 * as<f64>(nt)) / ot_g * 1e-9 : 0.0, err_g);
+
+            const f64 kt_p = measure_sec(
+                [&]() {
+                    mem_copy(dw.data(), d.data(), nt * sizeof(f64));
+                    mem_copy(dlw.data(), dl.data(), (nt - 1) * sizeof(f64));
+                    mem_copy(Xk.data(), B.data(), nt * sizeof(f64));
+                    (void)keel::linalg::spd_tridiag_solve(nt, 1, dw.data(), dlw.data(), Xk.data(), nt);
+                },
+                300u);
+            f64 ot_p = 0.0, err_p = 0.0;
+            if (ob.dptsv) {
+                i32 info = 0;
+                ot_p = measure_sec(
+                    [&]() {
+                        mem_copy(dw.data(), d.data(), nt * sizeof(f64));
+                        mem_copy(dlw.data(), dl.data(), (nt - 1) * sizeof(f64));
+                        mem_copy(Xo.data(), B.data(), nt * sizeof(f64));
+                        ob.dptsv(&nti, &nrhs1, dw.data(), dlw.data(), Xo.data(), &nti, &info);
+                    },
+                    300u);
+                err_p = max_abs_diff_f64(Xk.data(), Xo.data(), nt);
+            }
+            print_row("dptsv", nt, kt_p * 1e3, (8.0 * as<f64>(nt)) / kt_p * 1e-9, ob.dptsv != nullptr, ot_p * 1e3,
+                      (ot_p > 0.0) ? (8.0 * as<f64>(nt)) / ot_p * 1e-9 : 0.0, err_p);
+        }
+
+        // dgbtrf(kl=8, ku=8, n) & dpbtrf(kd=8, n)
+        {
+            const usize kl = 8, ku = 8, ldab_g = 2 * kl + ku + 1;
+            Array<f64> AB(ldab_g * n, 0.1), ABk(ldab_g * n), ABo(ldab_g * n);
+            for (usize j = 0; j < n; ++j) AB[kl + ku + j * ldab_g] = 20.0;
+            Array<i32> piv_k(n), piv_o(n);
+            const f64 kt = measure_sec(
+                [&]() {
+                    mem_copy(ABk.data(), AB.data(), ldab_g * n * sizeof(f64));
+                    (void)keel::linalg::band_lu_factor(n, n, kl, ku, ABk.data(), ldab_g, piv_k.data());
+                },
+                200u);
+            f64 ot = 0.0, err = 0.0;
+            if (ob.dgbtrf) {
+                const i32 kli = as<i32>(kl), kui = as<i32>(ku), ldabi = as<i32>(ldab_g);
+                i32 info = 0;
+                ot = measure_sec(
+                    [&]() {
+                        mem_copy(ABo.data(), AB.data(), ldab_g * n * sizeof(f64));
+                        ob.dgbtrf(&ni, &ni, &kli, &kui, ABo.data(), &ldabi, piv_o.data(), &info);
+                    },
+                    200u);
+                err = max_abs_diff_f64(ABk.data(), ABo.data(), ldab_g * n);
+            }
+            const f64 flops = 2.0 * dn * as<f64>(kl * (kl + ku));
+            print_row("dgbtrf(bw=8)", n, kt * 1e3, flops / kt * 1e-9, ob.dgbtrf != nullptr, ot * 1e3,
+                      (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+
+            const usize kd = 8, ldab_p = kd + 1;
+            Array<f64> PB(ldab_p * n, 0.1), PBk(ldab_p * n), PBo(ldab_p * n);
+            for (usize j = 0; j < n; ++j) PB[0 + j * ldab_p] = 20.0;
+            const f64 kt_p = measure_sec(
+                [&]() {
+                    mem_copy(PBk.data(), PB.data(), ldab_p * n * sizeof(f64));
+                    (void)keel::linalg::band_cholesky_factor(keel::linalg::MatrixUplo::Lower, n, kd, PBk.data(),
+                                                             ldab_p);
+                },
+                200u);
+            f64 ot_p = 0.0, err_p = 0.0;
+            if (ob.dpbtrf) {
+                const i32 kdi = as<i32>(kd), ldabi = as<i32>(ldab_p);
+                i32 info = 0;
+                ot_p = measure_sec(
+                    [&]() {
+                        mem_copy(PBo.data(), PB.data(), ldab_p * n * sizeof(f64));
+                        ob.dpbtrf("L", &ni, &kdi, PBo.data(), &ldabi, &info, 1);
+                    },
+                    200u);
+                err_p = max_abs_diff_f64(PBk.data(), PBo.data(), ldab_p * n);
+            }
+            const f64 flops_p = dn * as<f64>(kd * kd);
+            print_row("dpbtrf(kd=8)", n, kt_p * 1e3, flops_p / kt_p * 1e-9, ob.dpbtrf != nullptr, ot_p * 1e3,
+                      (ot_p > 0.0) ? flops_p / ot_p * 1e-9 : 0.0, err_p);
+        }
     }
 
     // QR, eig_sym, SVD

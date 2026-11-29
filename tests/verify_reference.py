@@ -380,6 +380,87 @@ def main():
         lx = load_vec_f64(os.path.join(tmp, "lstsq_x.bin"))
         assert_close("scipy:la_solve_tall_qr", lx, sla.lstsq(lA, lb)[0], 1e-11, results)
 
+        # 2b. Stage 5 LAPACK solver dumps
+        s5_luA = load_mat_f64(os.path.join(tmp, "s5_lu_A.bin"), 40, 40)
+        s5_luInv = load_mat_f64(os.path.join(tmp, "s5_lu_inv.bin"), 40, 40)
+        assert_close("scipy:lu_inv_40x40", s5_luInv, sla.inv(s5_luA), 1e-11, results)
+
+        s5_eq_r = load_vec_f64(os.path.join(tmp, "s5_eq_r.bin"))
+        s5_eq_c = load_vec_f64(os.path.join(tmp, "s5_eq_c.bin"))
+        s5_eq_stats = load_vec_f64(os.path.join(tmp, "s5_eq_stats.bin"))
+        ref_r, ref_c, ref_rcnd, ref_ccnd, ref_amax, _ = sla.lapack.dgeequ(s5_luA)
+        assert_close("scipy:equilibrate_r", s5_eq_r, ref_r, 1e-12, results)
+        assert_close("scipy:equilibrate_c", s5_eq_c, ref_c, 1e-12, results)
+        assert_close("scipy:equilibrate_stats", s5_eq_stats, np.array([ref_rcnd, ref_ccnd, ref_amax]), 1e-12, results)
+
+        s5_chA = load_mat_f64(os.path.join(tmp, "s5_ch_A.bin"), 40, 40)
+        s5_chL = load_mat_f64(os.path.join(tmp, "s5_ch_L.bin"), 40, 40)
+        s5_chInv = load_mat_f64(os.path.join(tmp, "s5_ch_inv.bin"), 40, 40)
+        assert_close("scipy:cholesky_factor_L", np.tril(s5_chL), sla.cholesky(s5_chA, lower=True), 1e-11, results)
+        assert_close("scipy:cholesky_inv_U", np.triu(s5_chInv), np.triu(sla.inv(s5_chA)), 1e-11, results)
+
+        s5_triU = load_mat_f64(os.path.join(tmp, "s5_tri_U.bin"), 40, 40)
+        s5_triInv = load_mat_f64(os.path.join(tmp, "s5_tri_inv.bin"), 40, 40)
+        assert_close("scipy:tri_inv_U", np.triu(s5_triInv), sla.inv(s5_triU), 1e-11, results)
+
+        s5_rcond = load_vec_f64(os.path.join(tmp, "s5_rcond.bin"))
+        lu_f_ref, _, _ = sla.lapack.dgetrf(s5_luA)
+        rc_lu_ref, _ = sla.lapack.dgecon(lu_f_ref, np.linalg.norm(s5_luA, 1), norm='1')
+        ch_u_ref = sla.cholesky(s5_chA, lower=False)
+        rc_ch_ref, _ = sla.lapack.dpocon(ch_u_ref, np.linalg.norm(s5_chA, 1), uplo='U')
+        rc_tr_ref, _ = sla.lapack.dtrcon(s5_triU, norm='1', uplo='U', diag='N')
+        assert_close("scipy:rcond_lu_chol_tri", s5_rcond, np.array([rc_lu_ref, rc_ch_ref, rc_tr_ref]), 1e-11, results)
+
+        s5_pA = load_mat_f64(os.path.join(tmp, "s5_pstrf_A.bin"), 24, 24)
+        s5_pU = load_mat_f64(os.path.join(tmp, "s5_pstrf_U.bin"), 24, 24)
+        s5_ppiv = load_vec_f64(os.path.join(tmp, "s5_pstrf_piv.bin")).astype(np.int64)
+        p_Utop = np.triu(s5_pU)[:16, :]
+        assert_close("scipy:cholesky_pivoted_recon", p_Utop.T @ p_Utop, s5_pA[np.ix_(s5_ppiv, s5_ppiv)], 1e-11, results)
+
+        s5_bkA = load_mat_f64(os.path.join(tmp, "s5_bk_A.bin"), 75, 75)
+        s5_bkB = load_mat_f64(os.path.join(tmp, "s5_bk_B.bin"), 75, 3)
+        s5_bkX = load_mat_f64(os.path.join(tmp, "s5_bk_X.bin"), 75, 3)
+        s5_bki = load_mat_f64(os.path.join(tmp, "s5_bk_inv.bin"), 75, 75)
+        assert_close("scipy:bunch_kaufman_f64_solve", s5_bkX, sla.solve(s5_bkA, s5_bkB), 1e-10, results)
+        assert_close("scipy:bunch_kaufman_f64_inv", np.tril(s5_bki), np.tril(sla.inv(s5_bkA)), 1e-10, results)
+
+        s5_zhA = load_mat_c64(os.path.join(tmp, "s5_zh_A.bin"), 35, 35)
+        s5_zhB = load_mat_c64(os.path.join(tmp, "s5_zh_B.bin"), 35, 2)
+        s5_zhX = load_mat_c64(os.path.join(tmp, "s5_zh_X.bin"), 35, 2)
+        s5_zhi = load_mat_c64(os.path.join(tmp, "s5_zh_inv.bin"), 35, 35)
+        assert_close("scipy:bunch_kaufman_c64_solve", s5_zhX, sla.solve(s5_zhA, s5_zhB), 1e-10, results)
+        assert_close("scipy:bunch_kaufman_c64_inv", np.triu(s5_zhi), np.triu(sla.inv(s5_zhA)), 1e-10, results)
+
+        g_dl = load_vec_f64(os.path.join(tmp, "s5_gtsv_dl.bin"))
+        g_d = load_vec_f64(os.path.join(tmp, "s5_gtsv_d.bin"))
+        g_du = load_vec_f64(os.path.join(tmp, "s5_gtsv_du.bin"))
+        g_B = load_mat_f64(os.path.join(tmp, "s5_gtsv_B.bin"), 20, 2)
+        g_X = load_mat_f64(os.path.join(tmp, "s5_gtsv_X.bin"), 20, 2)
+        g_A_ref = np.diag(g_d) + np.diag(g_dl, -1) + np.diag(g_du, 1)
+        assert_close("scipy:tridiag_gtsv", g_X, sla.solve(g_A_ref, g_B), 1e-11, results)
+
+        p_d = load_vec_f64(os.path.join(tmp, "s5_ptsv_d.bin"))
+        p_e = load_vec_c64(os.path.join(tmp, "s5_ptsv_e.bin"))
+        p_B = load_mat_c64(os.path.join(tmp, "s5_ptsv_B.bin"), 16, 2)
+        p_X = load_mat_c64(os.path.join(tmp, "s5_ptsv_X.bin"), 16, 2)
+        _, _, p_ref_x, p_info = sla.lapack.zptsv(p_d.copy(), p_e.copy(), p_B.copy())
+        assert p_info == 0
+        assert_close("scipy:spd_tridiag_ptsv_c64", p_X, p_ref_x, 1e-12, results)
+
+        gb_AB = load_mat_c64(os.path.join(tmp, "s5_gb_AB.bin"), 9, 18)
+        gb_B = load_mat_c64(os.path.join(tmp, "s5_gb_B.bin"), 18, 2)
+        gb_X = load_mat_c64(os.path.join(tmp, "s5_gb_X.bin"), 18, 2)
+        gb_dense = np.zeros((18, 18), dtype=np.complex128)
+        for j in range(18):
+            for i in range(max(0, j - 2), min(18, j + 4)):
+                gb_dense[i, j] = gb_AB[3 + 2 + i - j, j]
+        assert_close("scipy:band_lu_conjtrans_c64", gb_X, sla.solve(gb_dense.conj().T, gb_B), 1e-11, results)
+
+        pb_AB = load_mat_f64(os.path.join(tmp, "s5_pb_AB.bin"), 4, 18)
+        pb_B = load_mat_f64(os.path.join(tmp, "s5_pb_B.bin"), 18, 2)
+        pb_X = load_mat_f64(os.path.join(tmp, "s5_pb_X.bin"), 18, 2)
+        assert_close("scipy:band_cholesky_solve_L", pb_X, sla.solveh_banded(pb_AB, pb_B, lower=True), 1e-12, results)
+
         # 3. Cholesky, SVD, Symmetric & Generalized Eigensolvers
         cA = load_mat_f64(os.path.join(tmp, "chol_A.bin"), 90, 90)
         cR = load_mat_f64(os.path.join(tmp, "chol_R.bin"), 90, 90)

@@ -160,43 +160,48 @@ void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb, k
     gemm_layout_portable(layout, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
 }
 
-bool lu_panel(keel::c64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
+template <typename C>
+static bool lu_panel_cplx_portable(C *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
 {
-for (keel::usize j = 0; j < n; ++j) {
+    using R = RealOf<C>;
+    const auto cabs1 = [](const C& z) noexcept { return keel::abs(z.real()) + keel::abs(z.imag()); };
+    const keel::usize k_lim = linalg_detail::linalg_min(m, n);
+    for (keel::usize j = 0; j < k_lim; ++j) {
         keel::usize pivot = j;
-        f64 pmax = keel::norm(A[j + j * lda]);
-        
+        R pmax = cabs1(A[j + j * lda]);
+
         for (keel::usize i = j + 1; i < m; ++i) {
-            f64 v = keel::norm(A[i + j * lda]);
+            const R v = cabs1(A[i + j * lda]);
             if (v > pmax) { pmax = v; pivot = i; }
         }
 
-        if (pmax == 0.0) return false;
+        if (pmax == R(0)) return false;
         piv[j] = as<keel::i32>(pivot + offset_row);
         if (pivot != j) {
             for (keel::usize col = 0; col < n; ++col) {
                 keel::swap(A[j + col * lda], A[pivot + col * lda]);
             }
         }
-        
-        const keel::c64 inv_pivot = keel::c64(1.0, 0.0) / A[j + j * lda];
+
+        const C diag = A[j + j * lda];
+        const C inv_pivot = C(R(1), R(0)) / diag;
         for (keel::usize i = j + 1; i < m; ++i) {
             A[i + j * lda] *= inv_pivot;
         }
 
         for (keel::usize col = j + 1; col < n; ++col) {
-            const keel::c64 f = A[j + col * lda];
-            if (f == keel::c64(0.0, 0.0)) continue;
-            
-            keel::c64 *col_ptr = A + col * lda;
-            const keel::c64 *l_col = A + j * lda;
-            
+            const C f = A[j + col * lda];
+            if (f.real() == R(0) && f.imag() == R(0)) continue;
+
+            C *col_ptr = A + col * lda;
+            const C *l_col = A + j * lda;
+
             keel::usize i = j + 1;
             for (; i + 4 <= m; i += 4) {
-                col_ptr[i+0] -= l_col[i+0] * f;
-                col_ptr[i+1] -= l_col[i+1] * f;
-                col_ptr[i+2] -= l_col[i+2] * f;
-                col_ptr[i+3] -= l_col[i+3] * f;
+                col_ptr[i + 0] -= l_col[i + 0] * f;
+                col_ptr[i + 1] -= l_col[i + 1] * f;
+                col_ptr[i + 2] -= l_col[i + 2] * f;
+                col_ptr[i + 3] -= l_col[i + 3] * f;
             }
             for (; i < m; ++i) {
                 col_ptr[i] -= l_col[i] * f;
@@ -206,40 +211,62 @@ for (keel::usize j = 0; j < n; ++j) {
     return true;
 }
 
-bool lu_panel(f64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
+template <typename R>
+static bool lu_panel_real_portable(R *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
 {
-    for (keel::usize j = 0; j < n; ++j) {
+    const keel::usize k_lim = linalg_detail::linalg_min(m, n);
+    for (keel::usize j = 0; j < k_lim; ++j) {
         keel::usize pivot = j;
-        f64 pmax = keel::abs(A[j + j * lda]);
-        
+        R pmax = keel::abs(A[j + j * lda]);
+
         for (keel::usize i = j + 1; i < m; ++i) {
-            f64 v = keel::abs(A[i + j * lda]);
+            const R v = keel::abs(A[i + j * lda]);
             if (v > pmax) {
                 pmax = v;
                 pivot = i;
             }
         }
-        
-        if (pmax == 0.0) return false;
-        
+
+        if (pmax == R(0)) return false;
+
         piv[j] = as<keel::i32>(pivot + offset_row);
-        
+
         if (pivot != j) {
             for (keel::usize col = 0; col < n; ++col) {
                 keel::swap(A[j + col * lda], A[pivot + col * lda]);
             }
         }
-        
-        f64 inv_pivot = 1.0 / A[j + j * lda];
+
+        const R inv_pivot = R(1) / A[j + j * lda];
         for (keel::usize i = j + 1; i < m; ++i) {
             A[i + j * lda] *= inv_pivot;
-            f64 f = A[i + j * lda];
+            const R f = A[i + j * lda];
             for (keel::usize col = j + 1; col < n; ++col) {
                 A[i + col * lda] -= f * A[j + col * lda];
             }
         }
     }
     return true;
+}
+
+bool lu_panel(keel::f32 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
+{
+    return lu_panel_real_portable(A, lda, piv, m, n, offset_row);
+}
+
+bool lu_panel(keel::f64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
+{
+    return lu_panel_real_portable(A, lda, piv, m, n, offset_row);
+}
+
+bool lu_panel(keel::c32 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
+{
+    return lu_panel_cplx_portable(A, lda, piv, m, n, offset_row);
+}
+
+bool lu_panel(keel::c64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
+{
+    return lu_panel_cplx_portable(A, lda, piv, m, n, offset_row);
 }
 
 namespace linalg_detail {

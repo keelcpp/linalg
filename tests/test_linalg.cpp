@@ -2039,6 +2039,214 @@ keel::i32 dump_reference(keel::StringRef dir) {
         if (!write_bin(dir, "lstsq_x.bin", xt.data(), xt.size())) return 2;
     }
 
+    // 2b. Stage 5 LAPACK solver dumps
+    {
+        using namespace keel::linalg;
+        const keel::usize n40 = 40;
+        keel::Array<keel::f64> A(n40 * n40), LU(n40 * n40), A_spd(n40 * n40, 0.0), M_tmp(n40 * n40);
+        for (keel::usize j = 0; j < n40; ++j) {
+            for (keel::usize i = 0; i < n40; ++i) {
+                A[i + j * n40] = det_val(i, j, 950) + ((i == j) ? 6.0 : 0.0);
+                M_tmp[i + j * n40] = det_val(i, j, 951) + ((i == j) ? 5.0 : 0.0);
+            }
+        }
+        gemm(MatrixTranspose::Trans, MatrixTranspose::NoTrans, n40, n40, n40, 1.0, M_tmp.data(), n40, M_tmp.data(),
+             n40, 0.0, A_spd.data(), n40);
+        keel::mem_copy(LU.data(), A.data(), A.size() * sizeof(keel::f64));
+        keel::Array<keel::i32> piv(n40);
+        if (!lu_factor(LU.data(), n40, piv.data(), n40, n40)) return 3;
+        keel::f64 rconds[3] = {};
+        const keel::f64 lu_anorm = matrix_norm(MatrixNorm::One, n40, n40, A.data(), n40);
+        if (!lu_rcond(MatrixNorm::One, n40, LU.data(), n40, lu_anorm, &rconds[0])) return 3;
+        if (!lu_inv(n40, LU.data(), n40, piv.data())) return 3;
+        if (!write_bin(dir, "s5_lu_A.bin", A.data(), A.size())) return 2;
+        if (!write_bin(dir, "s5_lu_inv.bin", LU.data(), LU.size())) return 2;
+
+        keel::Array<keel::f64> eq_r(n40), eq_c(n40), eq_stats(3);
+        if (equilibrate(n40, n40, A.data(), n40, eq_r.data(), eq_c.data(), &eq_stats[0], &eq_stats[1],
+                        &eq_stats[2]) != 0)
+            return 3;
+        if (!write_bin(dir, "s5_eq_r.bin", eq_r.data(), eq_r.size())) return 2;
+        if (!write_bin(dir, "s5_eq_c.bin", eq_c.data(), eq_c.size())) return 2;
+        if (!write_bin(dir, "s5_eq_stats.bin", eq_stats.data(), eq_stats.size())) return 2;
+
+        // Cholesky L factor, potri U, pocon
+        keel::Array<keel::f64> C_L(n40 * n40), C_U(n40 * n40);
+        keel::mem_copy(C_L.data(), A_spd.data(), A_spd.size() * sizeof(keel::f64));
+        keel::mem_copy(C_U.data(), A_spd.data(), A_spd.size() * sizeof(keel::f64));
+        if (cholesky_factor(MatrixUplo::Lower, n40, C_L.data(), n40) != 0) return 3;
+        if (cholesky_factor(MatrixUplo::Upper, n40, C_U.data(), n40) != 0) return 3;
+        const keel::f64 ch_anorm = sym_norm(MatrixNorm::One, MatrixUplo::Upper, n40, A_spd.data(), n40);
+        if (!cholesky_rcond(MatrixUplo::Upper, n40, C_U.data(), n40, ch_anorm, &rconds[1])) return 3;
+        if (!cholesky_inv(MatrixUplo::Upper, n40, C_U.data(), n40)) return 3;
+        if (!write_bin(dir, "s5_ch_A.bin", A_spd.data(), A_spd.size())) return 2;
+        if (!write_bin(dir, "s5_ch_L.bin", C_L.data(), C_L.size())) return 2;
+        if (!write_bin(dir, "s5_ch_inv.bin", C_U.data(), C_U.size())) return 2;
+
+        // Tri inv + rcond
+        keel::Array<keel::f64> U_tri(n40 * n40, 0.0), U_inv(n40 * n40);
+        for (keel::usize j = 0; j < n40; ++j) {
+            for (keel::usize i = 0; i < j; ++i) U_tri[i + j * n40] = det_val(i, j, 952);
+            U_tri[j + j * n40] = 4.0 + 0.1 * keel::as<keel::f64>(j);
+        }
+        keel::mem_copy(U_inv.data(), U_tri.data(), U_tri.size() * sizeof(keel::f64));
+        if (!tri_rcond(MatrixNorm::One, MatrixUplo::Upper, MatrixDiag::NonUnit, n40, U_tri.data(), n40, &rconds[2]))
+            return 3;
+        if (!tri_inv(MatrixUplo::Upper, MatrixDiag::NonUnit, n40, U_inv.data(), n40)) return 3;
+        if (!write_bin(dir, "s5_rcond.bin", rconds, 3)) return 2;
+        if (!write_bin(dir, "s5_tri_U.bin", U_tri.data(), U_tri.size())) return 2;
+        if (!write_bin(dir, "s5_tri_inv.bin", U_inv.data(), U_inv.size())) return 2;
+
+        // Pivoted Cholesky on rank-16 PSD (n=24)
+        const keel::usize np = 24, rk = 16;
+        keel::Array<keel::f64> Gp(np * rk), Ap(np * np, 0.0), Up(np * np);
+        for (keel::usize i = 0; i < np * rk; ++i) Gp[i] = det_val(i, 7, 953);
+        syrk(MatrixUplo::Upper, MatrixTranspose::NoTrans, np, rk, 1.0, Gp.data(), np, 0.0, Ap.data(), np);
+        for (keel::usize j = 0; j < np; ++j)
+            for (keel::usize i = 0; i < j; ++i) Ap[j + i * np] = Ap[i + j * np];
+        keel::mem_copy(Up.data(), Ap.data(), Ap.size() * sizeof(keel::f64));
+        keel::Array<keel::i32> pivp(np);
+        keel::usize rank_out = 0;
+        const keel::usize pstat = cholesky_pivoted(MatrixUplo::Upper, np, Up.data(), np, pivp.data(), &rank_out);
+        if (pstat == 0 || rank_out != rk) return 3;
+        keel::Array<keel::f64> pivp_f(np);
+        for (keel::usize i = 0; i < np; ++i) pivp_f[i] = keel::as<keel::f64>(pivp[i]);
+        if (!write_bin(dir, "s5_pstrf_A.bin", Ap.data(), Ap.size())) return 2;
+        if (!write_bin(dir, "s5_pstrf_U.bin", Up.data(), Up.size())) return 2;
+        if (!write_bin(dir, "s5_pstrf_piv.bin", pivp_f.data(), pivp_f.size())) return 2;
+
+        // Indefinite symmetric Bunch-Kaufman (n=75, zero diagonals on even indices to force 2x2 pivots & >nb=64)
+        const keel::usize nbk = 75, nrhs_bk = 3;
+        keel::Array<keel::f64> Abk(nbk * nbk), Abk_fac(nbk * nbk), Bbk(nbk * nrhs_bk), Xbk(nbk * nrhs_bk);
+        for (keel::usize j = 0; j < nbk; ++j) {
+            for (keel::usize i = 0; i <= j; ++i) {
+                const keel::f64 v = det_val(i, j, 954);
+                Abk[i + j * nbk] = v;
+                Abk[j + i * nbk] = v;
+            }
+            Abk[j + j * nbk] = (j % 3 == 0) ? 0.0 : ((j % 2 == 0) ? 3.5 : -2.5);
+        }
+        for (keel::usize i = 0; i < Bbk.size(); ++i) Bbk[i] = det_val(i, 3, 955);
+        keel::mem_copy(Abk_fac.data(), Abk.data(), Abk.size() * sizeof(keel::f64));
+        keel::mem_copy(Xbk.data(), Bbk.data(), Bbk.size() * sizeof(keel::f64));
+        keel::Array<keel::i32> ipiv_bk(nbk);
+        if (ldl_bunch_kaufman(MatrixUplo::Lower, nbk, Abk_fac.data(), nbk, ipiv_bk.data()) != 0) return 3;
+        if (!ldl_bunch_kaufman_solve(MatrixUplo::Lower, nbk, nrhs_bk, Abk_fac.data(), nbk, ipiv_bk.data(),
+                                     Xbk.data(), nbk))
+            return 3;
+        keel::Array<keel::f64> Abk_inv(nbk * nbk);
+        keel::mem_copy(Abk_inv.data(), Abk_fac.data(), Abk_fac.size() * sizeof(keel::f64));
+        if (!ldl_bunch_kaufman_inv(MatrixUplo::Lower, nbk, Abk_inv.data(), nbk, ipiv_bk.data())) return 3;
+        if (!write_bin(dir, "s5_bk_A.bin", Abk.data(), Abk.size())) return 2;
+        if (!write_bin(dir, "s5_bk_B.bin", Bbk.data(), Bbk.size())) return 2;
+        if (!write_bin(dir, "s5_bk_X.bin", Xbk.data(), Xbk.size())) return 2;
+        if (!write_bin(dir, "s5_bk_inv.bin", Abk_inv.data(), Abk_inv.size())) return 2;
+
+        // Hermitian Bunch-Kaufman (n=35 c64)
+        const keel::usize nzh = 35;
+        keel::Array<keel::c64> Azh(nzh * nzh), Azh_fac(nzh * nzh), Bzh(nzh * 2), Xzh(nzh * 2);
+        for (keel::usize j = 0; j < nzh; ++j) {
+            for (keel::usize i = 0; i < j; ++i) {
+                const keel::c64 v = det_cval(i, j, 956);
+                Azh[i + j * nzh] = v;
+                Azh[j + i * nzh] = keel::conj(v);
+            }
+            Azh[j + j * nzh] = keel::c64((j % 4 == 0) ? 0.0 : ((j % 2 == 0) ? 4.0 : -3.0), 0.0);
+        }
+        for (keel::usize i = 0; i < Bzh.size(); ++i) Bzh[i] = det_cval(i, 2, 957);
+        keel::mem_copy(Azh_fac.data(), Azh.data(), Azh.size() * sizeof(keel::c64));
+        keel::mem_copy(Xzh.data(), Bzh.data(), Bzh.size() * sizeof(keel::c64));
+        keel::Array<keel::i32> ipiv_zh(nzh);
+        if (ldl_bunch_kaufman(MatrixUplo::Upper, nzh, Azh_fac.data(), nzh, ipiv_zh.data()) != 0) return 3;
+        if (!ldl_bunch_kaufman_solve(MatrixUplo::Upper, nzh, 2, Azh_fac.data(), nzh, ipiv_zh.data(), Xzh.data(), nzh))
+            return 3;
+        keel::Array<keel::c64> Azh_inv(nzh * nzh);
+        keel::mem_copy(Azh_inv.data(), Azh_fac.data(), Azh_fac.size() * sizeof(keel::c64));
+        if (!ldl_bunch_kaufman_inv(MatrixUplo::Upper, nzh, Azh_inv.data(), nzh, ipiv_zh.data())) return 3;
+        if (!write_bin(dir, "s5_zh_A.bin", Azh.data(), Azh.size())) return 2;
+        if (!write_bin(dir, "s5_zh_B.bin", Bzh.data(), Bzh.size())) return 2;
+        if (!write_bin(dir, "s5_zh_X.bin", Xzh.data(), Xzh.size())) return 2;
+        if (!write_bin(dir, "s5_zh_inv.bin", Azh_inv.data(), Azh_inv.size())) return 2;
+
+        // Tridiagonal gtsv (n=20 f64) & ptsv (n=16 c64)
+        const keel::usize ngt = 20;
+        keel::Array<keel::f64> g_dl(ngt - 1), g_d(ngt), g_du(ngt - 1), g_B(ngt * 2);
+        keel::Array<keel::f64> g_dl_w(ngt - 1), g_d_w(ngt), g_du_w(ngt - 1), g_X(ngt * 2);
+        for (keel::usize i = 0; i < ngt; ++i) g_d[i] = (i % 3 == 0) ? 0.25 : (3.0 + det_val(i, 1, 958));
+        for (keel::usize i = 0; i + 1 < ngt; ++i) {
+            g_dl[i] = 1.5 + det_val(i, 2, 958);
+            g_du[i] = -1.2 + det_val(i, 3, 958);
+        }
+        for (keel::usize i = 0; i < g_B.size(); ++i) g_B[i] = det_val(i, 4, 958);
+        keel::mem_copy(g_dl_w.data(), g_dl.data(), g_dl.size() * sizeof(keel::f64));
+        keel::mem_copy(g_d_w.data(), g_d.data(), g_d.size() * sizeof(keel::f64));
+        keel::mem_copy(g_du_w.data(), g_du.data(), g_du.size() * sizeof(keel::f64));
+        keel::mem_copy(g_X.data(), g_B.data(), g_B.size() * sizeof(keel::f64));
+        if (!tridiag_solve(ngt, 2, g_dl_w.data(), g_d_w.data(), g_du_w.data(), g_X.data(), ngt)) return 3;
+        if (!write_bin(dir, "s5_gtsv_dl.bin", g_dl.data(), g_dl.size())) return 2;
+        if (!write_bin(dir, "s5_gtsv_d.bin", g_d.data(), g_d.size())) return 2;
+        if (!write_bin(dir, "s5_gtsv_du.bin", g_du.data(), g_du.size())) return 2;
+        if (!write_bin(dir, "s5_gtsv_B.bin", g_B.data(), g_B.size())) return 2;
+        if (!write_bin(dir, "s5_gtsv_X.bin", g_X.data(), g_X.size())) return 2;
+
+        const keel::usize npt = 16;
+        keel::Array<keel::f64> p_d(npt), p_d_w(npt);
+        keel::Array<keel::c64> p_e(npt - 1), p_e_w(npt - 1), p_B(npt * 2), p_X(npt * 2);
+        for (keel::usize i = 0; i < npt; ++i) p_d[i] = 6.0 + 0.1 * keel::as<keel::f64>(i);
+        for (keel::usize i = 0; i + 1 < npt; ++i) p_e[i] = det_cval(i, 2, 959);
+        for (keel::usize i = 0; i < p_B.size(); ++i) p_B[i] = det_cval(i, 3, 959);
+        keel::mem_copy(p_d_w.data(), p_d.data(), p_d.size() * sizeof(keel::f64));
+        keel::mem_copy(p_e_w.data(), p_e.data(), p_e.size() * sizeof(keel::c64));
+        keel::mem_copy(p_X.data(), p_B.data(), p_B.size() * sizeof(keel::c64));
+        if (!spd_tridiag_solve(npt, 2, p_d_w.data(), p_e_w.data(), p_X.data(), npt)) return 3;
+        if (!write_bin(dir, "s5_ptsv_d.bin", p_d.data(), p_d.size())) return 2;
+        if (!write_bin(dir, "s5_ptsv_e.bin", p_e.data(), p_e.size())) return 2;
+        if (!write_bin(dir, "s5_ptsv_B.bin", p_B.data(), p_B.size())) return 2;
+        if (!write_bin(dir, "s5_ptsv_X.bin", p_X.data(), p_X.size())) return 2;
+
+        // Band LU ConjTrans (c64 n=18 kl=3 ku=2) & Band Cholesky Lower (f64 n=18 kd=3)
+        const keel::usize nbnd = 18, kl = 3, ku = 2, ldab_g = 2 * kl + ku + 1;
+        keel::Array<keel::c64> gb_AB(ldab_g * nbnd, keel::c64(0.0, 0.0)), gb_AB_w(ldab_g * nbnd);
+        keel::Array<keel::c64> gb_B(nbnd * 2), gb_X(nbnd * 2);
+        for (keel::usize j = 0; j < nbnd; ++j) {
+            const keel::usize r0 = (j > ku) ? (j - ku) : 0;
+            const keel::usize r1 = (j + kl < nbnd - 1) ? (j + kl) : (nbnd - 1);
+            for (keel::usize i = r0; i <= r1; ++i) {
+                gb_AB[kl + ku + i - j + j * ldab_g] =
+                    det_cval(i, j, 960) + ((i == j) ? keel::c64(5.0, -1.0) : keel::c64(0.0, 0.0));
+            }
+        }
+        for (keel::usize i = 0; i < gb_B.size(); ++i) gb_B[i] = det_cval(i, 4, 960);
+        keel::mem_copy(gb_AB_w.data(), gb_AB.data(), gb_AB.size() * sizeof(keel::c64));
+        keel::mem_copy(gb_X.data(), gb_B.data(), gb_B.size() * sizeof(keel::c64));
+        keel::Array<keel::i32> gb_piv(nbnd);
+        if (!band_lu_factor(nbnd, nbnd, kl, ku, gb_AB_w.data(), ldab_g, gb_piv.data())) return 3;
+        if (!band_lu_solve(MatrixTranspose::ConjTrans, nbnd, kl, ku, 2, gb_AB_w.data(), ldab_g, gb_piv.data(),
+                           gb_X.data(), nbnd))
+            return 3;
+        if (!write_bin(dir, "s5_gb_AB.bin", gb_AB.data(), gb_AB.size())) return 2;
+        if (!write_bin(dir, "s5_gb_B.bin", gb_B.data(), gb_B.size())) return 2;
+        if (!write_bin(dir, "s5_gb_X.bin", gb_X.data(), gb_X.size())) return 2;
+
+        const keel::usize kd_p = 3, ldab_p = kd_p + 1;
+        keel::Array<keel::f64> pb_AB(ldab_p * nbnd, 0.0), pb_AB_w(ldab_p * nbnd), pb_B(nbnd * 2), pb_X(nbnd * 2);
+        for (keel::usize j = 0; j < nbnd; ++j) {
+            pb_AB[0 + j * ldab_p] = 8.0 + det_val(j, j, 961);
+            for (keel::usize i = j + 1; i <= j + kd_p && i < nbnd; ++i) {
+                pb_AB[(i - j) + j * ldab_p] = 0.25 * det_val(i, j, 961);
+            }
+        }
+        for (keel::usize i = 0; i < pb_B.size(); ++i) pb_B[i] = det_val(i, 5, 961);
+        keel::mem_copy(pb_AB_w.data(), pb_AB.data(), pb_AB.size() * sizeof(keel::f64));
+        keel::mem_copy(pb_X.data(), pb_B.data(), pb_B.size() * sizeof(keel::f64));
+        if (band_cholesky_factor(MatrixUplo::Lower, nbnd, kd_p, pb_AB_w.data(), ldab_p) != 0) return 3;
+        if (!band_cholesky_solve(MatrixUplo::Lower, nbnd, kd_p, 2, pb_AB_w.data(), ldab_p, pb_X.data(), nbnd))
+            return 3;
+        if (!write_bin(dir, "s5_pb_AB.bin", pb_AB.data(), pb_AB.size())) return 2;
+        if (!write_bin(dir, "s5_pb_B.bin", pb_B.data(), pb_B.size())) return 2;
+        if (!write_bin(dir, "s5_pb_X.bin", pb_X.data(), pb_X.size())) return 2;
+    }
+
     // 3. Cholesky (n=90), SVD singular values (12x7 real & 4x7 complex), Symmetric & Generalized Eigenvalues
     {
         const keel::usize n = 90;
@@ -3416,6 +3624,605 @@ void test_blas2_stage4_full() {
     test_blas2_stage4_type<keel::c64>(1e-11);
 }
 
+template <typename T>
+void test_stage5_solvers_type(keel::f64 tol) {
+    using namespace keel::linalg;
+    using R = RealOf<T>;
+    const R nan_r = keel::Limits<R>::quiet_nan();
+    const T nan_val = [&]() noexcept {
+        if constexpr (ComplexScalar<T>) return T(nan_r, nan_r);
+        else return nan_r;
+    }();
+    const MatrixUplo uplos[] = {MatrixUplo::Upper, MatrixUplo::Lower};
+    const MatrixTranspose transes[] = {MatrixTranspose::NoTrans, MatrixTranspose::Trans, MatrixTranspose::ConjTrans};
+    const MatrixDiag diags[] = {MatrixDiag::NonUnit, MatrixDiag::Unit};
+    const auto conj_c = [](const T& x) noexcept -> T {
+        if constexpr (ComplexScalar<T>) return keel::conj(x);
+        else return x;
+    };
+    const auto to_c64 = [](const T& x) noexcept -> keel::c64 {
+        if constexpr (ComplexScalar<T>) return keel::c64(x.real(), x.imag());
+        else return keel::c64(keel::as<keel::f64>(x), 0.0);
+    };
+
+    // 1. Matrix norms (matrix_norm, sym_norm, herm_norm, tri_norm + NaN guards)
+    {
+        const keel::usize n = 11, lda = n + 3;
+        keel::Array<T> A(lda * n, T(0));
+        for (keel::usize j = 0; j < n; ++j) {
+            for (keel::usize i = 0; i < n; ++i) A[i + j * lda] = make_scalar_val<T>(i, j, 5001);
+        }
+        const R nmax = matrix_norm(MatrixNorm::MaxAbs, n, n, A.data(), lda);
+        const R n1 = matrix_norm(MatrixNorm::One, n, n, A.data(), lda);
+        const R ninf = matrix_norm(MatrixNorm::Inf, n, n, A.data(), lda);
+        const R nfro = matrix_norm(MatrixNorm::Frobenius, n, n, A.data(), lda);
+        keel::f64 ref_max = 0.0, ref_1 = 0.0, ref_inf = 0.0, ref_fro2 = 0.0;
+        for (keel::usize j = 0; j < n; ++j) {
+            keel::f64 cs = 0.0;
+            for (keel::usize i = 0; i < n; ++i) {
+                const keel::f64 v = keel::abs(A[i + j * lda]);
+                if (v > ref_max) ref_max = v;
+                cs += v;
+                ref_fro2 += v * v;
+            }
+            if (cs > ref_1) ref_1 = cs;
+        }
+        for (keel::usize i = 0; i < n; ++i) {
+            keel::f64 rs = 0.0;
+            for (keel::usize j = 0; j < n; ++j) rs += keel::abs(A[i + j * lda]);
+            if (rs > ref_inf) ref_inf = rs;
+        }
+        CHECK(keel::abs(keel::as<keel::f64>(nmax) - ref_max) <= tol * 10.0);
+        CHECK(keel::abs(keel::as<keel::f64>(n1) - ref_1) <= tol * 50.0);
+        CHECK(keel::abs(keel::as<keel::f64>(ninf) - ref_inf) <= tol * 50.0);
+        CHECK(keel::abs(keel::as<keel::f64>(nfro) - keel::sqrt(ref_fro2)) <= tol * 50.0);
+
+        for (MatrixUplo uplo : uplos) {
+            keel::Array<T> As(lda * n, nan_val), As_full(n * n, T(0));
+            keel::Array<T> Ah(lda * n, nan_val), Ah_full(n * n, T(0));
+            for (keel::usize j = 0; j < n; ++j) {
+                for (keel::usize i = 0; i < n; ++i) {
+                    const bool active = (uplo == MatrixUplo::Upper) ? (i <= j) : (i >= j);
+                    if (!active) continue;
+                    const T v = make_scalar_val<T>(i, j, 5002);
+                    As[i + j * lda] = v;
+                    As_full[i + j * n] = v;
+                    As_full[j + i * n] = v;
+                    T hv = v;
+                    if constexpr (ComplexScalar<T>) {
+                        if (i == j) hv = T(v.real(), keel::as<R>(7.5)); // non-zero imag on herm diag must be ignored!
+                    }
+                    Ah[i + j * lda] = hv;
+                    T hv_clean = v;
+                    if constexpr (ComplexScalar<T>) {
+                        if (i == j) hv_clean = T(v.real(), R(0));
+                    }
+                    Ah_full[i + j * n] = hv_clean;
+                    if (i != j) Ah_full[j + i * n] = conj_c(hv_clean);
+                }
+            }
+            const MatrixNorm norms[] = {MatrixNorm::One, MatrixNorm::Inf, MatrixNorm::Frobenius, MatrixNorm::MaxAbs};
+            for (MatrixNorm nm : norms) {
+                const R got_s = sym_norm(nm, uplo, n, As.data(), lda);
+                const R exp_s = matrix_norm(nm, n, n, As_full.data(), n);
+                CHECK(keel::is_finite(got_s));
+                CHECK(keel::abs(keel::as<keel::f64>(got_s - exp_s)) <= tol * 50.0);
+
+                const R got_h = herm_norm(nm, uplo, n, Ah.data(), lda);
+                const R exp_h = matrix_norm(nm, n, n, Ah_full.data(), n);
+                CHECK(keel::is_finite(got_h));
+                CHECK(keel::abs(keel::as<keel::f64>(got_h - exp_h)) <= tol * 50.0);
+            }
+            for (MatrixDiag dg : diags) {
+                keel::Array<T> At(lda * n, nan_val), At_full(n * n, T(0));
+                for (keel::usize j = 0; j < n; ++j) {
+                    for (keel::usize i = 0; i < n; ++i) {
+                        const bool active = (uplo == MatrixUplo::Upper) ? (i <= j) : (i >= j);
+                        if (!active) continue;
+                        if (dg == MatrixDiag::Unit && i == j) {
+                            At[i + j * lda] = nan_val;
+                            At_full[i + j * n] = T(1);
+                        } else {
+                            const T v = make_scalar_val<T>(i, j, 5003);
+                            At[i + j * lda] = v;
+                            At_full[i + j * n] = v;
+                        }
+                    }
+                }
+                for (MatrixNorm nm : norms) {
+                    const R got_t = tri_norm(nm, uplo, dg, n, At.data(), lda);
+                    const R exp_t = matrix_norm(nm, n, n, At_full.data(), n);
+                    CHECK(keel::is_finite(got_t));
+                    CHECK(keel::abs(keel::as<keel::f64>(got_t - exp_t)) <= tol * 50.0);
+                }
+            }
+        }
+    }
+
+    // 2. row_permute, lu_factor, lu_solve (NoTrans/Trans/ConjTrans, nrhs=1 & 4), lu_inv, lu_rcond, equilibrate,
+    // la_solve (square & tall), matrix_inv
+    {
+        const keel::usize sizes[] = {6, 40, 140};
+        for (keel::usize n : sizes) {
+            const keel::usize lda = n + 3, ldb = n + 2;
+            keel::Array<T> A(lda * n, T(0)), LU(lda * n, T(0));
+            for (keel::usize j = 0; j < n; ++j) {
+                for (keel::usize i = 0; i < n; ++i) {
+                    const T v = make_scalar_val<T>(i, j, 5010) + ((i == j) ? T(keel::as<R>(n + 6)) : T(0));
+                    A[i + j * lda] = v;
+                    LU[i + j * lda] = v;
+                }
+            }
+            keel::Array<keel::i32> piv(n);
+            CHECK(lu_factor(LU.data(), lda, piv.data(), n, n));
+
+            for (MatrixTranspose tr : transes) {
+                for (keel::usize nrhs : {keel::usize(1), keel::usize(4)}) {
+                    keel::Array<T> B(ldb * nrhs, T(0)), X(ldb * nrhs, T(0));
+                    for (keel::usize j = 0; j < nrhs; ++j)
+                        for (keel::usize i = 0; i < n; ++i) B[i + j * ldb] = make_scalar_val<T>(i, j, 5011);
+                    keel::mem_copy(X.data(), B.data(), B.size() * sizeof(T));
+                    CHECK(lu_solve(tr, n, nrhs, LU.data(), lda, piv.data(), X.data(), ldb));
+
+                    for (keel::usize c = 0; c < nrhs; ++c) {
+                        for (keel::usize r = 0; r < n; ++r) {
+                            keel::c64 acc(0.0, 0.0);
+                            for (keel::usize k = 0; k < n; ++k) {
+                                T av = (tr == MatrixTranspose::NoTrans) ? A[r + k * lda] : A[k + r * lda];
+                                if (tr == MatrixTranspose::ConjTrans) av = conj_c(av);
+                                acc += to_c64(av) * to_c64(X[k + c * ldb]);
+                            }
+                            CHECK(keel::abs(acc - to_c64(B[r + c * ldb])) <= tol * keel::as<keel::f64>(n) * 60.0);
+                        }
+                    }
+                }
+            }
+
+            if (n <= 40) {
+                // lu_inv + A * A^{-1} == I
+                keel::Array<T> A_inv(lda * n, T(0));
+                keel::mem_copy(A_inv.data(), LU.data(), LU.size() * sizeof(T));
+                CHECK(lu_inv(n, A_inv.data(), lda, piv.data()));
+                keel::Array<T> prod(n * n, T(0));
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, T(1), A.data(), lda, A_inv.data(),
+                     lda, T(0), prod.data(), n);
+                for (keel::usize c = 0; c < n; ++c) {
+                    for (keel::usize r = 0; r < n; ++r) {
+                        const T expected = (r == c) ? T(1) : T(0);
+                        CHECK(keel::abs(prod[r + c * n] - expected) <= tol * 200.0);
+                    }
+                }
+
+                // lu_rcond + equilibrate
+                R rc1 = R(-1), rc_inf = R(-1);
+                const R n1 = matrix_norm(MatrixNorm::One, n, n, A.data(), lda);
+                const R ninf = matrix_norm(MatrixNorm::Inf, n, n, A.data(), lda);
+                CHECK(lu_rcond(MatrixNorm::One, n, LU.data(), lda, n1, &rc1));
+                CHECK(lu_rcond(MatrixNorm::Inf, n, LU.data(), lda, ninf, &rc_inf));
+                CHECK(rc1 > R(0) && rc1 <= R(1));
+                CHECK(rc_inf > R(0) && rc_inf <= R(1));
+
+                keel::Array<R> eq_r(n), eq_c(n);
+                R rowcnd = R(0), colcnd = R(0), amax_v = R(0);
+                CHECK(equilibrate(n, n, A.data(), lda, eq_r.data(), eq_c.data(), &rowcnd, &colcnd, &amax_v) == 0);
+                CHECK(rowcnd > R(0) && colcnd > R(0) && amax_v > R(0));
+
+                // la_solve (square contiguous) + matrix_inv
+                keel::Array<T> Ac(n * n), Xinv(n * n), Bc(n * 3), Xc(n * 3);
+                for (keel::usize j = 0; j < n; ++j)
+                    for (keel::usize i = 0; i < n; ++i) Ac[i + j * n] = A[i + j * lda];
+                for (keel::usize i = 0; i < Bc.size(); ++i) Bc[i] = make_scalar_val<T>(i, 2, 5012);
+                CHECK(la_solve(Ac.data(), n, n, Bc.data(), 3, Xc.data()));
+                CHECK(matrix_inv(Ac.data(), n, Xinv.data()));
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, 3, n, T(1), Ac.data(), n, Xc.data(), n,
+                     T(0), prod.data(), n);
+                for (keel::usize i = 0; i < n * 3; ++i) CHECK(keel::abs(prod[i] - Bc[i]) <= tol * 200.0);
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, T(1), Ac.data(), n, Xinv.data(), n,
+                     T(0), prod.data(), n);
+                for (keel::usize c = 0; c < n; ++c)
+                    for (keel::usize r = 0; r < n; ++r)
+                        CHECK(keel::abs(prod[r + c * n] - ((r == c) ? T(1) : T(0))) <= tol * 200.0);
+            }
+        }
+
+        // Tall QR solve via la_solve across all 4 types
+        const keel::usize mt = 20, nt = 6;
+        keel::Array<T> At(mt * nt), At_copy(mt * nt), bt(mt * 2), xt(nt * 2, T(0));
+        for (keel::usize j = 0; j < nt; ++j)
+            for (keel::usize i = 0; i < mt; ++i) At[i + j * mt] = make_scalar_val<T>(i, j, 5015) + ((i == j) ? T(4) : T(0));
+        for (keel::usize i = 0; i < bt.size(); ++i) bt[i] = make_scalar_val<T>(i, 5, 5016);
+        keel::mem_copy(At_copy.data(), At.data(), At.size() * sizeof(T));
+        CHECK(la_solve(At.data(), mt, nt, bt.data(), 2, xt.data()));
+        // Check normal equations A^H (A x - b) == 0
+        keel::Array<T> resid(mt * 2), grad(nt * 2, T(0));
+        keel::mem_copy(resid.data(), bt.data(), bt.size() * sizeof(T));
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, mt, 2, nt, T(1), At_copy.data(), mt, xt.data(), nt,
+             T(-1), resid.data(), mt);
+        gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, nt, 2, mt, T(1), At_copy.data(), mt, resid.data(),
+             mt, T(0), grad.data(), nt);
+        for (keel::usize i = 0; i < grad.size(); ++i) CHECK(keel::abs(grad[i]) <= tol * 200.0);
+    }
+
+    // 3. Cholesky (Upper/Lower, n=15 & 90, NaN-guard, solve, inv, rcond, pivoted rank-deficient multi-block n=80)
+    {
+        for (keel::usize n : {keel::usize(15), keel::usize(90)}) {
+            const keel::usize lda = n + 3, ldb = n + 2;
+            keel::Array<T> M(n * n), A_full(n * n, T(0));
+            for (keel::usize j = 0; j < n; ++j)
+                for (keel::usize i = 0; i < n; ++i)
+                    M[i + j * n] = make_scalar_val<T>(i, j, 5020) + ((i == j) ? T(keel::as<R>(n + 4)) : T(0));
+            gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, n, n, n, T(1), M.data(), n, M.data(), n, T(0),
+                 A_full.data(), n);
+
+            for (MatrixUplo uplo : uplos) {
+                keel::Array<T> A_fac(lda * n, nan_val);
+                for (keel::usize j = 0; j < n; ++j) {
+                    for (keel::usize i = 0; i < n; ++i) {
+                        const bool active = (uplo == MatrixUplo::Upper) ? (i <= j) : (i >= j);
+                        if (!active) continue;
+                        T v = A_full[i + j * n];
+                        if constexpr (ComplexScalar<T>) {
+                            if (i == j) v = T(v.real(), keel::as<R>(1.25)); // non-zero imag on diag must be ignored
+                        }
+                        A_fac[i + j * lda] = v;
+                    }
+                }
+                CHECK(cholesky_factor(uplo, n, A_fac.data(), lda) == 0);
+                // Reconstruct active triangle A_fac -> check against A_full & check NaN untouched!
+                for (keel::usize j = 0; j < n; ++j) {
+                    for (keel::usize i = 0; i < n; ++i) {
+                        const bool active = (uplo == MatrixUplo::Upper) ? (i <= j) : (i >= j);
+                        if (!active) {
+                            CHECK(!keel::is_finite(keel::abs(A_fac[i + j * lda])));
+                        } else {
+                            CHECK(keel::is_finite(keel::abs(A_fac[i + j * lda])));
+                        }
+                    }
+                }
+
+                for (keel::usize nrhs : {keel::usize(1), keel::usize(4)}) {
+                    keel::Array<T> B(ldb * nrhs, T(0)), X(ldb * nrhs, T(0));
+                    for (keel::usize j = 0; j < nrhs; ++j)
+                        for (keel::usize i = 0; i < n; ++i) B[i + j * ldb] = make_scalar_val<T>(i, j, 5021);
+                    keel::mem_copy(X.data(), B.data(), B.size() * sizeof(T));
+                    CHECK(cholesky_solve(uplo, n, nrhs, A_fac.data(), lda, X.data(), ldb));
+
+                    keel::Array<T> rec(ldb * nrhs, T(0));
+                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, nrhs, n, T(1), A_full.data(), n,
+                         X.data(), ldb, T(0), rec.data(), ldb);
+                    for (keel::usize j = 0; j < nrhs; ++j)
+                        for (keel::usize i = 0; i < n; ++i)
+                            CHECK(keel::abs(rec[i + j * ldb] - B[i + j * ldb]) <=
+                                  tol * keel::as<keel::f64>(n) * 120.0);
+                }
+
+                if (n == 15) {
+                    const R anorm = herm_norm(MatrixNorm::One, uplo, n, A_full.data(), n);
+                    R rc = R(-1);
+                    CHECK(cholesky_rcond(uplo, n, A_fac.data(), lda, anorm, &rc));
+                    CHECK(rc > R(0) && rc <= R(1));
+
+                    keel::Array<T> A_inv(lda * n);
+                    keel::mem_copy(A_inv.data(), A_fac.data(), A_fac.size() * sizeof(T));
+                    CHECK(cholesky_inv(uplo, n, A_inv.data(), lda));
+                    // Mirror A_inv to full square and check A_full * A_inv_full == I
+                    keel::Array<T> Inv_full(n * n), prod(n * n, T(0));
+                    for (keel::usize j = 0; j < n; ++j) {
+                        Inv_full[j + j * n] = A_inv[j + j * lda];
+                        for (keel::usize i = 0; i < j; ++i) {
+                            const T v = (uplo == MatrixUplo::Upper) ? A_inv[i + j * lda] : conj_c(A_inv[j + i * lda]);
+                            Inv_full[i + j * n] = v;
+                            Inv_full[j + i * n] = conj_c(v);
+                        }
+                    }
+                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, T(1), A_full.data(), n,
+                         Inv_full.data(), n, T(0), prod.data(), n);
+                    for (keel::usize c = 0; c < n; ++c)
+                        for (keel::usize r = 0; r < n; ++r)
+                            CHECK(keel::abs(prod[r + c * n] - ((r == c) ? T(1) : T(0))) <= tol * 300.0);
+                }
+            }
+        }
+
+        // Pivoted Cholesky on multi-block PSD matrix (n=80, rank=68 -> tests second block k >= 64!)
+        const keel::usize np = 80, rk = 68, ldap = np + 2;
+        keel::Array<T> G(np * rk), A_psd(np * np, T(0));
+        for (keel::usize i = 0; i < np * rk; ++i) G[i] = make_scalar_val<T>(i, 4, 5025);
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, np, np, rk, T(1), G.data(), np, G.data(), np, T(0),
+             A_psd.data(), np);
+        const R p_tol = keel::IsSame<R, keel::f32> ? keel::as<R>(1e-2) : keel::as<R>(1e-9);
+        for (MatrixUplo uplo : uplos) {
+            keel::Array<T> Ap(ldap * np, T(0));
+            for (keel::usize j = 0; j < np; ++j)
+                for (keel::usize i = 0; i < np; ++i) {
+                    const bool active = (uplo == MatrixUplo::Upper) ? (i <= j) : (i >= j);
+                    if (active) Ap[i + j * ldap] = A_psd[i + j * np];
+                }
+            keel::Array<keel::i32> pivp(np);
+            keel::usize rank_out = 0;
+            const keel::usize stat = cholesky_pivoted(uplo, np, Ap.data(), ldap, pivp.data(), &rank_out, p_tol);
+            CHECK(stat > 0);
+            CHECK(rank_out == rk);
+
+            // Reconstruct P^T * A_psd * P vs U(:, :rk)^H U(:, :rk) or L(:, :rk) L(:, :rk)^H
+            keel::Array<T> Rec(np * np, T(0));
+            if (uplo == MatrixUplo::Upper) {
+                keel::Array<T> U_top(rk * np, T(0));
+                for (keel::usize j = 0; j < np; ++j)
+                    for (keel::usize i = 0; i < keel::min(rk, j + 1); ++i) U_top[i + j * rk] = Ap[i + j * ldap];
+                gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, np, np, rk, T(1), U_top.data(), rk,
+                     U_top.data(), rk, T(0), Rec.data(), np);
+            } else {
+                keel::Array<T> L_left(np * rk, T(0));
+                for (keel::usize j = 0; j < rk; ++j)
+                    for (keel::usize i = j; i < np; ++i) L_left[i + j * np] = Ap[i + j * ldap];
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, np, np, rk, T(1), L_left.data(), np,
+                     L_left.data(), np, T(0), Rec.data(), np);
+            }
+            for (keel::usize j = 0; j < np; ++j) {
+                const keel::usize pj = keel::as<keel::usize>(pivp[j]);
+                for (keel::usize i = 0; i < np; ++i) {
+                    const keel::usize pi = keel::as<keel::usize>(pivp[i]);
+                    CHECK(keel::abs(Rec[i + j * np] - A_psd[pi + pj * np]) <= tol * 5000.0);
+                }
+            }
+        }
+    }
+
+    // 4. Indefinite Bunch-Kaufman (ldl_bunch_kaufman + sym_bunch_kaufman, n=9 and n=95, Upper/Lower, 2x2 pivots)
+    {
+        for (keel::usize n : {keel::usize(9), keel::usize(95)}) {
+            const keel::usize lda = n + 2, ldb = n + 3;
+            for (bool sym_mode : {false, true}) {
+                if (!ComplexScalar<T> && sym_mode) continue; // real sym == ldl
+                keel::Array<T> A_full(n * n, T(0));
+                for (keel::usize j = 0; j < n; ++j) {
+                    for (keel::usize i = 0; i < j; ++i) {
+                        const T v = make_scalar_val<T>(i, j, 5030);
+                        A_full[i + j * n] = v;
+                        A_full[j + i * n] = sym_mode ? v : conj_c(v);
+                    }
+                    // Small/zero diagonals relative to off-diagonals force both 1x1 and 2x2 Bunch-Kaufman pivots
+                    A_full[j + j * n] = (j % 2 == 0) ? T(0) : T(keel::as<R>(0.05));
+                }
+
+                for (MatrixUplo uplo : uplos) {
+                    keel::Array<T> A_fac(lda * n, nan_val);
+                    for (keel::usize j = 0; j < n; ++j)
+                        for (keel::usize i = 0; i < n; ++i) {
+                            const bool active = (uplo == MatrixUplo::Upper) ? (i <= j) : (i >= j);
+                            if (active) A_fac[i + j * lda] = A_full[i + j * n];
+                        }
+                    keel::Array<keel::i32> ipiv(n);
+                    const keel::usize info = sym_mode ? sym_bunch_kaufman(uplo, n, A_fac.data(), lda, ipiv.data())
+                                                      : ldl_bunch_kaufman(uplo, n, A_fac.data(), lda, ipiv.data());
+                    CHECK(info == 0);
+                    bool saw_2x2 = false;
+                    for (keel::usize i = 0; i < n; ++i)
+                        if (ipiv[i] < 0) saw_2x2 = true;
+                    CHECK(saw_2x2);
+
+                    for (keel::usize nrhs : {keel::usize(1), keel::usize(4)}) {
+                        keel::Array<T> B(ldb * nrhs, T(0)), X(ldb * nrhs, T(0)), rec(ldb * nrhs, T(0));
+                        for (keel::usize j = 0; j < nrhs; ++j)
+                            for (keel::usize i = 0; i < n; ++i) B[i + j * ldb] = make_scalar_val<T>(i, j, 5031);
+                        keel::mem_copy(X.data(), B.data(), B.size() * sizeof(T));
+                        const bool ok =
+                            sym_mode ? sym_bunch_kaufman_solve(uplo, n, nrhs, A_fac.data(), lda, ipiv.data(), X.data(),
+                                                               ldb)
+                                     : ldl_bunch_kaufman_solve(uplo, n, nrhs, A_fac.data(), lda, ipiv.data(), X.data(),
+                                                               ldb);
+                        CHECK(ok);
+                        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, nrhs, n, T(1), A_full.data(), n,
+                             X.data(), ldb, T(0), rec.data(), ldb);
+                        for (keel::usize j = 0; j < nrhs; ++j)
+                            for (keel::usize i = 0; i < n; ++i)
+                                CHECK(keel::abs(rec[i + j * ldb] - B[i + j * ldb]) <=
+                                      tol * keel::as<keel::f64>(n) * 300.0);
+                    }
+
+                    if (n == 9) {
+                        keel::Array<T> A_inv(lda * n);
+                        keel::mem_copy(A_inv.data(), A_fac.data(), A_fac.size() * sizeof(T));
+                        const bool ok_inv =
+                            sym_mode ? sym_bunch_kaufman_inv(uplo, n, A_inv.data(), lda, ipiv.data())
+                                     : ldl_bunch_kaufman_inv(uplo, n, A_inv.data(), lda, ipiv.data());
+                        CHECK(ok_inv);
+                        keel::Array<T> Inv_full(n * n), prod(n * n, T(0));
+                        for (keel::usize j = 0; j < n; ++j) {
+                            Inv_full[j + j * n] = A_inv[j + j * lda];
+                            for (keel::usize i = 0; i < j; ++i) {
+                                const T v = (uplo == MatrixUplo::Upper) ? A_inv[i + j * lda]
+                                                                        : (sym_mode ? A_inv[j + i * lda]
+                                                                                    : conj_c(A_inv[j + i * lda]));
+                                Inv_full[i + j * n] = v;
+                                Inv_full[j + i * n] = sym_mode ? v : conj_c(v);
+                            }
+                        }
+                        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, T(1), A_full.data(), n,
+                             Inv_full.data(), n, T(0), prod.data(), n);
+                        for (keel::usize c = 0; c < n; ++c)
+                            for (keel::usize r = 0; r < n; ++r)
+                                CHECK(keel::abs(prod[r + c * n] - ((r == c) ? T(1) : T(0))) <= tol * 500.0);
+                    }
+                }
+            }
+        }
+    }
+
+    // 5. Triangular (tri_solve, tri_inv, tri_rcond), Tridiagonal (gtsv, ptsv), Banded (gbtrf/trs, pbtrf/trs)
+    {
+        // Triangular solve/inv/rcond (n=36, NaN-guard)
+        const keel::usize n = 36, lda = n + 3, ldb = n + 2;
+        for (MatrixUplo uplo : uplos) {
+            for (MatrixDiag dg : diags) {
+                keel::Array<T> A(lda * n, nan_val), A_dense(n * n, T(0)), A_inv(lda * n);
+                for (keel::usize j = 0; j < n; ++j) {
+                    for (keel::usize i = 0; i < n; ++i) {
+                        const bool active = (uplo == MatrixUplo::Upper) ? (i <= j) : (i >= j);
+                        if (!active) continue;
+                        if (dg == MatrixDiag::Unit && i == j) {
+                            A[i + j * lda] = nan_val;
+                            A_dense[i + j * n] = T(1);
+                        } else {
+                            const T v = make_scalar_val<T>(i, j, 5040) * keel::as<R>(0.05) +
+                                        ((i == j) ? T(keel::as<R>(10)) : T(0));
+                            A[i + j * lda] = v;
+                            A_dense[i + j * n] = v;
+                        }
+                    }
+                }
+                keel::mem_copy(A_inv.data(), A.data(), A.size() * sizeof(T));
+                CHECK(tri_inv(uplo, dg, n, A_inv.data(), lda));
+                keel::Array<T> Inv_d(n * n, T(0)), prod(n * n, T(0));
+                for (keel::usize j = 0; j < n; ++j)
+                    for (keel::usize i = 0; i < n; ++i) {
+                        const bool active = (uplo == MatrixUplo::Upper) ? (i <= j) : (i >= j);
+                        if (active) Inv_d[i + j * n] = (dg == MatrixDiag::Unit && i == j) ? T(1) : A_inv[i + j * lda];
+                    }
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, T(1), A_dense.data(), n,
+                     Inv_d.data(), n, T(0), prod.data(), n);
+                for (keel::usize c = 0; c < n; ++c)
+                    for (keel::usize r = 0; r < n; ++r)
+                        CHECK(keel::abs(prod[r + c * n] - ((r == c) ? T(1) : T(0))) <= tol * 300.0);
+
+                R rc = R(-1);
+                CHECK(tri_rcond(MatrixNorm::One, uplo, dg, n, A.data(), lda, &rc));
+                CHECK(rc > R(0) && rc <= R(1));
+
+                for (MatrixTranspose tr : transes) {
+                    keel::Array<T> B(ldb * 3, T(0)), X(ldb * 3, T(0));
+                    for (keel::usize j = 0; j < 3; ++j)
+                        for (keel::usize i = 0; i < n; ++i) B[i + j * ldb] = make_scalar_val<T>(i, j, 5041);
+                    keel::mem_copy(X.data(), B.data(), B.size() * sizeof(T));
+                    CHECK(tri_solve(uplo, tr, dg, n, 3, A.data(), lda, X.data(), ldb));
+                    keel::Array<T> rec(ldb * 3, T(0));
+                    gemm(tr, MatrixTranspose::NoTrans, n, 3, n, T(1), A_dense.data(), n, X.data(), ldb, T(0),
+                         rec.data(), ldb);
+                    for (keel::usize j = 0; j < 3; ++j)
+                        for (keel::usize i = 0; i < n; ++i)
+                            CHECK(keel::abs(rec[i + j * ldb] - B[i + j * ldb]) <= tol * 300.0);
+                }
+            }
+        }
+
+        // Tridiagonal gtsv & ptsv (nrhs = 1 and 6)
+        const keel::usize nt = 24, ldbt = nt + 2;
+        for (keel::usize nrhs : {keel::usize(1), keel::usize(6)}) {
+            keel::Array<T> dl(nt - 1), d(nt), du(nt - 1), dl_w(nt - 1), d_w(nt), du_w(nt - 1);
+            keel::Array<T> B(ldbt * nrhs, T(0)), X(ldbt * nrhs, T(0));
+            for (keel::usize i = 0; i < nt; ++i) d[i] = (i % 3 == 0) ? T(keel::as<R>(0.2)) : T(keel::as<R>(4));
+            for (keel::usize i = 0; i + 1 < nt; ++i) {
+                dl[i] = make_scalar_val<T>(i, 1, 5045) + T(keel::as<R>(1.5));
+                du[i] = make_scalar_val<T>(i, 2, 5046) - T(keel::as<R>(1.1));
+            }
+            for (keel::usize j = 0; j < nrhs; ++j)
+                for (keel::usize i = 0; i < nt; ++i) B[i + j * ldbt] = make_scalar_val<T>(i, j, 5047);
+            keel::mem_copy(dl_w.data(), dl.data(), dl.size() * sizeof(T));
+            keel::mem_copy(d_w.data(), d.data(), d.size() * sizeof(T));
+            keel::mem_copy(du_w.data(), du.data(), du.size() * sizeof(T));
+            keel::mem_copy(X.data(), B.data(), B.size() * sizeof(T));
+            CHECK(tridiag_solve(nt, nrhs, dl_w.data(), d_w.data(), du_w.data(), X.data(), ldbt));
+            for (keel::usize j = 0; j < nrhs; ++j) {
+                for (keel::usize i = 0; i < nt; ++i) {
+                    T res = d[i] * X[i + j * ldbt];
+                    if (i > 0) res += dl[i - 1] * X[i - 1 + j * ldbt];
+                    if (i + 1 < nt) res += du[i] * X[i + 1 + j * ldbt];
+                    CHECK(keel::abs(res - B[i + j * ldbt]) <= tol * 400.0);
+                }
+            }
+
+            keel::Array<R> pd(nt), pd_w(nt);
+            keel::Array<T> pe(nt - 1), pe_w(nt - 1), Bp(ldbt * nrhs, T(0)), Xp(ldbt * nrhs, T(0));
+            for (keel::usize i = 0; i < nt; ++i) pd[i] = keel::as<R>(7) + keel::as<R>(i) * keel::as<R>(0.1);
+            for (keel::usize i = 0; i + 1 < nt; ++i) pe[i] = make_scalar_val<T>(i, 3, 5048);
+            for (keel::usize j = 0; j < nrhs; ++j)
+                for (keel::usize i = 0; i < nt; ++i) Bp[i + j * ldbt] = make_scalar_val<T>(i, j, 5049);
+            keel::mem_copy(pd_w.data(), pd.data(), pd.size() * sizeof(R));
+            keel::mem_copy(pe_w.data(), pe.data(), pe.size() * sizeof(T));
+            keel::mem_copy(Xp.data(), Bp.data(), Bp.size() * sizeof(T));
+            CHECK(spd_tridiag_solve(nt, nrhs, pd_w.data(), pe_w.data(), Xp.data(), ldbt));
+            for (keel::usize j = 0; j < nrhs; ++j) {
+                for (keel::usize i = 0; i < nt; ++i) {
+                    T res = T(pd[i]) * Xp[i + j * ldbt];
+                    if (i > 0) res += pe[i - 1] * Xp[i - 1 + j * ldbt];
+                    if (i + 1 < nt) res += conj_c(pe[i]) * Xp[i + 1 + j * ldbt];
+                    CHECK(keel::abs(res - Bp[i + j * ldbt]) <= tol * 300.0);
+                }
+            }
+        }
+
+        // Banded LU (kl=3, ku=2) & Banded Cholesky (kd=3 and kd=20)
+        const keel::usize nb = 26, kl = 3, ku = 2, ldab_g = 2 * kl + ku + 2, ldbb = nb + 2;
+        keel::Array<T> gb_dense(nb * nb, T(0)), gb_AB(ldab_g * nb, T(0));
+        for (keel::usize j = 0; j < nb; ++j) {
+            const keel::usize r0 = (j > ku) ? (j - ku) : 0;
+            const keel::usize r1 = (j + kl < nb - 1) ? (j + kl) : (nb - 1);
+            for (keel::usize i = r0; i <= r1; ++i) {
+                const T v = make_scalar_val<T>(i, j, 5050) + ((i == j) ? T(8) : T(0));
+                gb_dense[i + j * nb] = v;
+                gb_AB[kl + ku + i - j + j * ldab_g] = v;
+            }
+        }
+        keel::Array<keel::i32> gb_piv(nb);
+        CHECK(band_lu_factor(nb, nb, kl, ku, gb_AB.data(), ldab_g, gb_piv.data()));
+        for (MatrixTranspose tr : transes) {
+            for (keel::usize nrhs : {keel::usize(1), keel::usize(4)}) {
+                keel::Array<T> B(ldbb * nrhs, T(0)), X(ldbb * nrhs, T(0)), rec(ldbb * nrhs, T(0));
+                for (keel::usize j = 0; j < nrhs; ++j)
+                    for (keel::usize i = 0; i < nb; ++i) B[i + j * ldbb] = make_scalar_val<T>(i, j, 5051);
+                keel::mem_copy(X.data(), B.data(), B.size() * sizeof(T));
+                CHECK(band_lu_solve(tr, nb, kl, ku, nrhs, gb_AB.data(), ldab_g, gb_piv.data(), X.data(), ldbb));
+                gemm(tr, MatrixTranspose::NoTrans, nb, nrhs, nb, T(1), gb_dense.data(), nb, X.data(), ldbb, T(0),
+                     rec.data(), ldbb);
+                for (keel::usize j = 0; j < nrhs; ++j)
+                    for (keel::usize i = 0; i < nb; ++i)
+                        CHECK(keel::abs(rec[i + j * ldbb] - B[i + j * ldbb]) <= tol * 400.0);
+            }
+        }
+
+        const keel::usize npb = 32, kd = 4, ldab_p = kd + 2;
+        keel::Array<T> pb_dense(npb * npb, T(0));
+        for (keel::usize j = 0; j < npb; ++j) {
+            pb_dense[j + j * npb] = T(keel::as<R>(16));
+            for (keel::usize i = j + 1; i <= j + kd && i < npb; ++i) {
+                const T v = make_scalar_val<T>(i, j, 5055) * keel::as<R>(0.25);
+                pb_dense[i + j * npb] = v;
+                pb_dense[j + i * npb] = conj_c(v);
+            }
+        }
+        for (MatrixUplo uplo : uplos) {
+            keel::Array<T> pb_AB(ldab_p * npb, T(0));
+            for (keel::usize j = 0; j < npb; ++j) {
+                if (uplo == MatrixUplo::Upper) {
+                    const keel::usize r0 = (j > kd) ? (j - kd) : 0;
+                    for (keel::usize i = r0; i <= j; ++i) pb_AB[kd + i - j + j * ldab_p] = pb_dense[i + j * npb];
+                } else {
+                    const keel::usize r1 = (j + kd < npb - 1) ? (j + kd) : (npb - 1);
+                    for (keel::usize i = j; i <= r1; ++i) pb_AB[(i - j) + j * ldab_p] = pb_dense[i + j * npb];
+                }
+            }
+            CHECK(band_cholesky_factor(uplo, npb, kd, pb_AB.data(), ldab_p) == 0);
+            for (keel::usize nrhs : {keel::usize(1), keel::usize(4)}) {
+                keel::Array<T> B(npb * nrhs), X(npb * nrhs), rec(npb * nrhs, T(0));
+                for (keel::usize i = 0; i < B.size(); ++i) B[i] = make_scalar_val<T>(i, 4, 5056);
+                keel::mem_copy(X.data(), B.data(), B.size() * sizeof(T));
+                CHECK(band_cholesky_solve(uplo, npb, kd, nrhs, pb_AB.data(), ldab_p, X.data(), npb));
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, npb, nrhs, npb, T(1), pb_dense.data(), npb,
+                     X.data(), npb, T(0), rec.data(), npb);
+                for (keel::usize i = 0; i < B.size(); ++i) CHECK(keel::abs(rec[i] - B[i]) <= tol * 400.0);
+            }
+        }
+    }
+}
+
+void test_stage5_solvers_full() {
+    test_stage5_solvers_type<keel::f32>(1e-4);
+    test_stage5_solvers_type<keel::f64>(1e-11);
+    test_stage5_solvers_type<keel::c32>(1e-4);
+    test_stage5_solvers_type<keel::c64>(1e-11);
+}
+
 void test_thread_control_and_types() {
     static_assert(!keel::linalg::ScalarTraits<keel::f32>::kIsComplex);
     static_assert(!keel::linalg::ScalarTraits<keel::f64>::kIsComplex);
@@ -3465,6 +4272,7 @@ int main(int argc, char** argv) {
     test_trsm_and_syrk();
     test_solve_lu_inv();
     test_small_solve_fastpaths();
+    test_stage5_solvers_full();
     test_cholesky();
     test_qr();
     test_svd();

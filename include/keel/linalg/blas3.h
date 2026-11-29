@@ -335,10 +335,16 @@ void gemmt(MatrixLayout layout, MatrixUplo uplo, MatrixTranspose transa, MatrixT
 void gemmt(MatrixLayout layout, MatrixUplo uplo, MatrixTranspose transa, MatrixTranspose transb, usize n, usize k,
            c64 alpha, const c64* A, usize lda, const c64* B, usize ldb, c64 beta, c64* C, usize ldc) noexcept;
 
-/// Unblocked LU panel factorization with partial pivoting (f64).
+/// Unblocked LU panel factorization with partial pivoting (f32).
 /// Stores 0-based pivot indices (shifted by `offset_row`) in `piv[0..min(m,n)-1]`.
 /// Returns false if a zero pivot is encountered.
+[[nodiscard]] bool lu_panel(f32* A, usize lda, i32* piv, usize m, usize n, usize offset_row = 0) noexcept;
+
+/// Unblocked LU panel factorization with partial pivoting (f64).
 [[nodiscard]] bool lu_panel(f64* A, usize lda, i32* piv, usize m, usize n, usize offset_row = 0) noexcept;
+
+/// Unblocked LU panel factorization with partial pivoting (c32).
+[[nodiscard]] bool lu_panel(c32* A, usize lda, i32* piv, usize m, usize n, usize offset_row = 0) noexcept;
 
 /// Unblocked LU panel factorization with partial pivoting (c64).
 [[nodiscard]] bool lu_panel(c64* A, usize lda, i32* piv, usize m, usize n, usize offset_row = 0) noexcept;

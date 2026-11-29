@@ -65,6 +65,9 @@ endif()
 
 set(KEEL_LINALG_SOURCES
     src/blas_common.cpp
+    src/lu.cpp
+    src/cholesky_ldl.cpp
+    src/band_tridiag.cpp
     src/solve.cpp
     src/decompositions.cpp
     src/factor_updates.cpp

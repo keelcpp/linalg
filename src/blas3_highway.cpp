@@ -639,15 +639,17 @@ void GemmComplexDoubleKernel(MatrixTranspose transa, MatrixTranspose transb, kee
 
 
 
-bool LuPanelDoubleKernel(keel::f64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row)
+template <RealScalar R>
+bool LuPanelRealKernel(R *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row)
 {
-    const hn::ScalableTag<keel::f64> d;
+    const hn::ScalableTag<R> d;
     const keel::usize N = hn::Lanes(d);
+    const keel::usize k_lim = linalg_detail::linalg_min(m, n);
 
-    for (keel::usize j = 0; j < n; ++j) {
+    for (keel::usize j = 0; j < k_lim; ++j) {
         keel::usize pivot = j;
-        keel::f64 pmax = keel::abs(A[j + j * lda]);
-        const keel::f64 *c_ptr = A + j * lda;
+        R pmax = keel::abs(A[j + j * lda]);
+        const R *c_ptr = A + j * lda;
         const keel::usize rem_piv = m - (j + 1);
 
         if (rem_piv >= N) {
@@ -657,10 +659,10 @@ bool LuPanelDoubleKernel(keel::f64 *A, keel::usize lda, keel::i32 *piv, keel::us
                 auto v_val = hn::Abs(hn::LoadU(d, c_ptr + i));
                 v_max = hn::Max(v_max, v_val);
             }
-            const keel::f64 vec_pmax = hn::ReduceMax(d, v_max);
+            const R vec_pmax = hn::ReduceMax(d, v_max);
             if (vec_pmax > pmax) {
                 for (keel::usize k = j + 1; k < m; ++k) {
-                    const keel::f64 v = keel::abs(c_ptr[k]);
+                    const R v = keel::abs(c_ptr[k]);
                     if (v > pmax) {
                         pmax = v;
                         pivot = k;
@@ -668,7 +670,7 @@ bool LuPanelDoubleKernel(keel::f64 *A, keel::usize lda, keel::i32 *piv, keel::us
                 }
             } else {
                 for (; i < m; ++i) {
-                    const keel::f64 v = keel::abs(c_ptr[i]);
+                    const R v = keel::abs(c_ptr[i]);
                     if (v > pmax) {
                         pmax = v;
                         pivot = i;
@@ -677,33 +679,33 @@ bool LuPanelDoubleKernel(keel::f64 *A, keel::usize lda, keel::i32 *piv, keel::us
             }
         } else {
             for (keel::usize i = j + 1; i < m; ++i) {
-                const keel::f64 v = keel::abs(c_ptr[i]);
+                const R v = keel::abs(c_ptr[i]);
                 if (v > pmax) { pmax = v; pivot = i; }
             }
         }
 
-        if (pmax == 0.0) return false;
+        if (pmax == R(0)) return false;
         piv[j] = as<keel::i32>(pivot + offset_row);
         if (pivot != j) {
-            keel::f64 *r1 = A + j;
-            keel::f64 *r2 = A + pivot;
+            R *r1 = A + j;
+            R *r2 = A + pivot;
             keel::usize col = 0;
             for (; col + 8 <= n; col += 8) {
-                keel::f64 t0 = r1[(col + 0) * lda]; r1[(col + 0) * lda] = r2[(col + 0) * lda]; r2[(col + 0) * lda] = t0;
-                keel::f64 t1 = r1[(col + 1) * lda]; r1[(col + 1) * lda] = r2[(col + 1) * lda]; r2[(col + 1) * lda] = t1;
-                keel::f64 t2 = r1[(col + 2) * lda]; r1[(col + 2) * lda] = r2[(col + 2) * lda]; r2[(col + 2) * lda] = t2;
-                keel::f64 t3 = r1[(col + 3) * lda]; r1[(col + 3) * lda] = r2[(col + 3) * lda]; r2[(col + 3) * lda] = t3;
-                keel::f64 t4 = r1[(col + 4) * lda]; r1[(col + 4) * lda] = r2[(col + 4) * lda]; r2[(col + 4) * lda] = t4;
-                keel::f64 t5 = r1[(col + 5) * lda]; r1[(col + 5) * lda] = r2[(col + 5) * lda]; r2[(col + 5) * lda] = t5;
-                keel::f64 t6 = r1[(col + 6) * lda]; r1[(col + 6) * lda] = r2[(col + 6) * lda]; r2[(col + 6) * lda] = t6;
-                keel::f64 t7 = r1[(col + 7) * lda]; r1[(col + 7) * lda] = r2[(col + 7) * lda]; r2[(col + 7) * lda] = t7;
+                R t0 = r1[(col + 0) * lda]; r1[(col + 0) * lda] = r2[(col + 0) * lda]; r2[(col + 0) * lda] = t0;
+                R t1 = r1[(col + 1) * lda]; r1[(col + 1) * lda] = r2[(col + 1) * lda]; r2[(col + 1) * lda] = t1;
+                R t2 = r1[(col + 2) * lda]; r1[(col + 2) * lda] = r2[(col + 2) * lda]; r2[(col + 2) * lda] = t2;
+                R t3 = r1[(col + 3) * lda]; r1[(col + 3) * lda] = r2[(col + 3) * lda]; r2[(col + 3) * lda] = t3;
+                R t4 = r1[(col + 4) * lda]; r1[(col + 4) * lda] = r2[(col + 4) * lda]; r2[(col + 4) * lda] = t4;
+                R t5 = r1[(col + 5) * lda]; r1[(col + 5) * lda] = r2[(col + 5) * lda]; r2[(col + 5) * lda] = t5;
+                R t6 = r1[(col + 6) * lda]; r1[(col + 6) * lda] = r2[(col + 6) * lda]; r2[(col + 6) * lda] = t6;
+                R t7 = r1[(col + 7) * lda]; r1[(col + 7) * lda] = r2[(col + 7) * lda]; r2[(col + 7) * lda] = t7;
             }
             for (; col < n; ++col) {
-                keel::f64 t = r1[col * lda]; r1[col * lda] = r2[col * lda]; r2[col * lda] = t;
+                R t = r1[col * lda]; r1[col * lda] = r2[col * lda]; r2[col * lda] = t;
             }
         }
-        const keel::f64 inv_pivot = 1.0 / A[j + j * lda];
-        keel::f64 *scale_ptr = A + j * lda + (j + 1);
+        const R inv_pivot = R(1) / A[j + j * lda];
+        R *scale_ptr = A + j * lda + (j + 1);
         const keel::usize rem_scale = m - (j + 1);
         auto v_inv = hn::Set(d, inv_pivot);
         keel::usize si = 0;
@@ -714,21 +716,21 @@ bool LuPanelDoubleKernel(keel::f64 *A, keel::usize lda, keel::i32 *piv, keel::us
             scale_ptr[si] *= inv_pivot;
         }
 
-        const keel::f64 *l_col = A + j * lda;
+        const R *l_col = A + j * lda;
         const keel::usize rem_m = m - (j + 1);
 
         keel::usize col = j + 1;
         for (; col + 4 <= n; col += 4) {
-            const keel::f64 f0 = A[j + (col + 0) * lda];
-            const keel::f64 f1 = A[j + (col + 1) * lda];
-            const keel::f64 f2 = A[j + (col + 2) * lda];
-            const keel::f64 f3 = A[j + (col + 3) * lda];
+            const R f0 = A[j + (col + 0) * lda];
+            const R f1 = A[j + (col + 1) * lda];
+            const R f2 = A[j + (col + 2) * lda];
+            const R f3 = A[j + (col + 3) * lda];
 
-            keel::f64 *c0 = A + (col + 0) * lda + (j + 1);
-            keel::f64 *c1 = A + (col + 1) * lda + (j + 1);
-            keel::f64 *c2 = A + (col + 2) * lda + (j + 1);
-            keel::f64 *c3 = A + (col + 3) * lda + (j + 1);
-            const keel::f64 *x_ptr = l_col + (j + 1);
+            R *c0 = A + (col + 0) * lda + (j + 1);
+            R *c1 = A + (col + 1) * lda + (j + 1);
+            R *c2 = A + (col + 2) * lda + (j + 1);
+            R *c3 = A + (col + 3) * lda + (j + 1);
+            const R *x_ptr = l_col + (j + 1);
 
             if (rem_m > 0) {
                 auto v_nf0 = hn::Set(d, -f0);
@@ -745,7 +747,7 @@ bool LuPanelDoubleKernel(keel::f64 *A, keel::usize lda, keel::i32 *piv, keel::us
                     hn::StoreU(hn::MulAdd(v_x, v_nf3, hn::LoadU(d, c3 + idx)), d, c3 + idx);
                 }
                 for (; idx < rem_m; ++idx) {
-                    const keel::f64 vx = x_ptr[idx];
+                    const R vx = x_ptr[idx];
                     c0[idx] += vx * (-f0);
                     c1[idx] += vx * (-f1);
                     c2[idx] += vx * (-f2);
@@ -754,13 +756,13 @@ bool LuPanelDoubleKernel(keel::f64 *A, keel::usize lda, keel::i32 *piv, keel::us
             }
         }
         for (; col < n; ++col) {
-            const keel::f64 f = A[j + col * lda];
-            if (f == 0.0) continue;
-            keel::f64 *col_ptr = A + col * lda;
+            const R f = A[j + col * lda];
+            if (f == R(0)) continue;
+            R *col_ptr = A + col * lda;
 
             if (rem_m > 0) {
-                const keel::f64 *x_ptr = l_col + (j + 1);
-                keel::f64 *y_ptr = col_ptr + (j + 1);
+                const R *x_ptr = l_col + (j + 1);
+                R *y_ptr = col_ptr + (j + 1);
                 auto v_neg_f = hn::Set(d, -f);
 
                 keel::usize idx = 0;
@@ -777,28 +779,31 @@ bool LuPanelDoubleKernel(keel::f64 *A, keel::usize lda, keel::i32 *piv, keel::us
     return true;
 }
 
-bool LuPanelComplexKernel(keel::c64 *A_cplx, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row)
+template <ComplexScalar C>
+bool LuPanelComplexKernelT(C *A_cplx, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row)
 {
-    const hn::ScalableTag<keel::f64> d;
+    using R = RealOf<C>;
+    const hn::ScalableTag<R> d;
     const keel::usize N = hn::Lanes(d);
-    keel::f64 *A = reinterpret_cast<keel::f64*>(A_cplx);
+    R *A = reinterpret_cast<R*>(A_cplx);
+    const auto cabs1 = [](const C& z) noexcept { return keel::abs(z.real()) + keel::abs(z.imag()); };
+    const keel::usize k_lim = linalg_detail::linalg_min(m, n);
 
-    for (keel::usize j = 0; j < n; ++j) {
+    for (keel::usize j = 0; j < k_lim; ++j) {
         keel::usize pivot = j;
-        keel::f64 pmax = keel::norm(A_cplx[j + j * lda]);
-        
-        // Pivot search (scalar is sufficient for complex magnitude since it's O(m))
+        R pmax = cabs1(A_cplx[j + j * lda]);
+
         for (keel::usize i = j + 1; i < m; ++i) {
-            keel::f64 v = keel::norm(A_cplx[i + j * lda]);
+            const R v = cabs1(A_cplx[i + j * lda]);
             if (v > pmax) { pmax = v; pivot = i; }
         }
 
-        if (pmax == 0.0) return false;
+        if (pmax == R(0)) return false;
         piv[j] = as<keel::i32>(pivot + offset_row);
-        
+
         if (pivot != j) {
-            keel::c64 *r1 = A_cplx + j;
-            keel::c64 *r2 = A_cplx + pivot;
+            C *r1 = A_cplx + j;
+            C *r2 = A_cplx + pivot;
             keel::usize col = 0;
             for (; col + 4 <= n; col += 4) {
                 keel::swap(r1[(col + 0) * lda], r2[(col + 0) * lda]);
@@ -811,22 +816,22 @@ bool LuPanelComplexKernel(keel::c64 *A_cplx, keel::usize lda, keel::i32 *piv, ke
             }
         }
 
-        const keel::c64 inv_pivot = 1.0 / A_cplx[j + j * lda];
+        const C inv_pivot = C(R(1), R(0)) / A_cplx[j + j * lda];
         for (keel::usize i = j + 1; i < m; ++i) {
             A_cplx[i + j * lda] *= inv_pivot;
         }
 
-        const keel::f64 *l_col = A + 2 * j * lda;
+        const R *l_col = A + 2 * j * lda;
         const keel::usize rem_m = m - (j + 1);
-        
+
         keel::usize col = j + 1;
         for (; col + 2 <= n; col += 2) {
-            const keel::c64 f0 = A_cplx[j + (col + 0) * lda];
-            const keel::c64 f1 = A_cplx[j + (col + 1) * lda];
-            
-            keel::f64 *c0 = A + 2 * (col + 0) * lda + 2 * (j + 1);
-            keel::f64 *c1 = A + 2 * (col + 1) * lda + 2 * (j + 1);
-            const keel::f64 *x_ptr = l_col + 2 * (j + 1);
+            const C f0 = A_cplx[j + (col + 0) * lda];
+            const C f1 = A_cplx[j + (col + 1) * lda];
+
+            R *c0 = A + 2 * (col + 0) * lda + 2 * (j + 1);
+            R *c1 = A + 2 * (col + 1) * lda + 2 * (j + 1);
+            const R *x_ptr = l_col + 2 * (j + 1);
 
             if (rem_m > 0) {
                 auto v_fr0 = hn::Set(d, f0.real());
@@ -838,7 +843,7 @@ bool LuPanelComplexKernel(keel::c64 *A_cplx, keel::usize lda, keel::i32 *piv, ke
                 for (; idx + N <= rem_m; idx += N) {
                     hn::Vec<decltype(d)> xr, xi;
                     hn::LoadInterleaved2(d, x_ptr + 2 * idx, xr, xi);
-                    
+
                     hn::Vec<decltype(d)> yr0, yi0;
                     hn::LoadInterleaved2(d, c0 + 2 * idx, yr0, yi0);
                     auto yr_out0 = hn::MulAdd(xi, v_fi0, hn::NegMulAdd(xr, v_fr0, yr0));
@@ -858,21 +863,21 @@ bool LuPanelComplexKernel(keel::c64 *A_cplx, keel::usize lda, keel::i32 *piv, ke
             }
         }
         for (; col < n; ++col) {
-            const keel::c64 f = A_cplx[j + col * lda];
-            if (f.real() == 0.0 && f.imag() == 0.0) continue;
-            
-            keel::f64 *c_col = A + 2 * col * lda + 2 * (j + 1);
-            const keel::f64 *x_ptr = l_col + 2 * (j + 1);
-            
+            const C f = A_cplx[j + col * lda];
+            if (f.real() == R(0) && f.imag() == R(0)) continue;
+
+            R *c_col = A + 2 * col * lda + 2 * (j + 1);
+            const R *x_ptr = l_col + 2 * (j + 1);
+
             if (rem_m > 0) {
                 auto v_fr = hn::Set(d, f.real());
                 auto v_fi = hn::Set(d, f.imag());
-                
+
                 keel::usize idx = 0;
                 for (; idx + N <= rem_m; idx += N) {
                     hn::Vec<decltype(d)> xr, xi;
                     hn::LoadInterleaved2(d, x_ptr + 2 * idx, xr, xi);
-                    
+
                     hn::Vec<decltype(d)> yr, yi;
                     hn::LoadInterleaved2(d, c_col + 2 * idx, yr, yi);
                     auto yr_out = hn::MulAdd(xi, v_fi, hn::NegMulAdd(xr, v_fr, yr));
@@ -886,6 +891,26 @@ bool LuPanelComplexKernel(keel::c64 *A_cplx, keel::usize lda, keel::i32 *piv, ke
         }
     }
     return true;
+}
+
+bool LuPanelFloatKernel(keel::f32 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row)
+{
+    return LuPanelRealKernel(A, lda, piv, m, n, offset_row);
+}
+
+bool LuPanelDoubleKernel(keel::f64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row)
+{
+    return LuPanelRealKernel(A, lda, piv, m, n, offset_row);
+}
+
+bool LuPanelComplexFloatKernel(keel::c32 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row)
+{
+    return LuPanelComplexKernelT(A, lda, piv, m, n, offset_row);
+}
+
+bool LuPanelComplexDoubleKernel(keel::c64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row)
+{
+    return LuPanelComplexKernelT(A, lda, piv, m, n, offset_row);
 }
 
 void SolveLuTinyComplexKernel(keel::usize n, keel::usize nrhs, const keel::c64 *LU, const keel::c64 *inv_diag,
@@ -1150,8 +1175,10 @@ HWY_EXPORT(GemmFloatKernel);
 HWY_EXPORT(GemmDoubleKernel);
 HWY_EXPORT(GemmComplexFloatKernel);
 HWY_EXPORT(GemmComplexDoubleKernel);
+HWY_EXPORT(LuPanelFloatKernel);
 HWY_EXPORT(LuPanelDoubleKernel);
-HWY_EXPORT(LuPanelComplexKernel);
+HWY_EXPORT(LuPanelComplexFloatKernel);
+HWY_EXPORT(LuPanelComplexDoubleKernel);
 HWY_EXPORT(SolveLuTinyComplexKernel);
 
 namespace linalg_detail {
@@ -1164,14 +1191,24 @@ void solve_lu_tiny_complex(usize n, usize nrhs, const c64 *LU, const c64 *inv_di
 
 } // namespace linalg_detail
 
+bool lu_panel(keel::f32 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
+{
+    return HWY_DYNAMIC_DISPATCH(LuPanelFloatKernel)(A, lda, piv, m, n, offset_row);
+}
+
 bool lu_panel(keel::f64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
 {
     return HWY_DYNAMIC_DISPATCH(LuPanelDoubleKernel)(A, lda, piv, m, n, offset_row);
 }
 
+bool lu_panel(keel::c32 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
+{
+    return HWY_DYNAMIC_DISPATCH(LuPanelComplexFloatKernel)(A, lda, piv, m, n, offset_row);
+}
+
 bool lu_panel(keel::c64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
 {
-    return HWY_DYNAMIC_DISPATCH(LuPanelComplexKernel)(A, lda, piv, m, n, offset_row);
+    return HWY_DYNAMIC_DISPATCH(LuPanelComplexDoubleKernel)(A, lda, piv, m, n, offset_row);
 }
 
 template <typename T>

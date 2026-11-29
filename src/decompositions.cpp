@@ -53,62 +53,7 @@ template <typename T>
 }
 
 // ============================================================================
-// 1. Blocked Upper-Triangular Cholesky (A = R^H * R)
-// ============================================================================
-
-template <typename T>
-usize cholesky_upper_tiled(T* r, usize n, usize ldr) noexcept {
-    constexpr usize kBlock = 64;
-    for (usize j = 0; j < n; j += kBlock) {
-        const usize jb = linalg_detail::linalg_min(kBlock, n - j);
-
-        // 1. Factor diagonal block sequentially.
-        for (usize k = j; k < j + jb; ++k) {
-            if constexpr (kIsComplex<T>) {
-                if (keel::abs(r[k + k * ldr].imag()) > 1e-11) return k + 1;
-            }
-            const f64 s_real = real_part(r[k + k * ldr]);
-            if (s_real <= 0.0 || !keel::is_finite(s_real)) return k + 1;
-            const f64 diag = keel::sqrt(s_real);
-            r[k + k * ldr] = T(diag);
-            const T inv_diag = T(1.0 / diag);
-            for (usize col = k + 1; col < j + jb; ++col) {
-                r[k + col * ldr] *= inv_diag;
-                for (usize row = k + 1; row <= col; ++row) {
-                    r[row + col * ldr] -= conj_if_complex(r[k + row * ldr]) * r[k + col * ldr];
-                }
-            }
-        }
-
-        // 2. Update right panel (TRSM) and trailing matrix (SYRK).
-        if (j + jb < n) {
-            const usize rem = n - j - jb;
-            trsm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::ConjTrans, MatrixDiag::NonUnit, jb, rem, T(1),
-                 r + j + j * ldr, ldr, r + j + (j + jb) * ldr, ldr);
-
-            syrk(MatrixUplo::Upper, MatrixTranspose::ConjTrans, rem, jb, T(-1), r + j + (j + jb) * ldr, ldr, T(1),
-                 r + (j + jb) + (j + jb) * ldr, ldr);
-        }
-    }
-    return 0;
-}
-
-template <typename T>
-usize cholesky_upper_impl(const T* A, T* R, usize n) noexcept {
-    if (n == 0) return 0;
-    for (usize col = 0; col < n; ++col) {
-        for (usize row = 0; row <= col; ++row) {
-            R[row + col * n] = A[row + col * n];
-        }
-        for (usize row = col + 1; row < n; ++row) {
-            R[row + col * n] = T(0);
-        }
-    }
-    return cholesky_upper_tiled(R, n, n);
-}
-
-// ============================================================================
-// 2. Householder QR (Full & Column-Pivoted)
+// 1. Householder QR (Full & Column-Pivoted)
 // ============================================================================
 
 template <typename T>
@@ -562,14 +507,6 @@ void svd_full_impl(const T* A, usize m_in, usize n_in, T* U, f64* S, T* V, Alloc
 }
 
 } // namespace
-
-usize cholesky_upper(const f64* A, f64* R, usize n) noexcept {
-    return cholesky_upper_impl(A, R, n);
-}
-
-usize cholesky_upper(const c64* A, c64* R, usize n) noexcept {
-    return cholesky_upper_impl(A, R, n);
-}
 
 void qr_householder(const f64* A, usize m, usize n, f64* Q, f64* R, Allocator* alloc) noexcept {
     qr_householder_impl(A, m, n, Q, R, alloc);

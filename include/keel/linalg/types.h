@@ -46,6 +46,13 @@ enum class EigJob : u8 {
     Vec = 1,
 };
 
+enum class MatrixNorm : u8 {
+    One = 0,
+    Inf = 1,
+    Frobenius = 2,
+    MaxAbs = 3,
+};
+
 template <typename T>
 struct ScalarTraits;
 
