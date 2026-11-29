@@ -128,6 +128,79 @@ def main():
         Ccf = np.fromfile(os.path.join(tmp, "gemm_Ccf.bin"), dtype="<c8").reshape((73, 67), order="F")
         assert_close("numpy:cgemm_73x67x59", Ccf, np.complex64(alpha_z) * (Acf @ Bcf), 1e-5, results)
 
+        # 1b. BLAS Level 3 full Stage 3 verification
+        b3n, b3m, b3k = 75, 79, 68
+        Atri = load_mat_f64(os.path.join(tmp, "b3_Atri.bin"), b3n, b3n)
+        Asym = load_mat_f64(os.path.join(tmp, "b3_Asym.bin"), b3n, b3n)
+        Bmn = load_mat_f64(os.path.join(tmp, "b3_Bmn.bin"), b3m, b3n)
+        Bnm = load_mat_f64(os.path.join(tmp, "b3_Bnm.bin"), b3n, b3m)
+        C0 = load_mat_f64(os.path.join(tmp, "b3_C0.bin"), b3n, b3n)
+        K = load_mat_f64(os.path.join(tmp, "b3_K.bin"), b3n, b3k)
+        K2 = load_mat_f64(os.path.join(tmp, "b3_K2.bin"), b3n, b3k)
+        Kt = load_mat_f64(os.path.join(tmp, "b3_Kt.bin"), b3k, b3n)
+        Kt2 = load_mat_f64(os.path.join(tmp, "b3_Kt2.bin"), b3k, b3n)
+
+        out_dtrsm = load_mat_f64(os.path.join(tmp, "b3_dtrsm.bin"), b3m, b3n)
+        assert_close("scipy:dtrsm_RUTN", out_dtrsm, 1.4 * (Bmn @ sla.inv(np.triu(Atri).T)), 1e-11, results)
+
+        out_dtrmm = load_mat_f64(os.path.join(tmp, "b3_dtrmm.bin"), b3n, b3m)
+        assert_close("numpy:dtrmm_LLTU", out_dtrmm, -0.8 * ((np.tril(Atri, -1) + np.eye(b3n)).T @ Bnm), 1e-12, results)
+
+        out_dsyrk = load_mat_f64(os.path.join(tmp, "b3_dsyrk.bin"), b3n, b3n)
+        assert_close("numpy:dsyrk_UT", np.triu(out_dsyrk), np.triu(1.2 * (Kt.T @ Kt) - 0.3 * C0), 1e-12, results)
+        assert_close("numpy:dsyrk_untouched", np.tril(out_dsyrk, -1), np.tril(C0, -1), 1e-12, results)
+
+        out_dsyr2k = load_mat_f64(os.path.join(tmp, "b3_dsyr2k.bin"), b3n, b3n)
+        assert_close("numpy:dsyr2k_LN", np.tril(out_dsyr2k), np.tril(0.7 * (K @ K2.T + K2 @ K.T) + 0.5 * C0), 1e-12, results)
+        assert_close("numpy:dsyr2k_untouched", np.triu(out_dsyr2k, 1), np.triu(C0, 1), 1e-12, results)
+
+        out_dsymm = load_mat_f64(os.path.join(tmp, "b3_dsymm.bin"), b3n, b3m)
+        As_full = np.triu(Asym) + np.triu(Asym, 1).T
+        assert_close("numpy:dsymm_LU", out_dsymm, 1.1 * (As_full @ Bnm) - 0.4 * Bnm, 1e-12, results)
+
+        out_dgemmt = load_mat_f64(os.path.join(tmp, "b3_dgemmt.bin"), b3n, b3n)
+        assert_close("numpy:dgemmt_LTN", np.tril(out_dgemmt), np.tril(0.9 * (Kt.T @ Kt2) + 0.2 * C0), 1e-12, results)
+
+        zAtri = load_mat_c64(os.path.join(tmp, "b3_zAtri.bin"), b3n, b3n)
+        zAherm = load_mat_c64(os.path.join(tmp, "b3_zAherm.bin"), b3n, b3n)
+        zBmn = load_mat_c64(os.path.join(tmp, "b3_zBmn.bin"), b3m, b3n)
+        zBnm = load_mat_c64(os.path.join(tmp, "b3_zBnm.bin"), b3n, b3m)
+        zC0 = load_mat_c64(os.path.join(tmp, "b3_zC0.bin"), b3n, b3n)
+        zK2 = load_mat_c64(os.path.join(tmp, "b3_zK2.bin"), b3n, b3k)
+        zKt = load_mat_c64(os.path.join(tmp, "b3_zKt.bin"), b3k, b3n)
+
+        out_ztrsm = load_mat_c64(os.path.join(tmp, "b3_ztrsm.bin"), b3n, b3m)
+        assert_close("scipy:ztrsm_LUCN", out_ztrsm, (1.1 - 0.3j) * (sla.inv(np.triu(zAtri).conj().T) @ zBnm), 1e-11, results)
+
+        out_ztrmm = load_mat_c64(os.path.join(tmp, "b3_ztrmm.bin"), b3m, b3n)
+        assert_close("numpy:ztrmm_RLCN", out_ztrmm, (-0.6 + 0.4j) * (zBmn @ np.tril(zAtri).conj().T), 1e-12, results)
+
+        out_zherk = load_mat_c64(os.path.join(tmp, "b3_zherk.bin"), b3n, b3n)
+        zC0_h = zC0.copy()
+        np.fill_diagonal(zC0_h, np.real(np.diag(zC0_h)))
+        zherk_ref = np.triu(1.3 * (zKt.conj().T @ zKt) - 0.5 * zC0_h)
+        np.fill_diagonal(zherk_ref, np.real(np.diag(zherk_ref)))
+        assert_close("numpy:zherk_UC", np.triu(out_zherk), zherk_ref, 1e-12, results)
+
+        zKt_rm = np.fromfile(os.path.join(tmp, "b3_zKt.bin"), dtype="<c16").reshape((b3k, b3n), order="C")
+        zK_rm = np.fromfile(os.path.join(tmp, "b3_zK.bin"), dtype="<c16").reshape((b3k, b3n), order="C")
+        zC0_rm = np.fromfile(os.path.join(tmp, "b3_zC0.bin"), dtype="<c16").reshape((b3n, b3n), order="C")
+        out_zher2k_rm = np.fromfile(os.path.join(tmp, "b3_zher2k_rm.bin"), dtype="<c16").reshape((b3n, b3n), order="C")
+        zC0_rm_h = zC0_rm.copy()
+        np.fill_diagonal(zC0_rm_h, np.real(np.diag(zC0_rm_h)))
+        a_h2k = 0.75 - 0.65j
+        zher2k_ref = np.tril(a_h2k * (zKt_rm.conj().T @ zK_rm) + np.conj(a_h2k) * (zK_rm.conj().T @ zKt_rm) + 0.4 * zC0_rm_h)
+        np.fill_diagonal(zher2k_ref, np.real(np.diag(zher2k_ref)))
+        assert_close("numpy:zher2k_rm_LC", np.tril(out_zher2k_rm), zher2k_ref, 1e-12, results)
+
+        out_zhemm = load_mat_c64(os.path.join(tmp, "b3_zhemm.bin"), b3m, b3n)
+        zH_full = np.tril(zAherm, -1) + np.tril(zAherm, -1).conj().T + np.diag(np.real(np.diag(zAherm)))
+        assert_close("numpy:zhemm_RL", out_zhemm, (1.2 + 0.3j) * (zBmn @ zH_full) + (-0.2 + 0.1j) * zBmn, 1e-12, results)
+
+        out_zgemmt = load_mat_c64(os.path.join(tmp, "b3_zgemmt.bin"), b3n, b3n)
+        assert_close("numpy:zgemmt_UCT", np.triu(out_zgemmt),
+                     np.triu((0.8 - 0.2j) * (zKt.conj().T @ zK2.T) + (0.3 + 0.4j) * zC0), 1e-12, results)
+
         # 2. Linear solve, complex inv, tall least squares
         sA = load_mat_f64(os.path.join(tmp, "solve_A.bin"), 140, 140)
         sB = load_mat_f64(os.path.join(tmp, "solve_B.bin"), 140, 4)

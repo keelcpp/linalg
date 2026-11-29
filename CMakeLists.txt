@@ -79,12 +79,14 @@ if(KEEL_LINALG_WITH_HIGHWAY)
         src/blas1_highway.cpp
         src/blas2_highway.cpp
         src/blas3_highway.cpp
+        src/trsm_syrk_highway.cpp
     )
 else()
     list(APPEND KEEL_LINALG_SOURCES
         src/blas1_portable.cpp
         src/blas2_portable.cpp
         src/blas3_portable.cpp
+        src/trsm_syrk_portable.cpp
     )
 endif()
 
