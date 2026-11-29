@@ -1,0 +1,108 @@
+#pragma once
+
+#include "keel/complex.h"
+#include "keel/core.h"
+
+namespace keel::linalg {
+
+// ============================================================================
+// Matrix Layout, Operation Descriptors, Scalar Traits & Thread Control
+// ============================================================================
+
+enum class MatrixLayout : u8 {
+    ColMajor = 0,
+    RowMajor = 1,
+};
+
+enum class MatrixSide : u8 {
+    Left = 0,
+    Right = 1,
+};
+
+enum class MatrixUplo : u8 {
+    Upper = 0,
+    Lower = 1,
+};
+
+enum class MatrixTranspose : u8 {
+    NoTrans = 0,
+    Trans = 1,
+    ConjTrans = 2,
+};
+
+enum class MatrixDiag : u8 {
+    NonUnit = 0,
+    Unit = 1,
+};
+
+enum class SvdJob : u8 {
+    All = 0,
+    Thin = 1,
+    None = 2,
+};
+
+enum class EigJob : u8 {
+    NoVec = 0,
+    Vec = 1,
+};
+
+template <typename T>
+struct ScalarTraits;
+
+template <>
+struct ScalarTraits<f32> {
+    using ValueType = f32;
+    using RealType = f32;
+    static constexpr bool kIsComplex = false;
+};
+
+template <>
+struct ScalarTraits<f64> {
+    using ValueType = f64;
+    using RealType = f64;
+    static constexpr bool kIsComplex = false;
+};
+
+template <>
+struct ScalarTraits<c32> {
+    using ValueType = c32;
+    using RealType = f32;
+    static constexpr bool kIsComplex = true;
+};
+
+template <>
+struct ScalarTraits<c64> {
+    using ValueType = c64;
+    using RealType = f64;
+    static constexpr bool kIsComplex = true;
+};
+
+template <typename T>
+concept LinalgScalar = IsSame<T, f32> || IsSame<T, f64> || IsSame<T, c32> || IsSame<T, c64>;
+
+template <typename T>
+concept RealScalar = IsSame<T, f32> || IsSame<T, f64>;
+
+template <typename T>
+concept ComplexScalar = IsSame<T, c32> || IsSame<T, c64>;
+
+template <LinalgScalar T>
+using RealOf = typename ScalarTraits<T>::RealType;
+
+/// Summary returned by `lsqnonneg`.
+struct NnlsStats {
+    f64 resnorm;
+    usize iterations;
+    bool converged;
+};
+
+/// Configure maximum worker threads used by `keel::linalg` kernels (`0` selects hardware concurrency, `1` runs single-threaded).
+void set_num_threads(u32 num_threads) noexcept;
+
+/// Returns effective worker thread count configured for `keel::linalg`.
+[[nodiscard]] u32 get_num_threads() noexcept;
+
+/// Diagnostic: number of worker threads used in the most recent `gemm` call.
+[[nodiscard]] usize linalg_last_gemm_threads_used() noexcept;
+
+} // namespace keel::linalg

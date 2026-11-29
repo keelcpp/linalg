@@ -1631,6 +1631,35 @@ keel::i32 dump_reference(keel::StringRef dir) {
     return 0;
 }
 
+void test_thread_control_and_types() {
+    static_assert(!keel::linalg::ScalarTraits<keel::f32>::kIsComplex);
+    static_assert(!keel::linalg::ScalarTraits<keel::f64>::kIsComplex);
+    static_assert(keel::linalg::ScalarTraits<keel::c32>::kIsComplex);
+    static_assert(keel::linalg::ScalarTraits<keel::c64>::kIsComplex);
+    static_assert(keel::IsSame<keel::linalg::RealOf<keel::c32>, keel::f32>);
+    static_assert(keel::IsSame<keel::linalg::RealOf<keel::c64>, keel::f64>);
+
+    CHECK(keel::linalg::get_num_threads() == 1u);
+
+    constexpr keel::usize n = 192;
+    keel::Array<keel::f64> A(n * n, 1.0);
+    keel::Array<keel::f64> B(n * n, 1.0);
+    keel::Array<keel::f64> C(n * n, 0.0);
+
+    keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                       n, n, n, 1.0, A.data(), n, B.data(), n, 0.0, C.data(), n);
+    CHECK(keel::linalg::linalg_last_gemm_threads_used() == 1);
+
+    keel::linalg::set_num_threads(2u);
+    CHECK(keel::linalg::get_num_threads() >= 1u);
+    keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                       n, n, n, 1.0, A.data(), n, B.data(), n, 0.0, C.data(), n);
+    CHECK(keel::linalg::linalg_last_gemm_threads_used() <= 2);
+
+    keel::linalg::set_num_threads(1u);
+    CHECK(keel::linalg::get_num_threads() == 1u);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1638,6 +1667,7 @@ int main(int argc, char** argv) {
         return dump_reference(keel::StringRef(argv[2]));
     }
 
+    test_thread_control_and_types();
     test_blas1();
     test_blas2();
     test_gemm();

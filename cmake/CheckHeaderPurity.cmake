@@ -1,24 +1,26 @@
 # Verifies that all public keel headers in KEEL_INCLUDE_DIR (except *interop_std.h):
-# 1. Only contain `#include <cstddef>`, `#include <cstdint>`, `#include <initializer_list>`, or `#include <new>` as angle-bracket includes.
+# 1. Only contain `#include <cstddef>`, `#include <cstdint>`, `#include <exception>`, `#include <initializer_list>`, or `#include <new>` as angle-bracket includes.
 # 2. When compiled standalone with `/showIncludes` (MSVC) or `-H` (Clang/GCC), do not transitively include
-#    any system header outside `<cstddef> + <cstdint> + <initializer_list> + <new>` (and upstream KEEL_DEP_INC_DIRS).
+#    any system header outside `<cstddef> + <cstdint> + <exception> + <initializer_list> + <new>` (and upstream KEEL_DEP_INC_DIRS).
 
 if(NOT DEFINED KEEL_INCLUDE_DIR)
     message(FATAL_ERROR "KEEL_INCLUDE_DIR must be passed to CheckHeaderPurity.cmake")
 endif()
 
-file(GLOB KEEL_PUBLIC_HEADERS "${KEEL_INCLUDE_DIR}/keel/*.h")
+file(GLOB_RECURSE KEEL_PUBLIC_HEADERS "${KEEL_INCLUDE_DIR}/keel/*.h")
 list(FILTER KEEL_PUBLIC_HEADERS EXCLUDE REGEX "interop_std\\.h$")
+list(SORT KEEL_PUBLIC_HEADERS)
 
-set(ALLOWED_STD_HEADERS "cstddef" "cstdint" "initializer_list" "new")
+set(ALLOWED_STD_HEADERS "cstddef" "cstdint" "exception" "initializer_list" "new")
 
 foreach(HDR IN LISTS KEEL_PUBLIC_HEADERS)
-    get_filename_component(HDR_NAME "${HDR}" NAME)
+    file(RELATIVE_PATH HDR_REL "${KEEL_INCLUDE_DIR}" "${HDR}")
+    file(TO_CMAKE_PATH "${HDR_REL}" HDR_REL)
     file(STRINGS "${HDR}" INCLUDE_LINES REGEX "^[ \t]*#[ \t]*include[ \t]*<[^>]+>")
     foreach(LINE IN LISTS INCLUDE_LINES)
         string(REGEX REPLACE "^[ \t]*#[ \t]*include[ \t]*<([^>]+)>.*$" "\\1" INC_NAME "${LINE}")
         if(NOT INC_NAME IN_LIST ALLOWED_STD_HEADERS)
-            message(FATAL_ERROR "Header purity violation in ${HDR_NAME}: forbidden '#include <${INC_NAME}>'. Only <cstddef>, <cstdint>, <initializer_list>, <new> are allowed.")
+            message(FATAL_ERROR "Header purity violation in ${HDR_REL}: forbidden '#include <${INC_NAME}>'. Only <cstddef>, <cstdint>, <exception>, <initializer_list>, <new> are allowed.")
         endif()
     endforeach()
 endforeach()
@@ -70,7 +72,7 @@ if(DEFINED COMPILER_PATH AND EXISTS "${COMPILER_PATH}")
     endif()
 
     set(BASELINE_SRC "${SCRATCH_DIR}/baseline.cpp")
-    file(WRITE "${BASELINE_SRC}" "#include <cstddef>\n#include <cstdint>\n#include <initializer_list>\n#include <new>\nint main() { return 0; }\n")
+    file(WRITE "${BASELINE_SRC}" "#include <cstddef>\n#include <cstdint>\n#include <exception>\n#include <initializer_list>\n#include <new>\nint main() { return 0; }\n")
 
     if(USE_MSVC_CLI)
         execute_process(
@@ -114,9 +116,11 @@ if(DEFINED COMPILER_PATH AND EXISTS "${COMPILER_PATH}")
     list(REMOVE_DUPLICATES ALLOWED_PATHS)
 
     foreach(HDR IN LISTS KEEL_PUBLIC_HEADERS)
-        get_filename_component(HDR_NAME "${HDR}" NAME)
-        set(TEST_SRC "${SCRATCH_DIR}/check_${HDR_NAME}.cpp")
-        file(WRITE "${TEST_SRC}" "#include \"keel/${HDR_NAME}\"\nint main() { return 0; }\n")
+        file(RELATIVE_PATH HDR_REL "${KEEL_INCLUDE_DIR}" "${HDR}")
+        file(TO_CMAKE_PATH "${HDR_REL}" HDR_REL)
+        string(REPLACE "/" "_" HDR_SAFE "${HDR_REL}")
+        set(TEST_SRC "${SCRATCH_DIR}/check_${HDR_SAFE}.cpp")
+        file(WRITE "${TEST_SRC}" "#include \"${HDR_REL}\"\nint main() { return 0; }\n")
 
         if(USE_MSVC_CLI)
             execute_process(
@@ -136,7 +140,7 @@ if(DEFINED COMPILER_PATH AND EXISTS "${COMPILER_PATH}")
 
         set(COMBINED_HDR "${HDR_OUT}\n${HDR_ERR}")
         if(NOT HDR_RES EQUAL 0)
-            message(FATAL_ERROR "Standalone compilation failed for keel/${HDR_NAME}:\n${COMBINED_HDR}")
+            message(FATAL_ERROR "Standalone compilation failed for ${HDR_REL}:\n${COMBINED_HDR}")
         endif()
 
         string(REPLACE "\r\n" "\n" COMBINED_HDR "${COMBINED_HDR}")
@@ -167,7 +171,7 @@ if(DEFINED COMPILER_PATH AND EXISTS "${COMPILER_PATH}")
                 endforeach()
                 if(NOT IS_KEEL_FAMILY)
                     if(NOT EXTRACTED IN_LIST ALLOWED_PATHS)
-                        message(FATAL_ERROR "Transitive header purity violation in keel/${HDR_NAME}: unexpected system header '${EXTRACTED}'")
+                        message(FATAL_ERROR "Transitive header purity violation in ${HDR_REL}: unexpected system header '${EXTRACTED}'")
                     endif()
                 endif()
             endif()

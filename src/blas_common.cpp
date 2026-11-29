@@ -2,7 +2,24 @@
 #include "keel/math.h"
 #include "linalg_internal.h"
 
+#if defined(KEEL_LINALG_WITH_THREADS)
+#include "keel/thread_pool.h"
+#endif
+
 namespace keel::linalg {
+
+void set_num_threads(u32 num_threads) noexcept {
+    linalg_detail::g_configured_threads.store(num_threads, MemoryOrder::Relaxed);
+}
+
+u32 get_num_threads() noexcept {
+#if defined(KEEL_LINALG_WITH_THREADS)
+    const u32 cfg = linalg_detail::g_configured_threads.load(MemoryOrder::Relaxed);
+    return (cfg == 0u) ? keel::hardware_concurrency() : cfg;
+#else
+    return 1u;
+#endif
+}
 
 usize linalg_last_gemm_threads_used() noexcept {
     return linalg_detail::g_last_gemm_threads_used.load();

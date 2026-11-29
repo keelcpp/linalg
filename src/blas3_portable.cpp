@@ -42,7 +42,9 @@ void gemm_portable(MatrixTranspose transa, MatrixTranspose transb,
     const bool conj_b   = (transb == MatrixTranspose::ConjTrans);
 
     constexpr keel::usize kParallelThreshold = 256;
-    keel::linalg::linalg_detail::parallel_for(n, kParallelThreshold, [=](keel::usize j_start, keel::usize j_end) {
+    keel::Atomic<keel::usize> active_threads{0};
+    keel::linalg::linalg_detail::parallel_for(n, kParallelThreshold, [&](keel::usize j_start, keel::usize j_end) {
+        active_threads.fetch_add(1, keel::MemoryOrder::Relaxed);
         for (keel::usize j = j_start; j < j_end; ++j) {
             for (keel::usize i = 0; i < m; ++i) {
                 T sum = T(0);
@@ -81,11 +83,7 @@ void gemm_portable(MatrixTranspose transa, MatrixTranspose transb,
     });
 
     // Update global atomic for test determinism check
-#if defined(KEEL_LINALG_WITH_THREADS)
-    keel::linalg::linalg_detail::g_last_gemm_threads_used.store(as<keel::usize>(keel::ThreadPool::global().num_workers()));
-#else
-    keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
-#endif
+    keel::linalg::linalg_detail::g_last_gemm_threads_used.store(active_threads.load());
 }
 
 template <typename T>

@@ -11,11 +11,22 @@
 namespace keel::linalg::linalg_detail {
 
 inline keel::Atomic<usize> g_last_gemm_threads_used{0};
+inline keel::Atomic<u32> g_configured_threads{1u};
 
 template <typename F>
 inline void parallel_for(usize n, usize threshold, F&& fn, u32 max_workers = 0) {
 #if defined(KEEL_LINALG_WITH_THREADS)
-    keel::parallel_for(n, threshold, keel::forward<F>(fn), max_workers);
+    if (n == 0) return;
+    const u32 cfg = g_configured_threads.load(keel::MemoryOrder::Relaxed);
+    if (cfg == 1u) {
+        fn(as<usize>(0), n);
+        return;
+    }
+    u32 eff = cfg;
+    if (max_workers > 0u) {
+        eff = (cfg == 0u || max_workers < cfg) ? max_workers : cfg;
+    }
+    keel::parallel_for(n, threshold, keel::forward<F>(fn), eff);
 #else
     (void)threshold;
     (void)max_workers;

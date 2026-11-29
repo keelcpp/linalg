@@ -5,6 +5,7 @@ option(KEEL_LINALG_WITH_HIGHWAY "Enable Google Highway SIMD acceleration in keel
 option(KEEL_LINALG_WITH_THREADS "Enable multi-threaded parallel execution via keel::ThreadPool" ON)
 option(KEEL_LINALG_NO_EXCEPTIONS_RTTI "Compile keel_linalg without C++ exceptions and RTTI" OFF)
 option(KEEL_LINALG_BUILD_TESTS "Build keel_linalg unit tests and header purity checks" ${PROJECT_IS_TOP_LEVEL})
+option(KEEL_LINALG_BUILD_BENCHMARKS "Build keel_linalg benchmarks (including OpenBLAS comparison)" ${PROJECT_IS_TOP_LEVEL})
 
 if(NOT TARGET keel::keel)
     find_package(keel QUIET CONFIG)
@@ -218,4 +219,22 @@ if(KEEL_LINALG_BUILD_TESTS)
             "-DCMAKE_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckHeaderPurity.cmake"
     )
+endif()
+
+if(KEEL_LINALG_BUILD_BENCHMARKS)
+    add_executable(bench_vs_openblas benchmarks/bench_vs_openblas.cpp)
+    target_link_libraries(bench_vs_openblas PRIVATE keel::linalg)
+    if(MSVC)
+        target_compile_options(bench_vs_openblas PRIVATE /W4 /utf-8)
+    else()
+        target_compile_options(bench_vs_openblas PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(COMMAND keel_enforce_guidelines)
+        keel_enforce_guidelines(bench_vs_openblas
+            SCOPE ALL
+            BAN_RAW_INTS ALL
+            BAN_RAW_FLOATS ALL
+            WARNINGS OFF
+        )
+    endif()
 endif()
