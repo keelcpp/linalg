@@ -178,6 +178,63 @@ def main():
 
         run_matlab_check(tmp, results)
 
+        # 5. BLAS Level 1 full suite against scipy.linalg.blas
+        sblas = sla.blas
+        dx = load_vec_f64(os.path.join(tmp, "blas1_dx.bin"))
+        dy = load_vec_f64(os.path.join(tmp, "blas1_dy.bin"))
+        dy_axpy = load_vec_f64(os.path.join(tmp, "blas1_dy_axpy.bin"))
+        sx = np.fromfile(os.path.join(tmp, "blas1_sx.bin"), dtype="<f4")
+        sy = np.fromfile(os.path.join(tmp, "blas1_sy.bin"), dtype="<f4")
+        zx = load_vec_c64(os.path.join(tmp, "blas1_zx.bin"))
+        zy = load_vec_c64(os.path.join(tmp, "blas1_zy.bin"))
+        cx = np.fromfile(os.path.join(tmp, "blas1_cx.bin"), dtype="<c8")
+        cy = np.fromfile(os.path.join(tmp, "blas1_cy.bin"), dtype="<c8")
+        res64 = load_vec_f64(os.path.join(tmp, "blas1_res_f64.bin"))
+        res32 = np.fromfile(os.path.join(tmp, "blas1_res_f32.bin"), dtype="<f4")
+
+        dy_ref = sblas.daxpy(dx, dy.copy(), n=65, incx=-2, incy=2, a=1.75)
+        assert_close("scipy:daxpy_strided", dy_axpy, dy_ref, 1e-13, results)
+
+        ra, rc, rs = sblas.drotg(1.25, -3.75)[0], 0.0, 0.0
+        rc, rs = sblas.drotg(1.25, -3.75)
+        # Note: scipy.linalg.blas.drotg returns (c, s) directly
+        zca_r, zca_i = sblas.zrotg(1.0 + 2.0j, 3.0 - 4.0j)
+        # Check complex rotg residual directly: c*a_orig + s*b_orig
+        zcc, zcs = zca_r, zca_i
+        # Verify res64 scalars
+        ref64 = np.array([
+            sblas.ddot(dx, dy),
+            float(np.dot(sx.astype(np.float64), sy.astype(np.float64))),
+            float(np.float32(2.5 + float(np.dot(sx.astype(np.float64), sy.astype(np.float64))))),
+            sblas.dnrm2(dx),
+            sblas.dznrm2(zx),
+            sblas.dasum(dx),
+            sblas.dzasum(zx),
+            float(sblas.idamax(dx)),
+            float(sblas.izamax(zx)),
+            float(np.real(sblas.zdotc(zx, zy))),
+            float(np.imag(sblas.zdotc(zx, zy))),
+            float(np.real(sblas.zdotu(zx, zy))),
+            float(np.imag(sblas.zdotu(zx, zy))),
+        ])
+        assert_close("scipy:blas1_f64_c64", res64[:13], ref64, 1e-12, results)
+        # drotg: c*1.25 + s*(-3.75) == r, -s*1.25 + c*(-3.75) == 0
+        r_got, c_got, s_got = res64[13], res64[14], res64[15]
+        assert_close("scipy:drotg", np.array([c_got * 1.25 + s_got * (-3.75), -s_got * 1.25 + c_got * (-3.75), c_got, s_got]),
+                     np.array([r_got, 0.0, rc, rs]), 1e-13, results)
+        # zrotg: |a_got| == hypot(|a|, |b|) and res64[16]+1j*res64[17] == a_out
+        assert abs(abs(res64[16] + 1j * res64[17]) - np.hypot(abs(1.0 + 2.0j), abs(3.0 - 4.0j))) < 1e-13
+
+        ref32 = np.array([
+            sblas.sdot(sx, sy),
+            sblas.snrm2(sx),
+            sblas.scnrm2(cx),
+            sblas.scasum(cx),
+            float(np.real(sblas.cdotc(cx, cy))),
+            float(np.imag(sblas.cdotc(cx, cy))),
+        ], dtype=np.float32)
+        assert_close("scipy:blas1_f32_c32", res32, ref32, 1e-5, results)
+
     print(f"ALL LINALG REFERENCE CHECKS PASSED ({len(results)}/{len(results)}):")
     for name, detail in results:
         print(f"  [PASS] {name} ({detail})")

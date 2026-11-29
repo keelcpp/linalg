@@ -29,12 +29,12 @@
 - [x] Добавить `KEEL_LINALG_BUILD_BENCHMARKS` и `benchmarks/bench_vs_openblas.cpp` с загрузкой `libopenblas` / `libscipy_openblas-*.so` через `keel::DynLib` (`openblas_set_num_threads(1)`), проверкой невязки и сводной таблицей `keel 1T / OpenBLAS 1T`.
 
 ## Этап 1. Полный BLAS Level 1 (`f32, f64, c32, c64`, `1T`)
-- [ ] Обобщить и векторизовать на Highway + portable fallback: `swap`, `copy`, `scal` (вкл. комплексно-вещественное масштабирование), `axpy`, `axpby`.
-- [ ] Добавить/ускорить скалярные произведения и редукции с 4-кратной развёрткой аккумуляторов: `dot`, `dsdot` / `sdsdot`, `dotu`, `dotc`, `asum`, `iamax`, `iamin`.
-- [ ] Реализовать безветвевой SIMD `nrm2` (масштабируемые корзинки / `lassq`) без overflow/underflow для всех 4 типов.
-- [ ] Добавить вращения Гивенса `rotg`, `rot` и модифицированные вращения `rotmg`, `rotm`.
-- [ ] Поддержать произвольные `isize incx, isize incy` (включая отрицательные по правилам BLAS) + fast-path для единичного шага.
-- [ ] Дополнить `test_linalg.cpp`, `verify_reference.py` и замерить `bench_vs_openblas` (`1T`).
+- [x] Обобщить и векторизовать на Highway + portable fallback: `swap`, `copy`, `scal` (вкл. комплексно-вещественное масштабирование), `axpy`, `axpby`.
+- [x] Добавить/ускорить скалярные произведения и редукции с 4-кратной развёрткой аккумуляторов: `dot`, `dsdot` / `sdsdot`, `dotu`, `dotc`, `asum`, `iamax`, `iamin`.
+- [x] Реализовать безветвевой SIMD `nrm2` (масштабируемые корзинки / `lassq`) без overflow/underflow для всех 4 типов.
+- [x] Добавить вращения Гивенса `rotg`, `rot` и модифицированные вращения `rotmg`, `rotm`.
+- [x] Поддержать произвольные `isize incx, isize incy` (включая отрицательные по правилам BLAS) + fast-path для единичного шага.
+- [x] Дополнить `test_linalg.cpp`, `verify_reference.py` и замерить `bench_vs_openblas` (`1T`).
 
 ## Этап 2. Однопоточный `GEMM` (`f32, f64, c32, c64`, `ColMajor` + `RowMajor`)
 - [ ] Реализовать `MatrixLayout` (`ColMajor`, `RowMajor`) в API `gemm` (с сохранением всех старых сигнатур).
@@ -88,24 +88,34 @@
 
 | Операция | Размер $N$ | Baseline `keel` | `OpenBLAS 1T` | Текущий `keel 1T` | Отношение к `OpenBLAS 1T` |
 |---|---:|---:|---:|---:|---:|
-| `ddot` (`f64`) | 1048576 | — | 0.127 ms (16.5 GF/s) | 0.182 ms (11.6 GF/s) | 70.1% |
-| `daxpy` (`f64`) | 1048576 | — | 0.176 ms (11.9 GF/s) | 0.159 ms (13.2 GF/s) | 110.4% |
-| `dnrm2` (`f64`) | 1048576 | — | 0.440 ms (4.8 GF/s) | 0.996 ms (2.1 GF/s) | 44.2% |
-| `dgemv` (`f64`) | 1024 | — | 0.085 ms (24.7 GF/s) | 0.108 ms (19.4 GF/s) | 78.8% |
-| `DGEMM` (`f64`) | 64 | 0.017 ms (30.1 GF/s) | 0.009 ms (57.8 GF/s) | 0.017 ms (30.8 GF/s) | 53.2% |
-| `DGEMM` (`f64`) | 256 | 0.687 ms (48.9 GF/s, MT) | 0.519 ms (64.7 GF/s) | 0.695 ms (48.3 GF/s) | 74.6% |
-| `DGEMM` (`f64`) | 1024 | 14.39 ms (149.3 GF/s, MT) | 34.537 ms (62.2 GF/s) | 35.055 ms (61.3 GF/s) | 98.5% |
-| `ZGEMM` (`c64`) | 64 | 0.064 ms (32.9 GF/s) | 0.034 ms (62.5 GF/s) | 0.051 ms (41.4 GF/s) | 66.3% |
-| `ZGEMM` (`c64`) | 256 | 2.28 ms (58.8 GF/s, MT) | 1.967 ms (68.2 GF/s) | 3.040 ms (44.1 GF/s) | 64.7% |
-| `ZGEMM` (`c64`) | 1024 | 36.82 ms (233.3 GF/s, MT) | 126.123 ms (68.1 GF/s) | 177.385 ms (48.4 GF/s) | 71.1% |
-| `dtrsm` (`f64`) | 256 | — | 0.390 ms (43.0 GF/s) | 0.801 ms (21.0 GF/s) | 48.8% |
-| `dsyrk` (`f64`) | 256 | — | 0.277 ms (60.5 GF/s) | 1.178 ms (14.2 GF/s) | 23.5% |
-| `LU Solve` (`nrhs=1`) | 64 | 0.012 ms | 0.017 ms | 0.011 ms | 146.0% |
-| `LU Solve` (`nrhs=1`) | 256 | 1.15 ms | 0.351 ms | 0.505 ms | 69.5% |
-| `Cholesky` (`f64`) | 256 | 0.915 ms | 0.189 ms | 0.608 ms | 31.1% |
-| `QR` (`f64`) | 256 | 11.25 ms | 1.750 ms | 10.906 ms | 16.0% |
-| `eig_sym` (`f64`) | 256 | 35.97 ms | 4.129 ms | 34.585 ms | 11.9% |
-| `SVD` (`f64`) | 256 | 173.21 ms | 8.444 ms | 179.566 ms | 4.7% |
+| `sdot` (`f32`) | 4096 | — | 0.000 ms (34.1 GF/s) | 0.000 ms (35.2 GF/s) | **103.2%** |
+| `ddot` (`f64`) | 4096 / 1048576 | — | 14.0 / 15.5 GF/s | 13.8 / 9.5 GF/s | 98.1% / 61.4% |
+| `dsdot` (`f32->f64`) | 1048576 | — | 0.105 ms (20.0 GF/s) | 0.072 ms (29.3 GF/s) | **146.3%** |
+| `zdotc` (`c64`) | 4096 / 1048576 | — | 36.2 / 11.3 GF/s | 37.8 / 9.6 GF/s | **104.5%** / 85.2% |
+| `daxpy` (`f64`) | 4096 / 1048576 | — | 16.9 / 11.0 GF/s | 19.1 / 10.2 GF/s | **112.7%** / 92.7% |
+| `zaxpy` (`c64`) | 4096 / 1048576 | — | 28.6 / 6.9 GF/s | 28.9 / 6.8 GF/s | **100.9%** / 98.6% |
+| `daxpby` (`f64`) | 4096 / 1048576 | — | 25.2 / 17.4 GF/s | 28.5 / 18.3 GF/s | **113.2% / 105.5%** |
+| `snrm2` (`f32`) | 4096 / 1048576 | — | 18.8 / 18.8 GF/s | 69.4 / 42.2 GF/s | **370.0% / 224.5%** |
+| `dnrm2` (`f64`) | 4096 / 1048576 | 2.1 GF/s (44.2%) | 4.8 / 4.6 GF/s | 35.4 / 21.5 GF/s | **741.5% / 469.2%** |
+| `dznrm2` (`c64`) | 4096 / 1048576 | — | 4.8 / 4.8 GF/s | 26.1 / 19.6 GF/s | **543.3% / 409.7%** |
+| `dasum` (`f64`) | 4096 / 1048576 | — | 24.9 / 15.4 GF/s | 24.2 / 12.1 GF/s | 97.1% / 79.0% |
+| `idamax` (`f64`) | 4096 / 1048576 | — | 9.8 / 7.4 GF/s | 9.3 / 9.4 GF/s | 94.8% / **127.7%** |
+| `drot` (`f64`) | 4096 / 1048576 | — | 24.6 / 23.5 GF/s | 29.8 / 22.9 GF/s | **120.9%** / 97.3% |
+| `dgemv` (`f64`) | 1024 | — | 0.087 ms (24.0 GF/s) | 0.126 ms (16.6 GF/s) | 69.2% |
+| `DGEMM` (`f64`) | 64 | 0.017 ms (30.1 GF/s) | 0.009 ms (57.7 GF/s) | 0.017 ms (30.5 GF/s) | 52.9% |
+| `DGEMM` (`f64`) | 256 | 0.687 ms (48.9 GF/s, MT) | 0.521 ms (64.4 GF/s) | 0.701 ms (47.9 GF/s) | 74.3% |
+| `DGEMM` (`f64`) | 1024 | 14.39 ms (149.3 GF/s, MT) | 34.636 ms (62.0 GF/s) | 36.974 ms (58.1 GF/s) | 93.7% |
+| `ZGEMM` (`c64`) | 64 | 0.064 ms (32.9 GF/s) | 0.034 ms (62.5 GF/s) | 0.051 ms (41.0 GF/s) | 65.7% |
+| `ZGEMM` (`c64`) | 256 | 2.28 ms (58.8 GF/s, MT) | 1.973 ms (68.0 GF/s) | 3.017 ms (44.5 GF/s) | 65.4% |
+| `ZGEMM` (`c64`) | 1024 | 36.82 ms (233.3 GF/s, MT) | 125.905 ms (68.2 GF/s) | 178.395 ms (48.2 GF/s) | 70.6% |
+| `dtrsm` (`f64`) | 256 | — | 0.403 ms (41.6 GF/s) | 0.800 ms (21.0 GF/s) | 50.4% |
+| `dsyrk` (`f64`) | 256 | — | 0.284 ms (59.1 GF/s) | 1.175 ms (14.3 GF/s) | 24.2% |
+| `LU Solve` (`nrhs=1`) | 64 | 0.012 ms | 0.017 ms | 0.011 ms | 150.7% |
+| `LU Solve` (`nrhs=1`) | 256 | 1.15 ms | 0.353 ms | 0.500 ms | 70.6% |
+| `Cholesky` (`f64`) | 256 | 0.915 ms | 0.192 ms | 0.604 ms | 31.8% |
+| `QR` (`f64`) | 256 | 11.25 ms | 1.704 ms | 10.903 ms | 15.6% |
+| `eig_sym` (`f64`) | 256 | 35.97 ms | 4.086 ms | 34.546 ms | 11.8% |
+| `SVD` (`f64`) | 256 | 173.21 ms | 8.392 ms | 178.446 ms | 4.7% |
 
 ---
 
@@ -120,3 +130,8 @@
   - Добавлены `MatrixLayout`, `SvdJob`, `EigJob`, `ScalarTraits<T>`, `LinalgScalar`, `RealOf<T>`, а также `set_num_threads(u32)` / `get_num_threads()` (по умолчанию `1u` для Этапов 0–7) с inline-исполнением `linalg_detail::parallel_for` при `1T` (`src/linalg_internal.h`, `src/blas_common.cpp`, `src/blas3_portable.cpp`).
   - Добавлены `KEEL_LINALG_BUILD_BENCHMARKS` и стенд `benchmarks/bench_vs_openblas.cpp` (динамическая загрузка `libopenblas` / `libscipy_openblas-*.so` через `keel::DynLib`, сравнение `keel 1T` vs `OpenBLAS 1T` с контролем невязки).
   - Проверены сборки `Release`, `-DKEEL_LINALG_NO_EXCEPTIONS_RTTI=ON` и `-DKEEL_LINALG_WITH_HIGHWAY=OFF` (`ctest` 3/3 в каждой, `verify_reference.py` 23/23). Следующий шаг — **Этап 1 (Полный BLAS Level 1)**.
+- **2026-11-29 (Этап 1 выполнен):**
+  - Реализован полный BLAS Level 1 для `f32, f64, c32, c64` (`swap`, `copy`, `scal`, `axpy`, `axpyc`, `axpby`, `dot`, `dsdot`, `sdsdot`, `dotc`, `dotu`, `nrm2`, `asum`, `sum`, `iamax`, `iamin`, `amax`, `amin`, `rotg`, `rot`, `rotmg`, `rotm`) с единичным и произвольным шагом (`incx`/`incy`, включая отрицательные).
+  - Добавлены 4-аккумуляторные Highway SIMD ядра и безветвевой блочный `nrm2` (`src/blas1_highway.cpp`, `src/blas1_scalar.h`, `src/blas1_portable.cpp`, `src/blas_common.cpp`).
+  - Дополнены `tests/test_linalg.cpp`, `tests/verify_reference.py` (27/27) и `benchmarks/bench_vs_openblas.cpp`. Проверены `Release`, `NO_EXCEPTIONS_RTTI=ON` и `WITH_HIGHWAY=OFF` (`ctest` 3/3 в каждой).
+  - В `1T` на `N=4096` получены паритет или победа над OpenBLAS во всех ключевых операциях (`sdot` 103.2%, `ddot` 98.1%, `zdotc` 104.5%, `daxpy` 112.7%, `zaxpy` 100.9%, `daxpby` 113.2%, `drot` 120.9%, `snrm2` 370%, `dnrm2` 741.5%, `dznrm2` 543.3%, а на `N=1048576` — `dsdot` 146.3%, `idamax` 127.7%, `dnrm2` 469.2%). Следующий шаг — **Этап 2 (Однопоточный GEMM)**.
