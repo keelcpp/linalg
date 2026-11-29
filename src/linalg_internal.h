@@ -160,14 +160,14 @@ template <typename T>
     return saturating_mul(scalar_ops_weight<T>(), saturating_mul(m, saturating_mul(n, k)));
 }
 
-inline void choose_2d_grid(u32 max_threads, usize m_tiles, usize n_tiles, usize m, usize n,
+inline void choose_2d_grid(u32 max_threads, usize m_tiles, usize n_tiles, usize /*m*/, usize /*n*/,
                            u32& tm, u32& tn) noexcept {
     tm = 1u;
     tn = 1u;
     if (max_threads <= 1u || m_tiles == 0 || n_tiles == 0) return;
 
     u32 best_prod = 1u;
-    usize best_imbalance = keel::Limits<usize>::kMax;
+    usize best_cost = keel::Limits<usize>::kMax;
     const u32 max_tm = (m_tiles < as<usize>(max_threads)) ? as<u32>(m_tiles) : max_threads;
     const u32 max_tn = (n_tiles < as<usize>(max_threads)) ? as<u32>(n_tiles) : max_threads;
 
@@ -176,12 +176,12 @@ inline void choose_2d_grid(u32 max_threads, usize m_tiles, usize n_tiles, usize 
         if (ctn > max_tn) ctn = max_tn;
         if (ctn == 0u) continue;
         const u32 prod = ctm * ctn;
-        const usize wm = m / as<usize>(ctm);
-        const usize wn = n / as<usize>(ctn);
-        const usize imb = (wm >= wn) ? (wm - wn) : (wn - wm);
-        if (prod > best_prod || (prod == best_prod && imb < best_imbalance)) {
+        const usize mt_max = (m_tiles + as<usize>(ctm) - 1) / as<usize>(ctm);
+        const usize nt_max = (n_tiles + as<usize>(ctn) - 1) / as<usize>(ctn);
+        const usize cost = mt_max * (nt_max * 4 + 2);
+        if (prod > best_prod || (prod == best_prod && cost < best_cost)) {
             best_prod = prod;
-            best_imbalance = imb;
+            best_cost = cost;
             tm = ctm;
             tn = ctn;
         }

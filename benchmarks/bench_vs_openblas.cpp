@@ -260,6 +260,7 @@ bool try_load_openblas(OpenBlasApi& api, StringRef explicit_path, u32 threads) {
     format_into(env_thr, "{}", threads);
     (void)env_set("OPENBLAS_NUM_THREADS", env_thr.as_ref());
     (void)env_set("OMP_NUM_THREADS", env_thr.as_ref());
+    (void)env_set("OPENBLAS_THREAD_TIMEOUT", "18");
 
     Array<String> candidates;
     if (!explicit_path.empty()) {
