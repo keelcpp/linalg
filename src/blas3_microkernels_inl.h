@@ -255,8 +255,10 @@ HWY_INLINE void MicrokernelReal(keel::usize kc, keel::usize cur_mr, keel::usize 
 
     keel::usize kk = 0;
     for (; kk + 4 <= kc; kk += 4) {
-        hwy::Prefetch(a_p + (kk + 16) * mr);
-        hwy::Prefetch(b_p + (kk + 16) * kNr);
+        if (kk + 16 < kc) {
+            hwy::Prefetch(a_p + (kk + 16) * mr);
+            hwy::Prefetch(b_p + (kk + 16) * kNr);
+        }
         step_k(a_p + (kk + 0) * mr, b_p + (kk + 0) * kNr);
         step_k(a_p + (kk + 1) * mr, b_p + (kk + 1) * kNr);
         step_k(a_p + (kk + 2) * mr, b_p + (kk + 2) * kNr);
@@ -266,17 +268,17 @@ HWY_INLINE void MicrokernelReal(keel::usize kc, keel::usize cur_mr, keel::usize 
         step_k(a_p + kk * mr, b_p + kk * kNr);
     }
 
-    if (cur_mr == mr && cur_nr == kNr) {
+    if (cur_mr == mr) {
         const auto v_alpha = hn::Set(d, alpha);
         if (eff_beta == R(0)) {
-            for (keel::usize j = 0; j < kNr; ++j) {
+            for (keel::usize j = 0; j < cur_nr; ++j) {
                 R* col_c = c_ptr + j * ldc;
                 for (keel::usize v = 0; v < kMrVec; ++v) {
                     hn::StoreU(hn::Mul(acc[j * kMrVec + v], v_alpha), d, col_c + v * N);
                 }
             }
         } else if (eff_beta == R(1)) {
-            for (keel::usize j = 0; j < kNr; ++j) {
+            for (keel::usize j = 0; j < cur_nr; ++j) {
                 R* col_c = c_ptr + j * ldc;
                 for (keel::usize v = 0; v < kMrVec; ++v) {
                     const auto res = hn::MulAdd(acc[j * kMrVec + v], v_alpha, hn::LoadU(d, col_c + v * N));
@@ -285,7 +287,7 @@ HWY_INLINE void MicrokernelReal(keel::usize kc, keel::usize cur_mr, keel::usize 
             }
         } else {
             const auto v_beta = hn::Set(d, eff_beta);
-            for (keel::usize j = 0; j < kNr; ++j) {
+            for (keel::usize j = 0; j < cur_nr; ++j) {
                 R* col_c = c_ptr + j * ldc;
                 for (keel::usize v = 0; v < kMrVec; ++v) {
                     const auto scaled = hn::Mul(acc[j * kMrVec + v], v_alpha);
@@ -584,8 +586,10 @@ HWY_INLINE void MicrokernelComplexInterleaved(keel::usize kc, keel::usize cur_mr
 
     keel::usize kk = 0;
     for (; kk + 4 <= kc; kk += 4) {
-        hwy::Prefetch(a_p + (kk + 16) * a_stride);
-        hwy::Prefetch(b_p + (kk + 16) * b_stride);
+        if (kk + 16 < kc) {
+            hwy::Prefetch(a_p + (kk + 16) * a_stride);
+            hwy::Prefetch(b_p + (kk + 16) * b_stride);
+        }
         step_k(a_p + (kk + 0) * a_stride, b_p + (kk + 0) * b_stride);
         step_k(a_p + (kk + 1) * a_stride, b_p + (kk + 1) * b_stride);
         step_k(a_p + (kk + 2) * a_stride, b_p + (kk + 2) * b_stride);
@@ -610,7 +614,7 @@ HWY_INLINE void MicrokernelComplexInterleaved(keel::usize kc, keel::usize cur_mr
         }
         const auto v_neg_pos = hn::Load(d, neg_pos_arr);
 
-        if (cur_mr == mr_cplx && cur_nr == kNr) {
+        if (cur_mr == mr_cplx) {
             alignas(64) R alpha_i_arr[64];
             alignas(64) R beta_i_arr[64];
             for (keel::usize s = 0; s < N; s += 2) {
@@ -624,7 +628,7 @@ HWY_INLINE void MicrokernelComplexInterleaved(keel::usize kc, keel::usize cur_mr
             const auto v_br = hn::Set(d, eff_beta.real());
             const auto v_bi = hn::Load(d, beta_i_arr);
 
-            for (keel::usize j = 0; j < kNr; ++j) {
+            for (keel::usize j = 0; j < cur_nr; ++j) {
                 R* col_r = reinterpret_cast<R*>(c_ptr + j * ldc);
                 for (keel::usize v = 0; v < kMrRealVec; ++v) {
                     const keel::usize idx = j * kMrRealVec + v;

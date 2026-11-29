@@ -43,15 +43,27 @@ template <typename T>
 template <typename T>
 usize cholesky_unblocked(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
     using R = RealOf<T>;
+#if defined(KEEL_LINALG_WITH_HIGHWAY)
+    if (n <= 64) {
+        if constexpr (SameAs<T, f32>) {
+            return linalg_detail::potf2_highway_f32(uplo, n, A, lda);
+        } else if constexpr (SameAs<T, f64>) {
+            return linalg_detail::potf2_highway_f64(uplo, n, A, lda);
+        }
+    }
+#endif
     if (uplo == MatrixUplo::Upper) {
-        R inv_diag[32];
+        R inv_diag[64];
         for (usize j = 0; j < n; ++j) {
             T* col = A + j * lda;
             R sum_off = R(0);
             for (usize i = 0; i < j; ++i) {
                 const T* coli = A + i * lda;
-                T s = col[i] - dot_contig(i, coli, col, kIsComplex<T>);
-                s *= inv_diag[i];
+                T acc = zero_val<T>();
+                for (usize k = 0; k < i; ++k) {
+                    acc += sym_conj_val(coli[k], kIsComplex<T>) * col[k];
+                }
+                T s = (col[i] - acc) * inv_diag[i];
                 col[i] = s;
                 sum_off += abs_sq(s);
             }
@@ -62,20 +74,23 @@ usize cholesky_unblocked(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
             inv_diag[j] = R(1) / diag;
         }
     } else {
-        for (usize k = 0; k < n; ++k) {
-            const R d_val = real_part(A[k + k * lda]);
-            if (d_val <= R(0) || !keel::is_finite(d_val)) return k + 1;
+        for (usize j = 0; j < n; ++j) {
+            T* col_j = A + j * lda + j;
+            const usize len = n - j;
+            for (usize k = 0; k < j; ++k) {
+                const T* col_k = A + k * lda + j;
+                const T alpha_k = sym_conj_val(col_k[0], kIsComplex<T>);
+                for (usize i = 0; i < len; ++i) {
+                    col_j[i] -= alpha_k * col_k[i];
+                }
+            }
+            const R d_val = real_part(col_j[0]);
+            if (d_val <= R(0) || !keel::is_finite(d_val)) return j + 1;
             const R diag = keel::sqrt(d_val);
-            A[k + k * lda] = T(diag);
-            const T inv_d = T(R(1) / diag);
-            const usize rem = n - k - 1;
-            if (rem == 0) continue;
-            T* colk = A + k + 1 + k * lda;
-            scal(rem, inv_d, colk);
-            if constexpr (kIsComplex<T>) {
-                her(MatrixUplo::Lower, rem, R(-1), colk, 1, A + k + 1 + (k + 1) * lda, lda);
-            } else {
-                syr(MatrixUplo::Lower, rem, R(-1), colk, 1, A + k + 1 + (k + 1) * lda, lda);
+            col_j[0] = T(diag);
+            const R inv_d = R(1) / diag;
+            for (usize i = 1; i < len; ++i) {
+                col_j[i] *= inv_d;
             }
         }
     }

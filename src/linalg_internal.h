@@ -204,4 +204,10 @@ template <typename T>
 void solve_lu_tiny_complex(usize n, usize nrhs, const c64* LU, const c64* inv_diag, const usize* perm,
                            const c64* B, usize ldb, c64* X, usize ldx) noexcept;
 
+#if defined(KEEL_LINALG_WITH_HIGHWAY)
+/// Highway SIMD unblocked Cholesky panel factorization (n <= 64).
+usize potf2_highway_f32(MatrixUplo uplo, usize n, f32* A, usize lda) noexcept;
+usize potf2_highway_f64(MatrixUplo uplo, usize n, f64* A, usize lda) noexcept;
+#endif
+
 } // namespace keel::linalg::linalg_detail
