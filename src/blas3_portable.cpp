@@ -558,4 +558,37 @@ bool lu_panel(f64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usiz
     return true;
 }
 
+namespace linalg_detail {
+
+void solve_lu_tiny_complex(usize n, usize nrhs, const c64 *LU, const c64 *inv_diag, const usize *perm,
+                           const c64 *B, usize ldb, c64 *X, usize ldx) noexcept
+{
+    c64 col_buf[8];
+    for (usize j = 0; j < nrhs; ++j) {
+        const c64 *bcol = B + j * ldb;
+        for (usize r = 0; r < n; ++r) {
+            col_buf[r] = bcol[perm[r]];
+        }
+        for (usize k = 0; k < n; ++k) {
+            const c64 xk = col_buf[k];
+            for (usize i = k + 1; i < n; ++i) {
+                col_buf[i] -= LU[i + k * n] * xk;
+            }
+        }
+        for (usize k = n; k-- > 0;) {
+            const c64 xk = col_buf[k] * inv_diag[k];
+            col_buf[k] = xk;
+            for (usize i = 0; i < k; ++i) {
+                col_buf[i] -= LU[i + k * n] * xk;
+            }
+        }
+        c64 *xcol = X + j * ldx;
+        for (usize r = 0; r < n; ++r) {
+            xcol[r] = col_buf[r];
+        }
+    }
+}
+
+} // namespace linalg_detail
+
 } // namespace keel::linalg

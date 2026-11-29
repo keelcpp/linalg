@@ -326,12 +326,235 @@ void GemmDoubleKernel(keel::usize m, keel::usize n, keel::usize k,
 
 
 
+template <keel::usize MFixed>
+void GemmComplexSmallMWideN(keel::usize n, keel::usize k,
+                            keel::c64 alpha, const keel::c64 *A, keel::usize lda,
+                            const keel::c64 *B, keel::usize ldb,
+                            keel::c64 beta, keel::c64 *C, keel::usize ldc)
+{
+    static_assert(sizeof(keel::c64) == 2 * sizeof(keel::f64));
+    const hn::ScalableTag<keel::f64> d;
+    const keel::usize lanes = hn::Lanes(d);
+    constexpr keel::usize kNB = 32;
+    constexpr keel::usize kKB = 16;
+    const keel::usize strip = (kNB / lanes) * lanes;
+
+    const bool alpha_one = (alpha.real() == 1.0 && alpha.imag() == 0.0);
+    const bool beta_zero = (beta.real() == 0.0 && beta.imag() == 0.0);
+    const bool beta_one = (beta.real() == 1.0 && beta.imag() == 0.0);
+
+    const auto v_ar = hn::Set(d, alpha.real());
+    const auto v_ai = hn::Set(d, alpha.imag());
+
+    alignas(64) keel::f64 br_tile[kKB * kNB];
+    alignas(64) keel::f64 bi_tile[kKB * kNB];
+    alignas(64) keel::f64 cr_tile[MFixed * kNB];
+    alignas(64) keel::f64 ci_tile[MFixed * kNB];
+
+    for (keel::usize j = 0; j < n; j += strip) {
+        const keel::usize cur_nb = (n - j < strip) ? (n - j) : strip;
+        const keel::usize nb_pad = ((cur_nb + lanes - 1) / lanes) * lanes;
+
+        for (keel::usize p0 = 0; p0 < k; p0 += kKB) {
+            const keel::usize cur_k = (k - p0 < kKB) ? (k - p0) : kKB;
+            const bool first_k = (p0 == 0);
+            const bool last_k = (p0 + cur_k == k);
+
+            for (keel::usize c = 0; c < cur_nb; ++c) {
+                const keel::c64 *bcol = B + p0 + (j + c) * ldb;
+                for (keel::usize p = 0; p < cur_k; ++p) {
+                    br_tile[p * kNB + c] = bcol[p].real();
+                    bi_tile[p * kNB + c] = bcol[p].imag();
+                }
+            }
+            for (keel::usize c = cur_nb; c < nb_pad; ++c) {
+                for (keel::usize p = 0; p < cur_k; ++p) {
+                    br_tile[p * kNB + c] = 0.0;
+                    bi_tile[p * kNB + c] = 0.0;
+                }
+            }
+
+            for (keel::usize v = 0; v < nb_pad; v += lanes) {
+                hn::Vec<decltype(d)> cr[MFixed];
+                hn::Vec<decltype(d)> ci[MFixed];
+                if (first_k) {
+                    for (keel::usize r = 0; r < MFixed; ++r) {
+                        cr[r] = hn::Zero(d);
+                        ci[r] = hn::Zero(d);
+                    }
+                } else {
+                    for (keel::usize r = 0; r < MFixed; ++r) {
+                        cr[r] = hn::LoadU(d, cr_tile + r * kNB + v);
+                        ci[r] = hn::LoadU(d, ci_tile + r * kNB + v);
+                    }
+                }
+
+                for (keel::usize p = 0; p < cur_k; ++p) {
+                    const auto vbr = hn::LoadU(d, br_tile + p * kNB + v);
+                    const auto vbi = hn::LoadU(d, bi_tile + p * kNB + v);
+                    const keel::c64 *acol = A + (p0 + p) * lda;
+                    for (keel::usize r = 0; r < MFixed; ++r) {
+                        const auto var = hn::Set(d, acol[r].real());
+                        const auto vai = hn::Set(d, acol[r].imag());
+                        cr[r] = hn::Add(cr[r], hn::Sub(hn::Mul(var, vbr), hn::Mul(vai, vbi)));
+                        ci[r] = hn::Add(ci[r], hn::Add(hn::Mul(var, vbi), hn::Mul(vai, vbr)));
+                    }
+                }
+
+                if (last_k && !alpha_one) {
+                    for (keel::usize r = 0; r < MFixed; ++r) {
+                        const auto nr = hn::NegMulAdd(ci[r], v_ai, hn::Mul(cr[r], v_ar));
+                        const auto ni = hn::MulAdd(ci[r], v_ar, hn::Mul(cr[r], v_ai));
+                        cr[r] = nr;
+                        ci[r] = ni;
+                    }
+                }
+                for (keel::usize r = 0; r < MFixed; ++r) {
+                    hn::StoreU(cr[r], d, cr_tile + r * kNB + v);
+                    hn::StoreU(ci[r], d, ci_tile + r * kNB + v);
+                }
+            }
+        }
+
+        if (beta_zero) {
+            for (keel::usize c = 0; c < cur_nb; ++c) {
+                keel::c64 *ccol = C + (j + c) * ldc;
+                for (keel::usize r = 0; r < MFixed; ++r) {
+                    ccol[r] = keel::c64(cr_tile[r * kNB + c], ci_tile[r * kNB + c]);
+                }
+            }
+        } else if (beta_one) {
+            for (keel::usize c = 0; c < cur_nb; ++c) {
+                keel::c64 *ccol = C + (j + c) * ldc;
+                for (keel::usize r = 0; r < MFixed; ++r) {
+                    ccol[r] += keel::c64(cr_tile[r * kNB + c], ci_tile[r * kNB + c]);
+                }
+            }
+        } else {
+            for (keel::usize c = 0; c < cur_nb; ++c) {
+                keel::c64 *ccol = C + (j + c) * ldc;
+                for (keel::usize r = 0; r < MFixed; ++r) {
+                    ccol[r] = beta * ccol[r] + keel::c64(cr_tile[r * kNB + c], ci_tile[r * kNB + c]);
+                }
+            }
+        }
+    }
+}
+
+void GemmComplexSmallMN(keel::usize m, keel::usize n, keel::usize k,
+                        keel::c64 alpha, const keel::c64 *A, keel::usize lda,
+                        const keel::c64 *B, keel::usize ldb,
+                        keel::c64 beta, keel::c64 *C, keel::usize ldc)
+{
+    static_assert(sizeof(keel::c64) == 2 * sizeof(keel::f64));
+    const hn::ScalableTag<keel::f64> d;
+    const keel::usize lanes = hn::Lanes(d);
+
+    const bool alpha_one = (alpha.real() == 1.0 && alpha.imag() == 0.0);
+    const bool beta_zero = (beta.real() == 0.0 && beta.imag() == 0.0);
+    const bool beta_one = (beta.real() == 1.0 && beta.imag() == 0.0);
+
+    keel::f64 acc_r[4][4] = {};
+    keel::f64 acc_i[4][4] = {};
+
+    if (k < lanes) {
+        for (keel::usize j = 0; j < n; ++j) {
+            const keel::c64 *bcol = B + j * ldb;
+            for (keel::usize p = 0; p < k; ++p) {
+                const keel::f64 br = bcol[p].real();
+                const keel::f64 bi = bcol[p].imag();
+                const keel::c64 *acol = A + p * lda;
+                for (keel::usize r = 0; r < m; ++r) {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+                    const keel::f64 ar = acol[r].real();
+                    const keel::f64 ai = acol[r].imag();
+                    acc_r[r][j] += ar * br - ai * bi;
+                    acc_i[r][j] += ar * bi + ai * br;
+                }
+            }
+        }
+    } else {
+        constexpr keel::usize kKB = 128;
+        alignas(64) keel::f64 ar_buf[4 * kKB];
+        alignas(64) keel::f64 ai_buf[4 * kKB];
+
+        for (keel::usize p0 = 0; p0 < k; p0 += kKB) {
+            const keel::usize cur_k = (k - p0 < kKB) ? (k - p0) : kKB;
+            for (keel::usize p = 0; p < cur_k; ++p) {
+                const keel::c64 *acol = A + (p0 + p) * lda;
+                for (keel::usize r = 0; r < m; ++r) {
+                    ar_buf[r * kKB + p] = acol[r].real();
+                    ai_buf[r * kKB + p] = acol[r].imag();
+                }
+            }
+
+            for (keel::usize j = 0; j < n; ++j) {
+                const keel::f64 *bcol_f64 = reinterpret_cast<const keel::f64 *>(B + p0 + j * ldb);
+                hn::Vec<decltype(d)> vr[4];
+                hn::Vec<decltype(d)> vi[4];
+                for (keel::usize r = 0; r < m; ++r) {
+                    vr[r] = hn::Zero(d);
+                    vi[r] = hn::Zero(d);
+                }
+
+                keel::usize p = 0;
+                for (; p + lanes <= cur_k; p += lanes) {
+                    hn::Vec<decltype(d)> vbr;
+                    hn::Vec<decltype(d)> vbi;
+                    hn::LoadInterleaved2(d, bcol_f64 + 2 * p, vbr, vbi);
+                    for (keel::usize r = 0; r < m; ++r) {
+                        const auto var = hn::LoadU(d, ar_buf + r * kKB + p);
+                        const auto vai = hn::LoadU(d, ai_buf + r * kKB + p);
+                        vr[r] = hn::Add(vr[r], hn::Sub(hn::Mul(var, vbr), hn::Mul(vai, vbi)));
+                        vi[r] = hn::Add(vi[r], hn::Add(hn::Mul(var, vbi), hn::Mul(vai, vbr)));
+                    }
+                }
+                for (keel::usize r = 0; r < m; ++r) {
+                    acc_r[r][j] += hn::ReduceSum(d, vr[r]);
+                    acc_i[r][j] += hn::ReduceSum(d, vi[r]);
+                }
+                for (; p < cur_k; ++p) {
+                    const keel::f64 br = B[(p0 + p) + j * ldb].real();
+                    const keel::f64 bi = B[(p0 + p) + j * ldb].imag();
+                    const keel::c64 *acol = A + (p0 + p) * lda;
+                    for (keel::usize r = 0; r < m; ++r) {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+                        const keel::f64 ar = acol[r].real();
+                        const keel::f64 ai = acol[r].imag();
+                        acc_r[r][j] += ar * br - ai * bi;
+                        acc_i[r][j] += ar * bi + ai * br;
+                    }
+                }
+            }
+        }
+    }
+
+    for (keel::usize j = 0; j < n; ++j) {
+        keel::c64 *ccol = C + j * ldc;
+        for (keel::usize r = 0; r < m; ++r) {
+            const keel::c64 raw(acc_r[r][j], acc_i[r][j]);
+            const keel::c64 scaled = alpha_one ? raw : (alpha * raw);
+            if (beta_zero) {
+                ccol[r] = scaled;
+            } else if (beta_one) {
+                ccol[r] += scaled;
+            } else {
+                ccol[r] = beta * ccol[r] + scaled;
+            }
+        }
+    }
+}
+
 void GemmComplexKernel(keel::usize m, keel::usize n, keel::usize k,
                        keel::c64 alpha, const keel::c64 *A, keel::usize lda,
                        const keel::c64 *B, keel::usize ldb,
                        keel::c64 beta, keel::c64 *C, keel::usize ldc)
 {
-if (m == 0 || n == 0) return;
+    if (m == 0 || n == 0) return;
 
     if (k == 0 || alpha == keel::c64(0.0, 0.0)) {
         if (beta == keel::c64(0.0, 0.0)) {
@@ -343,11 +566,32 @@ if (m == 0 || n == 0) return;
                 for (keel::usize i = 0; i < m; ++i) C[i + j * ldc] *= beta;
             }
         }
+        keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
         return;
     }
 
     const hn::ScalableTag<keel::f64> d;
     const keel::usize N = hn::Lanes(d);
+
+    // Fast SIMD paths for small-M complex GEMM (avoids BLIS packing and scalar tail).
+    if (m <= 4) {
+        if (n <= 4) {
+            GemmComplexSmallMN(m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+            keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+            return;
+        }
+        if (N <= 32) {
+            switch (m) {
+                case 1: GemmComplexSmallMWideN<1>(n, k, alpha, A, lda, B, ldb, beta, C, ldc); break;
+                case 2: GemmComplexSmallMWideN<2>(n, k, alpha, A, lda, B, ldb, beta, C, ldc); break;
+                case 3: GemmComplexSmallMWideN<3>(n, k, alpha, A, lda, B, ldb, beta, C, ldc); break;
+                case 4: GemmComplexSmallMWideN<4>(n, k, alpha, A, lda, B, ldb, beta, C, ldc); break;
+                default: break;
+            }
+            keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+            return;
+        }
+    }
 
     constexpr keel::usize mr_vec = 2;
     const keel::usize mr = mr_vec * N;
@@ -971,6 +1215,255 @@ bool LuPanelComplexKernel(keel::c64 *A_cplx, keel::usize lda, keel::i32 *piv, ke
     return true;
 }
 
+void SolveLuTinyComplexKernel(keel::usize n, keel::usize nrhs, const keel::c64 *LU, const keel::c64 *inv_diag,
+                              const keel::usize *perm, const keel::c64 *B, keel::usize ldb, keel::c64 *X,
+                              keel::usize ldx)
+{
+    const hn::ScalableTag<keel::f64> d;
+    const keel::usize lanes = hn::Lanes(d);
+    constexpr keel::usize kNB = 32;
+
+    // Scalar fast path for tiny nrhs (< vector width) or unsupported vector width.
+    if (nrhs < lanes || lanes > kNB) {
+        keel::c64 col_buf[8];
+        for (keel::usize j = 0; j < nrhs; ++j) {
+            const keel::c64 *bcol = B + j * ldb;
+            for (keel::usize r = 0; r < n; ++r) {
+                col_buf[r] = bcol[perm[r]];
+            }
+            for (keel::usize k = 0; k < n; ++k) {
+                const keel::c64 xk = col_buf[k];
+                for (keel::usize i = k + 1; i < n; ++i) {
+                    col_buf[i] -= LU[i + k * n] * xk;
+                }
+            }
+            for (keel::usize k = n; k-- > 0;) {
+                const keel::c64 xk = col_buf[k] * inv_diag[k];
+                col_buf[k] = xk;
+                for (keel::usize i = 0; i < k; ++i) {
+                    col_buf[i] -= LU[i + k * n] * xk;
+                }
+            }
+            keel::c64 *xcol = X + j * ldx;
+            for (keel::usize r = 0; r < n; ++r) {
+                xcol[r] = col_buf[r];
+            }
+        }
+        return;
+    }
+
+    const keel::usize strip = (kNB / lanes) * lanes;
+
+    // Register-resident specialized fused permute + L-solve + U-solve for 3x3 complex systems.
+    if (n == 3) {
+        alignas(64) keel::f64 xr[3 * kNB];
+        alignas(64) keel::f64 xi[3 * kNB];
+
+        const keel::usize p0 = perm[0];
+        const keel::usize p1 = perm[1];
+        const keel::usize p2 = perm[2];
+
+        const keel::f64 l10r = LU[1 + 0 * 3].real(), l10i = LU[1 + 0 * 3].imag();
+        const keel::f64 l20r = LU[2 + 0 * 3].real(), l20i = LU[2 + 0 * 3].imag();
+        const keel::f64 l21r = LU[2 + 1 * 3].real(), l21i = LU[2 + 1 * 3].imag();
+
+        const keel::f64 u01r = LU[0 + 1 * 3].real(), u01i = LU[0 + 1 * 3].imag();
+        const keel::f64 u02r = LU[0 + 2 * 3].real(), u02i = LU[0 + 2 * 3].imag();
+        const keel::f64 u12r = LU[1 + 2 * 3].real(), u12i = LU[1 + 2 * 3].imag();
+
+        const keel::f64 d0r = inv_diag[0].real(), d0i = inv_diag[0].imag();
+        const keel::f64 d1r = inv_diag[1].real(), d1i = inv_diag[1].imag();
+        const keel::f64 d2r = inv_diag[2].real(), d2i = inv_diag[2].imag();
+
+        for (keel::usize j = 0; j < nrhs; j += strip) {
+            const keel::usize cur_nb = (nrhs - j < strip) ? (nrhs - j) : strip;
+            const keel::usize nb_pad = ((cur_nb + lanes - 1) / lanes) * lanes;
+
+            for (keel::usize c = 0; c < cur_nb; ++c) {
+                const keel::c64 *bcol = B + (j + c) * ldb;
+                const keel::c64 b0 = bcol[p0];
+                const keel::c64 b1 = bcol[p1];
+                const keel::c64 b2 = bcol[p2];
+                xr[0 * kNB + c] = b0.real();
+                xi[0 * kNB + c] = b0.imag();
+                xr[1 * kNB + c] = b1.real();
+                xi[1 * kNB + c] = b1.imag();
+                xr[2 * kNB + c] = b2.real();
+                xi[2 * kNB + c] = b2.imag();
+            }
+            for (keel::usize c = cur_nb; c < nb_pad; ++c) {
+                xr[0 * kNB + c] = 0.0;
+                xi[0 * kNB + c] = 0.0;
+                xr[1 * kNB + c] = 0.0;
+                xi[1 * kNB + c] = 0.0;
+                xr[2 * kNB + c] = 0.0;
+                xi[2 * kNB + c] = 0.0;
+            }
+
+            for (keel::usize v = 0; v < nb_pad; v += lanes) {
+                auto x0r = hn::LoadU(d, xr + 0 * kNB + v);
+                auto x0i = hn::LoadU(d, xi + 0 * kNB + v);
+                auto x1r = hn::LoadU(d, xr + 1 * kNB + v);
+                auto x1i = hn::LoadU(d, xi + 1 * kNB + v);
+                auto x2r = hn::LoadU(d, xr + 2 * kNB + v);
+                auto x2i = hn::LoadU(d, xi + 2 * kNB + v);
+
+                // Forward substitution: L * y = P * b
+                {
+                    const auto vr = hn::Set(d, l10r);
+                    const auto vi = hn::Set(d, l10i);
+                    x1r = hn::MulAdd(vi, x0i, hn::NegMulAdd(vr, x0r, x1r));
+                    x1i = hn::NegMulAdd(vi, x0r, hn::NegMulAdd(vr, x0i, x1i));
+                }
+                {
+                    const auto vr = hn::Set(d, l20r);
+                    const auto vi = hn::Set(d, l20i);
+                    x2r = hn::MulAdd(vi, x0i, hn::NegMulAdd(vr, x0r, x2r));
+                    x2i = hn::NegMulAdd(vi, x0r, hn::NegMulAdd(vr, x0i, x2i));
+                }
+                {
+                    const auto vr = hn::Set(d, l21r);
+                    const auto vi = hn::Set(d, l21i);
+                    x2r = hn::MulAdd(vi, x1i, hn::NegMulAdd(vr, x1r, x2r));
+                    x2i = hn::NegMulAdd(vi, x1r, hn::NegMulAdd(vr, x1i, x2i));
+                }
+
+                // Backward substitution: U * x = y
+                {
+                    const auto vr = hn::Set(d, d2r);
+                    const auto vi = hn::Set(d, d2i);
+                    const auto nr = hn::NegMulAdd(x2i, vi, hn::Mul(x2r, vr));
+                    const auto ni = hn::MulAdd(x2i, vr, hn::Mul(x2r, vi));
+                    x2r = nr;
+                    x2i = ni;
+                }
+                {
+                    const auto vr = hn::Set(d, u12r);
+                    const auto vi = hn::Set(d, u12i);
+                    x1r = hn::MulAdd(vi, x2i, hn::NegMulAdd(vr, x2r, x1r));
+                    x1i = hn::NegMulAdd(vi, x2r, hn::NegMulAdd(vr, x2i, x1i));
+                }
+                {
+                    const auto vr = hn::Set(d, d1r);
+                    const auto vi = hn::Set(d, d1i);
+                    const auto nr = hn::NegMulAdd(x1i, vi, hn::Mul(x1r, vr));
+                    const auto ni = hn::MulAdd(x1i, vr, hn::Mul(x1r, vi));
+                    x1r = nr;
+                    x1i = ni;
+                }
+                {
+                    const auto vr = hn::Set(d, u02r);
+                    const auto vi = hn::Set(d, u02i);
+                    x0r = hn::MulAdd(vi, x2i, hn::NegMulAdd(vr, x2r, x0r));
+                    x0i = hn::NegMulAdd(vi, x2r, hn::NegMulAdd(vr, x2i, x0i));
+                }
+                {
+                    const auto vr = hn::Set(d, u01r);
+                    const auto vi = hn::Set(d, u01i);
+                    x0r = hn::MulAdd(vi, x1i, hn::NegMulAdd(vr, x1r, x0r));
+                    x0i = hn::NegMulAdd(vi, x1r, hn::NegMulAdd(vr, x1i, x0i));
+                }
+                {
+                    const auto vr = hn::Set(d, d0r);
+                    const auto vi = hn::Set(d, d0i);
+                    const auto nr = hn::NegMulAdd(x0i, vi, hn::Mul(x0r, vr));
+                    const auto ni = hn::MulAdd(x0i, vr, hn::Mul(x0r, vi));
+                    x0r = nr;
+                    x0i = ni;
+                }
+
+                hn::StoreU(x0r, d, xr + 0 * kNB + v);
+                hn::StoreU(x0i, d, xi + 0 * kNB + v);
+                hn::StoreU(x1r, d, xr + 1 * kNB + v);
+                hn::StoreU(x1i, d, xi + 1 * kNB + v);
+                hn::StoreU(x2r, d, xr + 2 * kNB + v);
+                hn::StoreU(x2i, d, xi + 2 * kNB + v);
+            }
+
+            for (keel::usize c = 0; c < cur_nb; ++c) {
+                keel::c64 *xcol = X + (j + c) * ldx;
+                xcol[0] = keel::c64(xr[0 * kNB + c], xi[0 * kNB + c]);
+                xcol[1] = keel::c64(xr[1 * kNB + c], xi[1 * kNB + c]);
+                xcol[2] = keel::c64(xr[2 * kNB + c], xi[2 * kNB + c]);
+            }
+        }
+        return;
+    }
+
+    // General SIMD path for 1 <= n <= 8 (n != 3).
+    alignas(64) keel::f64 xr[8 * kNB];
+    alignas(64) keel::f64 xi[8 * kNB];
+
+    for (keel::usize j = 0; j < nrhs; j += strip) {
+        const keel::usize cur_nb = (nrhs - j < strip) ? (nrhs - j) : strip;
+        const keel::usize nb_pad = ((cur_nb + lanes - 1) / lanes) * lanes;
+
+        for (keel::usize c = 0; c < cur_nb; ++c) {
+            const keel::c64 *bcol = B + (j + c) * ldb;
+            for (keel::usize r = 0; r < n; ++r) {
+                const keel::c64 bv = bcol[perm[r]];
+                xr[r * kNB + c] = bv.real();
+                xi[r * kNB + c] = bv.imag();
+            }
+        }
+        for (keel::usize c = cur_nb; c < nb_pad; ++c) {
+            for (keel::usize r = 0; r < n; ++r) {
+                xr[r * kNB + c] = 0.0;
+                xi[r * kNB + c] = 0.0;
+            }
+        }
+
+        for (keel::usize v = 0; v < nb_pad; v += lanes) {
+            // Forward substitution: L * y = P * b
+            for (keel::usize k = 0; k < n; ++k) {
+                const auto xkr = hn::LoadU(d, xr + k * kNB + v);
+                const auto xki = hn::LoadU(d, xi + k * kNB + v);
+                for (keel::usize i = k + 1; i < n; ++i) {
+                    const keel::c64 lik = LU[i + k * n];
+                    const auto vlr = hn::Set(d, lik.real());
+                    const auto vli = hn::Set(d, lik.imag());
+                    auto xir = hn::LoadU(d, xr + i * kNB + v);
+                    auto xii = hn::LoadU(d, xi + i * kNB + v);
+                    xir = hn::MulAdd(vli, xki, hn::NegMulAdd(vlr, xkr, xir));
+                    xii = hn::NegMulAdd(vli, xkr, hn::NegMulAdd(vlr, xki, xii));
+                    hn::StoreU(xir, d, xr + i * kNB + v);
+                    hn::StoreU(xii, d, xi + i * kNB + v);
+                }
+            }
+
+            // Backward substitution: U * x = y
+            for (keel::usize k = n; k-- > 0;) {
+                const auto xkr = hn::LoadU(d, xr + k * kNB + v);
+                const auto xki = hn::LoadU(d, xi + k * kNB + v);
+                const auto vdr = hn::Set(d, inv_diag[k].real());
+                const auto vdi = hn::Set(d, inv_diag[k].imag());
+                const auto nr = hn::NegMulAdd(xki, vdi, hn::Mul(xkr, vdr));
+                const auto ni = hn::MulAdd(xki, vdr, hn::Mul(xkr, vdi));
+                hn::StoreU(nr, d, xr + k * kNB + v);
+                hn::StoreU(ni, d, xi + k * kNB + v);
+                for (keel::usize i = 0; i < k; ++i) {
+                    const keel::c64 uik = LU[i + k * n];
+                    const auto vur = hn::Set(d, uik.real());
+                    const auto vui = hn::Set(d, uik.imag());
+                    auto xir = hn::LoadU(d, xr + i * kNB + v);
+                    auto xii = hn::LoadU(d, xi + i * kNB + v);
+                    xir = hn::MulAdd(vui, ni, hn::NegMulAdd(vur, nr, xir));
+                    xii = hn::NegMulAdd(vui, nr, hn::NegMulAdd(vur, ni, xii));
+                    hn::StoreU(xir, d, xr + i * kNB + v);
+                    hn::StoreU(xii, d, xi + i * kNB + v);
+                }
+            }
+        }
+
+        for (keel::usize c = 0; c < cur_nb; ++c) {
+            keel::c64 *xcol = X + (j + c) * ldx;
+            for (keel::usize r = 0; r < n; ++r) {
+                xcol[r] = keel::c64(xr[r * kNB + c], xi[r * kNB + c]);
+            }
+        }
+    }
+}
+
 
 // NOLINTNEXTLINE(google-readability-namespace-comments)
 }  // namespace HWY_NAMESPACE
@@ -984,6 +1477,17 @@ HWY_EXPORT(GemmDoubleKernel);
 HWY_EXPORT(GemmComplexKernel);
 HWY_EXPORT(LuPanelDoubleKernel);
 HWY_EXPORT(LuPanelComplexKernel);
+HWY_EXPORT(SolveLuTinyComplexKernel);
+
+namespace linalg_detail {
+
+void solve_lu_tiny_complex(usize n, usize nrhs, const c64 *LU, const c64 *inv_diag, const usize *perm,
+                           const c64 *B, usize ldb, c64 *X, usize ldx) noexcept
+{
+    HWY_DYNAMIC_DISPATCH(SolveLuTinyComplexKernel)(n, nrhs, LU, inv_diag, perm, B, ldb, X, ldx);
+}
+
+} // namespace linalg_detail
 
 bool lu_panel(keel::f64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
 {
@@ -1003,6 +1507,17 @@ void gemm(MatrixTranspose transa, MatrixTranspose transb,
 {
     if (m == 0 || n == 0)
         return;
+
+    // Fast GEMV dispatch for single-column RHS (avoids A_trans allocation and BLIS packing).
+    if (n == 1) {
+        const keel::usize incx = (transb == MatrixTranspose::NoTrans) ? 1 : ldb;
+        const keel::usize a_rows = (transa == MatrixTranspose::NoTrans) ? m : k;
+        const keel::usize a_cols = (transa == MatrixTranspose::NoTrans) ? k : m;
+        gemv(transa, a_rows, a_cols, alpha, A, lda, B, incx, beta, C, 1);
+        keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+        return;
+    }
+
     const keel::f64 *A_eff = A;
     keel::usize lda_eff = lda;
     keel::Array<keel::f64> A_trans;
@@ -1038,6 +1553,44 @@ void gemm(MatrixTranspose transa, MatrixTranspose transb,
 {
     if (m == 0 || n == 0)
         return;
+
+    // Fast Highway GEMV dispatch for complex matrix-vector multiply (n == 1) and skinny tall-A x B (m > 4, n <= 4).
+    if (n == 1) {
+        const keel::usize a_rows = (transa == MatrixTranspose::NoTrans) ? m : k;
+        const keel::usize a_cols = (transa == MatrixTranspose::NoTrans) ? k : m;
+        if (transb == MatrixTranspose::NoTrans) {
+            gemv(transa, a_rows, a_cols, alpha, A, lda, B, 1, beta, C, 1);
+        } else if (transb == MatrixTranspose::Trans) {
+            gemv(transa, a_rows, a_cols, alpha, A, lda, B, ldb, beta, C, 1);
+        } else {
+            // ConjTrans on a 1 x k row vector B: conjugate into contiguous buffer.
+            constexpr keel::usize kStackX = 512;
+            keel::c64 x_stack[kStackX];
+            keel::Array<keel::c64> x_heap;
+            keel::c64 *x_ptr = x_stack;
+            if (k > kStackX) {
+                x_heap.resize(k);
+                x_ptr = x_heap.data();
+            }
+            for (keel::usize p = 0; p < k; ++p) {
+                x_ptr[p] = keel::conj(B[p * ldb]);
+            }
+            gemv(transa, a_rows, a_cols, alpha, A, lda, x_ptr, 1, beta, C, 1);
+        }
+        keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+        return;
+    }
+
+    if (m > 4 && n <= 4 && transb == MatrixTranspose::NoTrans) {
+        const keel::usize a_rows = (transa == MatrixTranspose::NoTrans) ? m : k;
+        const keel::usize a_cols = (transa == MatrixTranspose::NoTrans) ? k : m;
+        for (keel::usize j = 0; j < n; ++j) {
+            gemv(transa, a_rows, a_cols, alpha, A, lda, B + j * ldb, 1, beta, C + j * ldc, 1);
+        }
+        keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+        return;
+    }
+
     const keel::c64 *A_eff = A;
     keel::usize lda_eff = lda;
     keel::Array<keel::c64> A_trans;

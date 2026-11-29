@@ -35,4 +35,10 @@ template <typename T>
     return (a > b) ? a : b;
 }
 
+/// Fused permute + forward/backward triangular solve for small complex LU (1 <= n <= 8).
+/// LU is n x n column-major with unit lower L and upper U; inv_diag[k] = 1 / U[k, k];
+/// perm[i] is the source row index in B for permuted row i.
+void solve_lu_tiny_complex(usize n, usize nrhs, const c64* LU, const c64* inv_diag, const usize* perm,
+                           const c64* B, usize ldb, c64* X, usize ldx) noexcept;
+
 } // namespace keel::linalg::linalg_detail

@@ -199,13 +199,258 @@ bool qr_solve_house(T *A, keel::usize m, keel::usize n, T *B, keel::usize nrhs, 
     return true;
 }
 
+inline f64 cabs1(keel::c64 z) noexcept
+{
+    return keel::abs(z.real()) + keel::abs(z.imag());
+}
+
+bool la_solve_tiny_complex(const keel::c64 *A, keel::usize lda,
+                           const keel::c64 *B, keel::usize ldb,
+                           keel::c64 *X, keel::usize ldx, keel::usize n, keel::usize nrhs) noexcept
+{
+    alignas(64) keel::c64 LU[64];
+    keel::c64 inv_diag[8];
+    keel::usize perm[8];
+
+    for (keel::usize i = 0; i < n; ++i) {
+        perm[i] = i;
+    }
+    for (keel::usize col = 0; col < n; ++col) {
+        for (keel::usize row = 0; row < n; ++row) {
+            LU[row + col * n] = A[row + col * lda];
+        }
+    }
+
+    bool all_safe_inv = true;
+    for (keel::usize k = 0; k < n; ++k) {
+        keel::usize pivot = k;
+        f64 pmax = cabs1(LU[k + k * n]);
+        for (keel::usize i = k + 1; i < n; ++i) {
+            const f64 v = cabs1(LU[i + k * n]);
+            if (v > pmax) {
+                pmax = v;
+                pivot = i;
+            }
+        }
+        if (pmax == 0.0) return false;
+        if (pivot != k) {
+            keel::swap(perm[k], perm[pivot]);
+            for (keel::usize c = 0; c < n; ++c) {
+                keel::swap(LU[k + c * n], LU[pivot + c * n]);
+            }
+        }
+
+        const keel::c64 diag = LU[k + k * n];
+        const f64 ad = cabs1(diag);
+        if (ad > 1e-140 && ad < 1e140) {
+            const keel::c64 inv_p = keel::c64(1.0, 0.0) / diag;
+            inv_diag[k] = inv_p;
+            for (keel::usize i = k + 1; i < n; ++i) {
+                const keel::c64 lik = LU[i + k * n] * inv_p;
+                LU[i + k * n] = lik;
+                for (keel::usize c = k + 1; c < n; ++c) {
+                    LU[i + c * n] -= lik * LU[k + c * n];
+                }
+            }
+        } else {
+            all_safe_inv = false;
+            inv_diag[k] = keel::c64(0.0, 0.0);
+            for (keel::usize i = k + 1; i < n; ++i) {
+                const keel::c64 lik = LU[i + k * n] / diag;
+                LU[i + k * n] = lik;
+                for (keel::usize c = k + 1; c < n; ++c) {
+                    LU[i + c * n] -= lik * LU[k + c * n];
+                }
+            }
+        }
+    }
+
+    if (all_safe_inv) {
+        linalg_detail::solve_lu_tiny_complex(n, nrhs, LU, inv_diag, perm, B, ldb, X, ldx);
+        return true;
+    }
+
+    // Extreme-scale fallback using overflow-safe Smith division.
+    keel::c64 col_buf[8];
+    for (keel::usize j = 0; j < nrhs; ++j) {
+        const keel::c64 *bcol = B + j * ldb;
+        for (keel::usize r = 0; r < n; ++r) {
+            col_buf[r] = bcol[perm[r]];
+        }
+        for (keel::usize k = 0; k < n; ++k) {
+            const keel::c64 xk = col_buf[k];
+            for (keel::usize i = k + 1; i < n; ++i) {
+                col_buf[i] -= LU[i + k * n] * xk;
+            }
+        }
+        for (keel::usize k = n; k-- > 0;) {
+            col_buf[k] /= LU[k + k * n];
+            const keel::c64 xk = col_buf[k];
+            for (keel::usize i = 0; i < k; ++i) {
+                col_buf[i] -= LU[i + k * n] * xk;
+            }
+        }
+        keel::c64 *xcol = X + j * ldx;
+        for (keel::usize r = 0; r < n; ++r) {
+            xcol[r] = col_buf[r];
+        }
+    }
+    return true;
+}
+
+bool la_solve_tiny_double(const f64 *A, keel::usize lda,
+                          const f64 *B, keel::usize ldb,
+                          f64 *X, keel::usize ldx, keel::usize n, keel::usize nrhs) noexcept
+{
+    alignas(64) f64 LU[64];
+    f64 inv_diag[8];
+    keel::usize perm[8];
+
+    for (keel::usize i = 0; i < n; ++i) {
+        perm[i] = i;
+    }
+    for (keel::usize col = 0; col < n; ++col) {
+        for (keel::usize row = 0; row < n; ++row) {
+            LU[row + col * n] = A[row + col * lda];
+        }
+    }
+
+    bool all_safe_inv = true;
+    for (keel::usize k = 0; k < n; ++k) {
+        keel::usize pivot = k;
+        f64 pmax = keel::abs(LU[k + k * n]);
+        for (keel::usize i = k + 1; i < n; ++i) {
+            const f64 v = keel::abs(LU[i + k * n]);
+            if (v > pmax) {
+                pmax = v;
+                pivot = i;
+            }
+        }
+        if (pmax == 0.0) return false;
+        if (pivot != k) {
+            keel::swap(perm[k], perm[pivot]);
+            for (keel::usize c = 0; c < n; ++c) {
+                keel::swap(LU[k + c * n], LU[pivot + c * n]);
+            }
+        }
+
+        const f64 diag = LU[k + k * n];
+        const f64 ad = keel::abs(diag);
+        if (ad > 1e-140 && ad < 1e140) {
+            const f64 inv_p = 1.0 / diag;
+            inv_diag[k] = inv_p;
+            for (keel::usize i = k + 1; i < n; ++i) {
+                const f64 lik = LU[i + k * n] * inv_p;
+                LU[i + k * n] = lik;
+                for (keel::usize c = k + 1; c < n; ++c) {
+                    LU[i + c * n] -= lik * LU[k + c * n];
+                }
+            }
+        } else {
+            all_safe_inv = false;
+            inv_diag[k] = 0.0;
+            for (keel::usize i = k + 1; i < n; ++i) {
+                const f64 lik = LU[i + k * n] / diag;
+                LU[i + k * n] = lik;
+                for (keel::usize c = k + 1; c < n; ++c) {
+                    LU[i + c * n] -= lik * LU[k + c * n];
+                }
+            }
+        }
+    }
+
+    keel::usize j = 0;
+    if (all_safe_inv) {
+        for (; j + 3 < nrhs; j += 4) {
+            f64 c0[8], c1[8], c2[8], c3[8];
+            const f64 *b0 = B + (j + 0) * ldb;
+            const f64 *b1 = B + (j + 1) * ldb;
+            const f64 *b2 = B + (j + 2) * ldb;
+            const f64 *b3 = B + (j + 3) * ldb;
+            for (keel::usize r = 0; r < n; ++r) {
+                const keel::usize pr = perm[r];
+                c0[r] = b0[pr];
+                c1[r] = b1[pr];
+                c2[r] = b2[pr];
+                c3[r] = b3[pr];
+            }
+            for (keel::usize k = 0; k < n; ++k) {
+                const f64 x0 = c0[k], x1 = c1[k], x2 = c2[k], x3 = c3[k];
+                const f64 *l_col = LU + k * n;
+                for (keel::usize i = k + 1; i < n; ++i) {
+                    const f64 lik = l_col[i];
+                    c0[i] -= lik * x0;
+                    c1[i] -= lik * x1;
+                    c2[i] -= lik * x2;
+                    c3[i] -= lik * x3;
+                }
+            }
+            for (keel::usize k = n; k-- > 0;) {
+                const f64 inv_d = inv_diag[k];
+                const f64 x0 = c0[k] * inv_d;
+                const f64 x1 = c1[k] * inv_d;
+                const f64 x2 = c2[k] * inv_d;
+                const f64 x3 = c3[k] * inv_d;
+                c0[k] = x0;
+                c1[k] = x1;
+                c2[k] = x2;
+                c3[k] = x3;
+                const f64 *u_col = LU + k * n;
+                for (keel::usize i = 0; i < k; ++i) {
+                    const f64 uik = u_col[i];
+                    c0[i] -= uik * x0;
+                    c1[i] -= uik * x1;
+                    c2[i] -= uik * x2;
+                    c3[i] -= uik * x3;
+                }
+            }
+            f64 *x0p = X + (j + 0) * ldx;
+            f64 *x1p = X + (j + 1) * ldx;
+            f64 *x2p = X + (j + 2) * ldx;
+            f64 *x3p = X + (j + 3) * ldx;
+            for (keel::usize r = 0; r < n; ++r) {
+                x0p[r] = c0[r];
+                x1p[r] = c1[r];
+                x2p[r] = c2[r];
+                x3p[r] = c3[r];
+            }
+        }
+    }
+
+    f64 col_buf[8];
+    for (; j < nrhs; ++j) {
+        const f64 *bcol = B + j * ldb;
+        for (keel::usize r = 0; r < n; ++r) {
+            col_buf[r] = bcol[perm[r]];
+        }
+        for (keel::usize k = 0; k < n; ++k) {
+            const f64 xk = col_buf[k];
+            for (keel::usize i = k + 1; i < n; ++i) {
+                col_buf[i] -= LU[i + k * n] * xk;
+            }
+        }
+        for (keel::usize k = n; k-- > 0;) {
+            const f64 xk = all_safe_inv ? (col_buf[k] * inv_diag[k]) : (col_buf[k] / LU[k + k * n]);
+            col_buf[k] = xk;
+            for (keel::usize i = 0; i < k; ++i) {
+                col_buf[i] -= LU[i + k * n] * xk;
+            }
+        }
+        f64 *xcol = X + j * ldx;
+        for (keel::usize r = 0; r < n; ++r) {
+            xcol[r] = col_buf[r];
+        }
+    }
+    return true;
+}
+
 template <typename T>
 bool la_solve_small_fastpath(const T *A, keel::usize lda,
                              const T *B, keel::usize ldb,
                              T *X, keel::usize ldx, keel::usize n, keel::usize nrhs)
 {
-    alignas(64) T LU_stack[128 * 128];
-    alignas(64) keel::i32 piv_stack[128];
+    alignas(64) T LU_stack[96 * 96];
+    alignas(64) keel::i32 piv_stack[96];
 
     for (keel::usize col = 0; col < n; ++col) {
         keel::mem_copy(LU_stack + col * n, A + col * lda, n * sizeof(T));
@@ -214,11 +459,7 @@ bool la_solve_small_fastpath(const T *A, keel::usize lda,
         keel::mem_copy(X + col * ldx, B + col * ldb, n * sizeof(T));
     }
 
-    if constexpr (keel::IsSame<T, f64>) {
-        if (!keel::linalg::lu_panel(LU_stack, n, piv_stack, n, n, 0)) return false;
-    } else {
-        if (!lu_recursive_inplace(LU_stack, n, piv_stack, n, n, 0)) return false;
-    }
+    if (!keel::linalg::lu_panel(LU_stack, n, piv_stack, n, n, 0)) return false;
 
     for (keel::usize i = 0; i < n; ++i) {
         keel::usize p = as<keel::usize>(piv_stack[i]);
@@ -231,6 +472,22 @@ bool la_solve_small_fastpath(const T *A, keel::usize lda,
         }
     }
 
+    // Precompute diagonal reciprocals once outside the nrhs loop.
+    T inv_diag[96];
+    bool safe_inv[96];
+    for (keel::usize k = 0; k < n; ++k) {
+        const T diag = LU_stack[k + k * n];
+        if constexpr (is_complex_v<T>) {
+            const f64 ad = cabs1(diag);
+            safe_inv[k] = (ad > 1e-140 && ad < 1e140);
+            inv_diag[k] = safe_inv[k] ? (keel::c64(1.0, 0.0) / diag) : keel::c64(0.0, 0.0);
+        } else {
+            const f64 ad = keel::abs(diag);
+            safe_inv[k] = (ad > 1e-140 && ad < 1e140);
+            inv_diag[k] = safe_inv[k] ? (1.0 / diag) : 0.0;
+        }
+    }
+
     keel::usize j = 0;
     if constexpr (keel::IsSame<T, f64>) {
         // Unroll RHS by 4 to minimize L1 bandwidth and maximize ILP
@@ -239,7 +496,7 @@ bool la_solve_small_fastpath(const T *A, keel::usize lda,
             f64 *x_col1 = reinterpret_cast<f64*>(X + (j + 1) * ldx);
             f64 *x_col2 = reinterpret_cast<f64*>(X + (j + 2) * ldx);
             f64 *x_col3 = reinterpret_cast<f64*>(X + (j + 3) * ldx);
-            
+
             // Forward substitution
             for (keel::usize k = 0; k < n; ++k) {
                 const f64 x0 = x_col0[k];
@@ -247,11 +504,11 @@ bool la_solve_small_fastpath(const T *A, keel::usize lda,
                 const f64 x2 = x_col2[k];
                 const f64 x3 = x_col3[k];
                 if (x0 == 0.0 && x1 == 0.0 && x2 == 0.0 && x3 == 0.0) continue;
-                
+
                 const f64 *l_col = reinterpret_cast<const f64*>(LU_stack) + k * n;
                 f64 *y0 = x_col0; f64 *y1 = x_col1; f64 *y2 = x_col2; f64 *y3 = x_col3;
                 const f64 n0 = -x0; const f64 n1 = -x1; const f64 n2 = -x2; const f64 n3 = -x3;
-                
+
                 keel::usize i = k + 1;
                 for (; i + 3 < n; i += 4) {
                     const f64 u0 = l_col[i + 0];
@@ -269,22 +526,27 @@ bool la_solve_small_fastpath(const T *A, keel::usize lda,
                     y0[i] += u * n0; y1[i] += u * n1; y2[i] += u * n2; y3[i] += u * n3;
                 }
             }
-            
+
             // Backward substitution
             for (keel::isize k_idx = as<keel::isize>(n) - 1; k_idx >= 0; --k_idx) {
                 const keel::usize k = as<keel::usize>(k_idx);
-                const f64 diag = reinterpret_cast<const f64*>(LU_stack)[k + k * n];
-                x_col0[k] /= diag; x_col1[k] /= diag; x_col2[k] /= diag; x_col3[k] /= diag;
+                if (safe_inv[k]) {
+                    const f64 inv_d = inv_diag[k];
+                    x_col0[k] *= inv_d; x_col1[k] *= inv_d; x_col2[k] *= inv_d; x_col3[k] *= inv_d;
+                } else {
+                    const f64 diag = reinterpret_cast<const f64*>(LU_stack)[k + k * n];
+                    x_col0[k] /= diag; x_col1[k] /= diag; x_col2[k] /= diag; x_col3[k] /= diag;
+                }
                 const f64 x0 = x_col0[k];
                 const f64 x1 = x_col1[k];
                 const f64 x2 = x_col2[k];
                 const f64 x3 = x_col3[k];
                 if (x0 == 0.0 && x1 == 0.0 && x2 == 0.0 && x3 == 0.0) continue;
-                
+
                 const f64 *u_col = reinterpret_cast<const f64*>(LU_stack) + k * n;
                 f64 *y0 = x_col0; f64 *y1 = x_col1; f64 *y2 = x_col2; f64 *y3 = x_col3;
                 const f64 n0 = -x0; const f64 n1 = -x1; const f64 n2 = -x2; const f64 n3 = -x3;
-                
+
                 keel::usize i = 0;
                 for (; i + 3 < k; i += 4) {
                     const f64 u0 = u_col[i + 0];
@@ -303,9 +565,61 @@ bool la_solve_small_fastpath(const T *A, keel::usize lda,
                 }
             }
         }
+    } else {
+        // 4-RHS unrolled triangular solve for complex matrices (9 <= n <= 96).
+        for (; j + 3 < nrhs; j += 4) {
+            keel::c64 *x_col0 = X + (j + 0) * ldx;
+            keel::c64 *x_col1 = X + (j + 1) * ldx;
+            keel::c64 *x_col2 = X + (j + 2) * ldx;
+            keel::c64 *x_col3 = X + (j + 3) * ldx;
+
+            for (keel::usize k = 0; k < n; ++k) {
+                const keel::c64 x0 = x_col0[k];
+                const keel::c64 x1 = x_col1[k];
+                const keel::c64 x2 = x_col2[k];
+                const keel::c64 x3 = x_col3[k];
+                const keel::c64 *l_col = LU_stack + k * n;
+                for (keel::usize i = k + 1; i < n; ++i) {
+                    const keel::c64 lik = l_col[i];
+                    x_col0[i] -= lik * x0;
+                    x_col1[i] -= lik * x1;
+                    x_col2[i] -= lik * x2;
+                    x_col3[i] -= lik * x3;
+                }
+            }
+
+            for (keel::isize k_idx = as<keel::isize>(n) - 1; k_idx >= 0; --k_idx) {
+                const keel::usize k = as<keel::usize>(k_idx);
+                if (safe_inv[k]) {
+                    const keel::c64 inv_d = inv_diag[k];
+                    x_col0[k] *= inv_d;
+                    x_col1[k] *= inv_d;
+                    x_col2[k] *= inv_d;
+                    x_col3[k] *= inv_d;
+                } else {
+                    const keel::c64 diag = LU_stack[k + k * n];
+                    x_col0[k] /= diag;
+                    x_col1[k] /= diag;
+                    x_col2[k] /= diag;
+                    x_col3[k] /= diag;
+                }
+                const keel::c64 x0 = x_col0[k];
+                const keel::c64 x1 = x_col1[k];
+                const keel::c64 x2 = x_col2[k];
+                const keel::c64 x3 = x_col3[k];
+                const keel::c64 *u_col = LU_stack + k * n;
+                for (keel::usize i = 0; i < k; ++i) {
+                    const keel::c64 uik = u_col[i];
+                    x_col0[i] -= uik * x0;
+                    x_col1[i] -= uik * x1;
+                    x_col2[i] -= uik * x2;
+                    x_col3[i] -= uik * x3;
+                }
+            }
+        }
     }
-    
-    // Cleanup remaining columns (for double: columns nrhs - (nrhs % 4) .. nrhs - 1; for complex: all columns 0 .. nrhs - 1)
+
+    // Cleanup remaining columns (nrhs % 4).
     for (; j < nrhs; ++j) {
         T *x_col = X + j * ldx;
         for (keel::usize k = 0; k < n; ++k) {
@@ -323,18 +637,23 @@ bool la_solve_small_fastpath(const T *A, keel::usize lda,
                 }
             }
         }
-        for (keel::isize k = as<keel::isize>(n) - 1; k >= 0; --k) {
-            x_col[k] /= LU_stack[k + k * n];
+        for (keel::isize k_idx = as<keel::isize>(n) - 1; k_idx >= 0; --k_idx) {
+            const keel::usize k = as<keel::usize>(k_idx);
+            if (safe_inv[k]) {
+                x_col[k] *= inv_diag[k];
+            } else {
+                x_col[k] /= LU_stack[k + k * n];
+            }
             const T xkj = x_col[k];
             if (xkj == T(0)) continue;
             if constexpr (keel::IsSame<T, f64>) {
                 const f64 *u_col = LU_stack + k * n;
                 f64 *y_ptr = x_col;
-                const keel::usize rem = as<keel::usize>(k);
+                const keel::usize rem = k;
                 const f64 neg_x = -xkj;
                 keel::linalg::axpy(rem, neg_x, u_col, y_ptr);
             } else {
-                for (keel::isize i = k - 1; i >= 0; --i) {
+                for (keel::usize i = 0; i < k; ++i) {
                     x_col[i] -= LU_stack[i + k * n] * xkj;
                 }
             }
@@ -578,13 +897,23 @@ bool la_solve_impl(const T *A, keel::usize m, keel::usize n, const T *B, keel::u
 {
     if (m < n || m == 0 || n == 0 || nrhs == 0) return false;
 
-    keel::ArenaTemp arena = keel::get_scratch(mr);
-
     if (m == n) {
+        if (n <= 8) {
+            if constexpr (is_complex_v<T>) {
+                return la_solve_tiny_complex(A, m, B, m, X, m, n, nrhs);
+            } else {
+                return la_solve_tiny_double(A, m, B, m, X, m, n, nrhs);
+            }
+        }
         constexpr keel::usize kSmallFastWork = 262144;
         if (n <= 96 && (nrhs <= 96 || nrhs <= kSmallFastWork / (n * n))) {
             return la_solve_small_fastpath(A, m, B, m, X, m, n, nrhs);
         }
+    }
+
+    keel::ArenaTemp arena = keel::get_scratch(mr);
+
+    if (m == n) {
         keel::Array<T> A_lu(n * n, arena.allocator());
         keel::mem_copy(A_lu.data(), A, n * n * sizeof(T));
         keel::Array<keel::i32> piv(n, arena.allocator());

@@ -1158,6 +1158,283 @@ void test_complex_gram_hermitian() {
             }
         }
     }
+
+    // Rectangular small-M Gram matrices (m <= 4, k > lanes and k > 128) exercising SmallMN SIMD path.
+    for (keel::usize m : {keel::usize{2}, keel::usize{3}, keel::usize{4}}) {
+        for (keel::usize k : {keel::usize{93}, keel::usize{150}}) {
+            keel::Array<keel::c64> X(m * k);
+            for (keel::usize i = 0; i < m * k; ++i) {
+                X[i] = det_cval(i, m, 300 + k);
+            }
+            keel::Array<keel::c64> Xh(k * m);
+            for (keel::usize c = 0; c < k; ++c) {
+                for (keel::usize r = 0; r < m; ++r) {
+                    Xh[c + r * k] = keel::conj(X[r + c * m]);
+                }
+            }
+            keel::Array<keel::c64> G(m * m, keel::c64(0.0, 0.0));
+            keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans,
+                               keel::linalg::MatrixTranspose::NoTrans,
+                               m, m, k, keel::c64(1.0, 0.0), X.data(), m, Xh.data(), k,
+                               keel::c64(0.0, 0.0), G.data(), m);
+            for (keel::usize i = 0; i < m; ++i) {
+                CHECK(G[i + i * m].imag() == 0.0);
+                for (keel::usize j = i + 1; j < m; ++j) {
+                    CHECK(G[i + j * m].real() == G[j + i * m].real());
+                    CHECK(G[i + j * m].imag() == -G[j + i * m].imag());
+                }
+            }
+        }
+    }
+}
+
+void test_complex_gemv_and_small_gemm() {
+    // 1. Complex gemv: NoTrans, Trans, ConjTrans across small, large (> 512 strip), and strided layouts.
+    const keel::usize gemv_shapes[5][2] = {{1, 1}, {3, 5}, {17, 13}, {720, 299}, {1050, 7}};
+    const keel::linalg::MatrixTranspose trs[3] = {
+        keel::linalg::MatrixTranspose::NoTrans,
+        keel::linalg::MatrixTranspose::Trans,
+        keel::linalg::MatrixTranspose::ConjTrans,
+    };
+
+    for (keel::usize s = 0; s < 5; ++s) {
+        const keel::usize m = gemv_shapes[s][0];
+        const keel::usize n = gemv_shapes[s][1];
+        const keel::usize lda = m + 3;
+        keel::Array<keel::c64> A(lda * n, keel::c64(0.0, 0.0));
+        for (keel::usize j = 0; j < n; ++j) {
+            for (keel::usize i = 0; i < m; ++i) {
+                A[i + j * lda] = det_cval(i, j, 500 + s);
+            }
+        }
+        for (keel::usize t = 0; t < 3; ++t) {
+            const auto tr = trs[t];
+            const keel::usize xlen = (tr == keel::linalg::MatrixTranspose::NoTrans) ? n : m;
+            const keel::usize ylen = (tr == keel::linalg::MatrixTranspose::NoTrans) ? m : n;
+            const keel::usize incx = (s == 1) ? 2 : 1;
+            const keel::usize incy = (s == 2) ? 2 : 1;
+
+            keel::Array<keel::c64> x(xlen * incx, keel::c64(0.0, 0.0));
+            keel::Array<keel::c64> y(ylen * incy, keel::c64(0.0, 0.0));
+            keel::Array<keel::c64> y_ref(ylen * incy, keel::c64(0.0, 0.0));
+            for (keel::usize i = 0; i < xlen; ++i) x[i * incx] = det_cval(i, t, 510 + s);
+            for (keel::usize i = 0; i < ylen; ++i) y[i * incy] = y_ref[i * incy] = det_cval(i, t + 5, 520 + s);
+
+            const keel::c64 alpha = (s == 3 && t == 0) ? keel::c64(1.0, 0.0) : keel::c64(1.3, -0.6);
+            const keel::c64 beta = (s == 3 && t == 0) ? keel::c64(0.0, 0.0)
+                                 : ((s == 4) ? keel::c64(1.0, 0.0) : keel::c64(-0.4, 0.7));
+
+            keel::linalg::gemv(tr, m, n, alpha, A.data(), lda, x.data(), incx, beta, y.data(), incy);
+            for (keel::usize i = 0; i < ylen; ++i) {
+                keel::c64 acc(0.0, 0.0);
+                for (keel::usize j = 0; j < xlen; ++j) {
+                    const keel::c64 a_ij = (tr == keel::linalg::MatrixTranspose::NoTrans)
+                                               ? A[i + j * lda]
+                                               : ((tr == keel::linalg::MatrixTranspose::ConjTrans)
+                                                      ? keel::conj(A[j + i * lda])
+                                                      : A[j + i * lda]);
+                    acc += a_ij * x[j * incx];
+                }
+                y_ref[i * incy] = (beta == keel::c64(0.0, 0.0)) ? (alpha * acc) : (beta * y_ref[i * incy] + alpha * acc);
+            }
+            CHECK(max_diff(y.data(), y_ref.data(), ylen * incy) < 1e-10);
+        }
+    }
+
+    // 2. Complex gemm with n == 1 across all (transa, transb) combinations including ConjTrans on B.
+    for (keel::usize ta_i = 0; ta_i < 3; ++ta_i) {
+        for (keel::usize tb_i = 0; tb_i < 3; ++tb_i) {
+            const auto ta = trs[ta_i];
+            const auto tb = trs[tb_i];
+            const keel::usize m = 19, k = 11, n = 1;
+            const keel::usize lda = ((ta == keel::linalg::MatrixTranspose::NoTrans) ? m : k) + 2;
+            const keel::usize colsA = (ta == keel::linalg::MatrixTranspose::NoTrans) ? k : m;
+            const keel::usize ldb = ((tb == keel::linalg::MatrixTranspose::NoTrans) ? k : n) + 1;
+            const keel::usize colsB = (tb == keel::linalg::MatrixTranspose::NoTrans) ? n : k;
+
+            keel::Array<keel::c64> A(lda * colsA, keel::c64(0.0, 0.0));
+            keel::Array<keel::c64> B(ldb * colsB, keel::c64(0.0, 0.0));
+            keel::Array<keel::c64> C(m, keel::c64(0.0, 0.0));
+            keel::Array<keel::c64> C_ref(m, keel::c64(0.0, 0.0));
+            for (keel::usize i = 0; i < A.size(); ++i) A[i] = det_cval(i, ta_i, 530);
+            for (keel::usize i = 0; i < B.size(); ++i) B[i] = det_cval(i, tb_i, 540);
+            for (keel::usize i = 0; i < m; ++i) C[i] = C_ref[i] = det_cval(i, 3, 550);
+
+            const keel::c64 alpha(0.8, -1.1);
+            const keel::c64 beta(-0.5, 0.25);
+            keel::linalg::gemm(ta, tb, m, n, k, alpha, A.data(), lda, B.data(), ldb, beta, C.data(), m);
+            naive_gemm(ta, tb, m, n, k, alpha, A.data(), lda, B.data(), ldb, beta, C_ref.data(), m);
+            CHECK(max_diff(C.data(), C_ref.data(), m) < 1e-11);
+        }
+    }
+
+    // 3. Small-M wide-N complex GEMM (m = 1..4, k = 1, 3, 16, 25, n = 5, 32, 33, 720).
+    for (keel::usize m = 1; m <= 4; ++m) {
+        for (keel::usize k : {keel::usize{1}, keel::usize{3}, keel::usize{16}, keel::usize{25}}) {
+            for (keel::usize n : {keel::usize{5}, keel::usize{32}, keel::usize{33}, keel::usize{720}}) {
+                const keel::usize lda = m + 1;
+                const keel::usize ldb = k + 1;
+                const keel::usize ldc = m + 2;
+                keel::Array<keel::c64> A(lda * k, keel::c64(0.0, 0.0));
+                keel::Array<keel::c64> B(ldb * n, keel::c64(0.0, 0.0));
+                keel::Array<keel::c64> C(ldc * n, keel::c64(0.0, 0.0));
+                keel::Array<keel::c64> C_ref(ldc * n, keel::c64(0.0, 0.0));
+                for (keel::usize p = 0; p < k; ++p) {
+                    for (keel::usize r = 0; r < m; ++r) A[r + p * lda] = det_cval(r, p, 560 + m * 7 + k);
+                }
+                for (keel::usize j = 0; j < n; ++j) {
+                    for (keel::usize p = 0; p < k; ++p) B[p + j * ldb] = det_cval(p, j, 570 + n);
+                    for (keel::usize r = 0; r < m; ++r) C[r + j * ldc] = C_ref[r + j * ldc] = det_cval(r, j, 580);
+                }
+                const keel::c64 alpha = (n == 720) ? keel::c64(1.0, 0.0) : keel::c64(-0.7, 0.9);
+                const keel::c64 beta = (n == 720) ? keel::c64(0.0, 0.0)
+                                     : ((n == 32) ? keel::c64(1.0, 0.0) : keel::c64(0.4, -0.3));
+                keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                                   m, n, k, alpha, A.data(), lda, B.data(), ldb, beta, C.data(), ldc);
+                naive_gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                           m, n, k, alpha, A.data(), lda, B.data(), ldb, beta, C_ref.data(), ldc);
+                CHECK(max_diff(C.data(), C_ref.data(), ldc * n) < 1e-10);
+            }
+        }
+    }
+
+    // 4. Tall-skinny complex GEMM (m > 4, n <= 4) exercising multi-column GEMV dispatch.
+    {
+        const keel::usize m = 35, n = 3, k = 29;
+        keel::Array<keel::c64> A(k * m);
+        keel::Array<keel::c64> B(k * n);
+        keel::Array<keel::c64> C(m * n);
+        keel::Array<keel::c64> C_ref(m * n);
+        for (keel::usize i = 0; i < A.size(); ++i) A[i] = det_cval(i, 1, 591);
+        for (keel::usize i = 0; i < B.size(); ++i) B[i] = det_cval(i, 2, 592);
+        for (keel::usize i = 0; i < C.size(); ++i) C[i] = C_ref[i] = det_cval(i, 3, 593);
+        const keel::c64 alpha(1.1, 0.2);
+        const keel::c64 beta(-0.3, 0.6);
+        keel::linalg::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans,
+                           m, n, k, alpha, A.data(), k, B.data(), k, beta, C.data(), m);
+        naive_gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans,
+                   m, n, k, alpha, A.data(), k, B.data(), k, beta, C_ref.data(), m);
+        CHECK(max_diff(C.data(), C_ref.data(), m * n) < 1e-10);
+    }
+}
+
+void test_small_solve_fastpaths() {
+    // 1. Complex tiny-n solves (n = 1..8) across nrhs = 1, 3, 4, 7, 32, 33, 720, including heavy pivoting.
+    for (keel::usize n : {keel::usize{1}, keel::usize{2}, keel::usize{3}, keel::usize{4}, keel::usize{5}, keel::usize{8}}) {
+        for (keel::usize nrhs : {keel::usize{1}, keel::usize{3}, keel::usize{4}, keel::usize{32}, keel::usize{33}, keel::usize{720}}) {
+            keel::Array<keel::c64> A(n * n);
+            keel::Array<keel::c64> X_true(n * nrhs);
+            keel::Array<keel::c64> B(n * nrhs, keel::c64(0.0, 0.0));
+            keel::Array<keel::c64> X(n * nrhs, keel::c64(0.0, 0.0));
+            for (keel::usize j = 0; j < n; ++j) {
+                for (keel::usize i = 0; i < n; ++i) {
+                    // Permute diagonally dominant structure so partial pivoting is always exercised for n > 1.
+                    const keel::usize shifted = (i + 1) % n;
+                    A[i + j * n] = det_cval(i, j, 600 + n) +
+                                   ((shifted == j) ? keel::c64(5.0, -2.0) : keel::c64(0.0, 0.0));
+                }
+            }
+            for (keel::usize i = 0; i < n * nrhs; ++i) X_true[i] = det_cval(i, n, 610 + nrhs);
+            keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                               n, nrhs, n, keel::c64(1.0, 0.0), A.data(), n, X_true.data(), n,
+                               keel::c64(0.0, 0.0), B.data(), n);
+
+            CHECK(keel::linalg::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
+            CHECK(max_diff(X.data(), X_true.data(), n * nrhs) < 1e-11);
+
+            // In-place aliasing check (X == B) for n = 3, nrhs = 33.
+            if (n == 3 && nrhs == 33) {
+                keel::Array<keel::c64> BX(n * nrhs);
+                for (keel::usize i = 0; i < n * nrhs; ++i) BX[i] = B[i];
+                CHECK(keel::linalg::la_solve(A.data(), n, n, BX.data(), nrhs, BX.data()));
+                CHECK(max_diff(BX.data(), X_true.data(), n * nrhs) < 1e-11);
+            }
+        }
+    }
+
+    // 2. Extreme-scale complex 3x3 solve (1e-200 and 1e200) exercising Smith-division fallback.
+    for (keel::f64 scale : {1e-200, 1e200}) {
+        const keel::usize n = 3, nrhs = 9;
+        keel::Array<keel::c64> A(n * n);
+        keel::Array<keel::c64> X_true(n * nrhs);
+        keel::Array<keel::c64> B(n * nrhs, keel::c64(0.0, 0.0));
+        keel::Array<keel::c64> X(n * nrhs, keel::c64(0.0, 0.0));
+        for (keel::usize j = 0; j < n; ++j) {
+            for (keel::usize i = 0; i < n; ++i) {
+                keel::c64 v = det_cval(i, j, 640) + ((i == j) ? keel::c64(4.0, 1.0) : keel::c64(0.0, 0.0));
+                A[i + j * n] = keel::c64(v.real() * scale, v.imag() * scale);
+            }
+        }
+        for (keel::usize i = 0; i < n * nrhs; ++i) X_true[i] = det_cval(i, 2, 641);
+        for (keel::usize j = 0; j < nrhs; ++j) {
+            for (keel::usize i = 0; i < n; ++i) {
+                keel::c64 acc(0.0, 0.0);
+                for (keel::usize k = 0; k < n; ++k) acc += A[i + k * n] * X_true[k + j * n];
+                B[i + j * n] = acc;
+            }
+        }
+        CHECK(keel::linalg::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
+        CHECK(max_diff(X.data(), X_true.data(), n * nrhs) < 1e-11);
+    }
+
+    // 3. Singular 3x3 complex solve returns false.
+    {
+        keel::c64 S[9] = {
+            keel::c64(1.0, 1.0), keel::c64(2.0, 2.0), keel::c64(3.0, 3.0),
+            keel::c64(2.0, 2.0), keel::c64(4.0, 4.0), keel::c64(6.0, 6.0),
+            keel::c64(0.0, 1.0), keel::c64(0.0, 2.0), keel::c64(0.0, 3.0),
+        };
+        keel::c64 B[3] = {keel::c64(1.0, 0.0), keel::c64(2.0, 0.0), keel::c64(3.0, 0.0)};
+        keel::c64 X[3] = {};
+        CHECK(!keel::linalg::la_solve(S, 3, 3, B, 1, X));
+    }
+
+    // 4. Medium-n complex solve (n = 12, 35, nrhs = 1, 7, 25) exercising 4-RHS small fastpath.
+    for (keel::usize n : {keel::usize{12}, keel::usize{35}}) {
+        for (keel::usize nrhs : {keel::usize{1}, keel::usize{7}, keel::usize{25}}) {
+            keel::Array<keel::c64> A(n * n);
+            keel::Array<keel::c64> X_true(n * nrhs);
+            keel::Array<keel::c64> B(n * nrhs, keel::c64(0.0, 0.0));
+            keel::Array<keel::c64> X(n * nrhs, keel::c64(0.0, 0.0));
+            for (keel::usize j = 0; j < n; ++j) {
+                for (keel::usize i = 0; i < n; ++i) {
+                    A[i + j * n] = det_cval(i, j, 650 + n) +
+                                   ((i == j) ? keel::c64(10.0, -3.0) : keel::c64(0.0, 0.0));
+                }
+            }
+            for (keel::usize i = 0; i < n * nrhs; ++i) X_true[i] = det_cval(i, 3, 660 + nrhs);
+            keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                               n, nrhs, n, keel::c64(1.0, 0.0), A.data(), n, X_true.data(), n,
+                               keel::c64(0.0, 0.0), B.data(), n);
+            CHECK(keel::linalg::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
+            CHECK(max_diff(X.data(), X_true.data(), n * nrhs) < 1e-11);
+        }
+    }
+
+    // 5. Real tiny-n solve (n = 1, 3, 8, nrhs = 1, 4, 37) including pivoting and aliasing (X == B).
+    for (keel::usize n : {keel::usize{1}, keel::usize{3}, keel::usize{8}}) {
+        for (keel::usize nrhs : {keel::usize{1}, keel::usize{4}, keel::usize{37}}) {
+            keel::Array<keel::f64> A(n * n);
+            keel::Array<keel::f64> X_true(n * nrhs);
+            keel::Array<keel::f64> B(n * nrhs, 0.0);
+            keel::Array<keel::f64> X(n * nrhs, 0.0);
+            for (keel::usize j = 0; j < n; ++j) {
+                for (keel::usize i = 0; i < n; ++i) {
+                    const keel::usize shifted = (i + 1) % n;
+                    A[i + j * n] = det_val(i, j, 670 + n) + ((shifted == j) ? 6.0 : 0.0);
+                }
+            }
+            for (keel::usize i = 0; i < n * nrhs; ++i) X_true[i] = det_val(i, 4, 680 + nrhs);
+            keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                               n, nrhs, n, 1.0, A.data(), n, X_true.data(), n, 0.0, B.data(), n);
+            CHECK(keel::linalg::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
+            CHECK(max_diff(X.data(), X_true.data(), n * nrhs) < 1e-11);
+            if (n == 3 && nrhs == 37) {
+                CHECK(keel::linalg::la_solve(A.data(), n, n, B.data(), nrhs, B.data()));
+                CHECK(max_diff(B.data(), X_true.data(), n * nrhs) < 1e-11);
+            }
+        }
+    }
 }
 
 template <typename T>
@@ -1365,8 +1642,10 @@ int main(int argc, char** argv) {
     test_blas2();
     test_gemm();
     test_complex_gram_hermitian();
+    test_complex_gemv_and_small_gemm();
     test_trsm_and_syrk();
     test_solve_lu_inv();
+    test_small_solve_fastpaths();
     test_cholesky();
     test_qr();
     test_svd();
