@@ -1,0 +1,578 @@
+#pragma once
+
+#include "qr_internal.h"
+
+namespace keel::linalg::eig_detail {
+
+using qr_detail::abs_mod;
+using qr_detail::abs_sq;
+using qr_detail::conj_val;
+using qr_detail::copy_rect;
+using qr_detail::dot_contig;
+using qr_detail::imag_part;
+using qr_detail::is_zero_val;
+using qr_detail::kIsComplex;
+using qr_detail::larfb_impl;
+using qr_detail::larfg_impl;
+using qr_detail::larft_impl;
+using qr_detail::one_val;
+using qr_detail::real_part;
+using qr_detail::ReflectorDirect;
+using qr_detail::ReflectorStore;
+using qr_detail::zero_val;
+
+template <typename T>
+inline void apply_scale_matrix(usize m, usize n, RealOf<T> from, RealOf<T> to, T* A, usize lda) noexcept {
+    using R = RealOf<T>;
+    if (m == 0 || n == 0 || from == to) return;
+    const R factor = to / from;
+    if (keel::is_finite(factor) && factor != R(0)) {
+        qr_detail::scale_block_inplace(m, n, factor, A, lda);
+        return;
+    }
+    const R smlnum = Limits<R>::kMinPositive / Limits<R>::kEpsilon;
+    const R bignum = R(1) / smlnum;
+    R cfrom = from;
+    R cto = to;
+    for (;;) {
+        const R cfrom1 = cfrom * smlnum;
+        R mul = R(1);
+        bool done = false;
+        if (cfrom1 == cfrom) {
+            mul = cto / cfrom;
+            done = true;
+        } else {
+            const R cto1 = cto / bignum;
+            if (keel::abs(cfrom1) > keel::abs(cto) && cto != R(0)) {
+                mul = smlnum;
+                cfrom = cfrom1;
+            } else if (keel::abs(cto1) > keel::abs(cfrom)) {
+                mul = bignum;
+                cto = cto1;
+            } else {
+                mul = cto / cfrom;
+                done = true;
+            }
+        }
+        qr_detail::scale_block_inplace(m, n, mul, A, lda);
+        if (done) break;
+    }
+}
+
+// Small dense Gaussian elimination with complete pivoting for n <= MaxN (used by lasy2 / tgsy2).
+// Solves M * x = rhs in place; `M` is n x n column-major, `rhs` has length n.
+template <typename R, usize MaxN>
+inline void solve_small_ge_cp(usize n, R* M, R* rhs, R& scale) noexcept {
+    scale = R(1);
+    if (n == 0) return;
+
+    usize col_perm[MaxN];
+    for (usize i = 0; i < n; ++i) col_perm[i] = i;
+
+    const R smin = Limits<R>::kMinPositive * R(16) / Limits<R>::kEpsilon;
+
+    for (usize k = 0; k < n; ++k) {
+        usize pr = k, pc = k;
+        R best = R(0);
+        for (usize j = k; j < n; ++j) {
+            for (usize i = k; i < n; ++i) {
+                const R v = keel::abs(M[i + j * n]);
+                if (v > best) {
+                    best = v;
+                    pr = i;
+                    pc = j;
+                }
+            }
+        }
+        if (pr != k) {
+            for (usize j = k; j < n; ++j) keel::swap(M[k + j * n], M[pr + j * n]);
+            keel::swap(rhs[k], rhs[pr]);
+        }
+        if (pc != k) {
+            for (usize i = 0; i < n; ++i) keel::swap(M[i + k * n], M[i + pc * n]);
+            keel::swap(col_perm[k], col_perm[pc]);
+        }
+
+        R piv = M[k + k * n];
+        if (keel::abs(piv) < smin) {
+            piv = (piv >= R(0)) ? smin : -smin;
+            M[k + k * n] = piv;
+        }
+        const R inv_piv = R(1) / piv;
+        for (usize i = k + 1; i < n; ++i) {
+            const R f = M[i + k * n] * inv_piv;
+            M[i + k * n] = R(0);
+            for (usize j = k + 1; j < n; ++j) {
+                M[i + j * n] -= f * M[k + j * n];
+            }
+            rhs[i] -= f * rhs[k];
+        }
+    }
+
+    R x_perm[MaxN];
+    for (usize ii = n; ii > 0; --ii) {
+        const usize i = ii - 1;
+        R s = rhs[i];
+        for (usize j = i + 1; j < n; ++j) s -= M[i + j * n] * x_perm[j];
+        const R d = keel::abs(M[i + i * n]);
+        if (d < R(1) && keel::abs(s) > d * R(0.25) / Limits<R>::kMinPositive) {
+            const R fac = R(0.5) * d / keel::abs(s);
+            for (usize q = i + 1; q < n; ++q) x_perm[q] *= fac;
+            s *= fac;
+            scale *= fac;
+        }
+        x_perm[i] = s / M[i + i * n];
+    }
+
+    for (usize i = 0; i < n; ++i) rhs[col_perm[i]] = x_perm[i];
+}
+
+// Solves op(TL) * X + isgn * X * op(TR) = scale * B for 1<=n1,n2<=2 (column-major).
+template <typename R>
+inline void lasy2_impl(bool trl, bool trr, i32 isgn, usize n1, usize n2, const R* TL, usize ldtl, const R* TR,
+                       usize ldtr, const R* B, usize ldb, R& scale, R* X, usize ldx) noexcept {
+    scale = R(1);
+    if (n1 == 0 || n2 == 0) return;
+    const R sgn = as<R>(isgn);
+    auto tl = [&](usize i, usize j) noexcept -> R { return trl ? TL[j + i * ldtl] : TL[i + j * ldtl]; };
+    auto tr = [&](usize i, usize j) noexcept -> R { return trr ? TR[j + i * ldtr] : TR[i + j * ldtr]; };
+
+    if (n1 == 1 && n2 == 1) {
+        R denom = tl(0, 0) + sgn * tr(0, 0);
+        const R smin = Limits<R>::kMinPositive * R(16) / Limits<R>::kEpsilon;
+        if (keel::abs(denom) < smin) denom = (denom >= R(0)) ? smin : -smin;
+        X[0] = B[0] / denom;
+        return;
+    }
+
+    const usize k = n1 * n2;
+    R M[16]{};
+    R rhs[4]{};
+    for (usize j = 0; j < n2; ++j) {
+        for (usize i = 0; i < n1; ++i) {
+            const usize row = i + j * n1;
+            rhs[row] = B[i + j * ldb];
+            // (I_n2 kron op(TL)) * vec(X)
+            for (usize p = 0; p < n1; ++p) {
+                M[row + (p + j * n1) * k] += tl(i, p);
+            }
+            // sgn * (op(TR)^T kron I_n1) * vec(X)
+            for (usize q = 0; q < n2; ++q) {
+                M[row + (i + q * n1) * k] += sgn * tr(q, j);
+            }
+        }
+    }
+
+    solve_small_ge_cp<R, 4>(k, M, rhs, scale);
+    for (usize j = 0; j < n2; ++j) {
+        for (usize i = 0; i < n1; ++i) {
+            X[i + j * ldx] = rhs[i + j * n1];
+        }
+    }
+}
+
+// LAPACK *lanv2: standardizes 2x2 real block [[a, b], [c, d]] via orthogonal rotation [[cs, -sn], [sn, cs]]^T.
+template <typename R>
+inline void lanv2_impl(R& a, R& b, R& c, R& d, R& rt1r, R& rt1i, R& rt2r, R& rt2i, R& cs, R& sn) noexcept {
+    cs = R(1);
+    sn = R(0);
+    if (c == R(0)) {
+        rt1r = a;
+        rt2r = d;
+        rt1i = R(0);
+        rt2i = R(0);
+        return;
+    }
+    if (b == R(0)) {
+        cs = R(0);
+        sn = R(1);
+        const R tmp = d;
+        d = a;
+        a = tmp;
+        b = -c;
+        c = R(0);
+        rt1r = a;
+        rt2r = d;
+        rt1i = R(0);
+        rt2i = R(0);
+        return;
+    }
+    if (a == d && ((b >= R(0)) != (c >= R(0)))) {
+        rt1r = a;
+        rt2r = a;
+        rt1i = keel::sqrt(-b * c);
+        rt2i = -rt1i;
+        return;
+    }
+    const R tmp = a - d;
+    const R p = R(0.5) * tmp;
+    const R bcmax = linalg_detail::linalg_max(keel::abs(b), keel::abs(c));
+    const R bcmis =
+        linalg_detail::linalg_min(keel::abs(b), keel::abs(c)) * ((b >= R(0)) ? R(1) : R(-1)) * ((c >= R(0)) ? R(1) : R(-1));
+    const R scale = linalg_detail::linalg_max(keel::abs(p), bcmax);
+    const R z = (p / scale) * p + (bcmax / scale) * bcmis;
+    if (z >= R(4) * Limits<R>::kEpsilon) {
+        const R zr = p + ((p >= R(0)) ? R(1) : R(-1)) * keel::sqrt(scale) * keel::sqrt(z);
+        a = d + zr;
+        d -= (bcmax / zr) * bcmis;
+        const R tau = keel::hypot(c, zr);
+        cs = zr / tau;
+        sn = c / tau;
+        b -= c;
+        c = R(0);
+        const R bb = b;
+        const R cc = c;
+        const R aa = a;
+        const R dd = d;
+        b = bb;
+        c = cc;
+        a = aa;
+        d = dd;
+    } else {
+        const R sigma = b + c;
+        const R tau = keel::hypot(sigma, tmp);
+        cs = keel::sqrt(R(0.5) * (R(1) + keel::abs(sigma) / tau));
+        sn = -(p / (tau * cs)) * ((sigma >= R(0)) ? R(1) : R(-1));
+        const R aa = a * cs + b * sn;
+        const R bb = -a * sn + b * cs;
+        const R cc = c * cs + d * sn;
+        const R dd = -c * sn + d * cs;
+        a = aa * cs + cc * sn;
+        b = bb * cs + dd * sn;
+        c = -aa * sn + cc * cs;
+        d = -bb * sn + dd * cs;
+        const R sab = R(0.5) * (a + d);
+        a = sab;
+        d = sab;
+        if (c != R(0)) {
+            if (b != R(0)) {
+                if ((b >= R(0)) == (c >= R(0))) {
+                    const R sab1 = keel::sqrt(keel::abs(b + c));
+                    const R sab2 = keel::sqrt(keel::abs(b - c));
+                    const R p1 = (sigma >= R(0)) ? (sab1 * sab2) : -(sab1 * sab2);
+                    const R cs1 = R(1) / keel::sqrt(R(2) * keel::abs(b + c) * sab2);
+                    (void)p1;
+                    (void)cs1;
+                }
+            } else {
+                b = -c;
+                c = R(0);
+                keel::swap(cs, sn);
+                sn = -sn;
+            }
+        }
+    }
+    rt1r = a;
+    rt2r = d;
+    if (c == R(0)) {
+        rt1i = R(0);
+        rt2i = R(0);
+    } else {
+        rt1i = keel::sqrt(keel::abs(b)) * keel::sqrt(keel::abs(c));
+        rt2i = -rt1i;
+    }
+}
+
+// Solves symmetric tridiagonal secular equation in f64:
+//   f(lam) = 1 + rho * sum_{k=0}^{K-1} z[k]^2 / (d[k] - lam) = 0
+// with strictly increasing d[0] < ... < d[K-1], z[k] > 0, rho > 0.
+// Outputs lambdas[j] (ascending) and exact pole shifts deltas[i + j * K] = d[i] - lambdas[j],
+// plus log-product Gu-Eisenstat z_hat[0..K-1] > 0.
+inline void solve_secular_trid_f64(usize K, f64 rho, const f64* d, const f64* z, f64* lambdas, f64* deltas,
+                                   f64* z_hat, Allocator* alloc) noexcept {
+    if (K == 0) return;
+    if (K == 1) {
+        const f64 shift = rho * z[0] * z[0];
+        lambdas[0] = d[0] + shift;
+        deltas[0] = -shift;
+        z_hat[0] = z[0];
+        return;
+    }
+
+    ArenaTemp scratch = get_scratch(alloc);
+    Array<f64> z2(K, 0.0, scratch.allocator());
+    f64 znorm2 = 0.0;
+    for (usize i = 0; i < K; ++i) {
+        z2[i] = z[i] * z[i];
+        znorm2 += z2[i];
+    }
+
+    constexpr f64 eps = Limits<f64>::kEpsilon;
+    for (usize j = 0; j < K; ++j) {
+        f64 orig = 0.0;
+        f64 lo = 0.0;
+        f64 hi = 0.0;
+        if (j + 1 < K) {
+            const f64 mid = 0.5 * (d[j] + d[j + 1]);
+            f64 f_mid = 1.0;
+            for (usize k = 0; k < K; ++k) f_mid += (rho * z2[k]) / (d[k] - mid);
+            if (f_mid <= 0.0) {
+                orig = d[j + 1];
+                lo = mid - orig;
+                hi = 0.0;
+            } else {
+                orig = d[j];
+                lo = 0.0;
+                hi = mid - orig;
+            }
+        } else {
+            orig = d[K - 1];
+            lo = 0.0;
+            hi = rho * znorm2 + 16.0 * eps * (keel::abs(orig) + rho * znorm2);
+        }
+
+        f64 tau = 0.5 * (lo + hi);
+        for (usize it = 0; it < 60; ++it) {
+            f64 psi = 0.0;
+            f64 phi = 0.0;
+            f64 dpsi = 0.0;
+            f64 dphi = 0.0;
+            for (usize k = 0; k <= j; ++k) {
+                const f64 dk = (d[k] - orig) - tau;
+                const f64 t = (rho * z2[k]) / dk;
+                psi += t;
+                dpsi += t / dk;
+            }
+            for (usize k = j + 1; k < K; ++k) {
+                const f64 dk = (d[k] - orig) - tau;
+                const f64 t = (rho * z2[k]) / dk;
+                phi += t;
+                dphi += t / dk;
+            }
+            const f64 f = 1.0 + psi + phi;
+            const f64 err_bnd = 4.0 * eps * (1.0 + keel::abs(psi) + keel::abs(phi));
+            if (keel::abs(f) <= err_bnd) break;
+
+            if (f < 0.0) {
+                if (tau > lo) lo = tau;
+            } else {
+                if (tau < hi) hi = tau;
+            }
+
+            f64 dtau = 0.0;
+            if (j + 1 < K) {
+                const f64 del_L = (d[j] - orig) - tau;     // < 0
+                const f64 del_R = (d[j + 1] - orig) - tau; // > 0
+                const f64 c0 = f - del_L * dpsi - del_R * dphi;
+                const f64 a_q = c0;
+                const f64 b_q = c0 * (del_L + del_R) - (psi * 0.0 + dpsi * (del_L * del_L) + dphi * (del_R * del_R));
+                (void)b_q;
+                // 2-pole model: c0 + C1 / (del_L - dtau) + C2 / (del_R - dtau) = 0 with C1 = dpsi * del_L^2, C2 = dphi * del_R^2
+                // Wait: d/dtau of 1/(del - dtau) = +1/(del - dtau)^2, wait at dtau=0 value is C1/del_L + C2/del_R!
+                // Here c0 = f - C1/del_L - C2/del_R = f - dpsi*del_L - dphi*del_R!
+                const f64 C1 = dpsi * (del_L * del_L);
+                const f64 C2 = dphi * (del_R * del_R);
+                const f64 aq = a_q;
+                const f64 bq = -aq * (del_L + del_R) - C1 - C2;
+                const f64 cq = f * del_L * del_R;
+                const f64 disc = linalg_detail::linalg_max(0.0, bq * bq - 4.0 * aq * cq);
+                const f64 sdisc = keel::sqrt(disc);
+                if (bq <= 0.0) {
+                    dtau = (bq - sdisc != 0.0) ? ((2.0 * cq) / (-bq + sdisc)) : (-f / (dpsi + dphi));
+                } else {
+                    dtau = (aq != 0.0) ? ((-bq - sdisc) / (2.0 * aq)) : (-f / (dpsi + dphi));
+                }
+            } else {
+                const f64 df = dpsi + dphi;
+                const f64 del_L = (d[K - 1] - orig) - tau; // < 0
+                const f64 C1 = df * (del_L * del_L);
+                const f64 c0 = f - C1 / del_L;
+                dtau = (c0 != 0.0) ? ((f * del_L) / c0) : (-f / df);
+            }
+
+            f64 tau_new = tau + dtau;
+            if (!(tau_new > lo && tau_new < hi)) {
+                tau_new = 0.5 * (lo + hi);
+            }
+            const f64 step = keel::abs(tau_new - tau);
+            tau = tau_new;
+            if (step <= 2.0 * eps * linalg_detail::linalg_max(keel::abs(tau), keel::abs(hi - lo))) break;
+        }
+
+        lambdas[j] = orig + tau;
+        for (usize i = 0; i < K; ++i) {
+            deltas[i + j * K] = (d[i] - orig) - tau;
+        }
+    }
+
+    // Gu-Eisenstat z_hat via log-sum-exp so no intermediate product can overflow/underflow
+    for (usize i = 0; i < K; ++i) {
+        f64 log_ratio = 0.0;
+        const f64 self_term = linalg_detail::linalg_max(0.0, -deltas[i + i * K] / rho);
+        if (self_term == 0.0) {
+            z_hat[i] = 0.0;
+            continue;
+        }
+        log_ratio += keel::log(self_term);
+        for (usize j = 0; j < K; ++j) {
+            if (j == i) continue;
+            const f64 num = -deltas[i + j * K];
+            const f64 den = d[j] - d[i];
+            const f64 ratio = num / den;
+            if (ratio <= 0.0) {
+                log_ratio = -1000.0;
+                break;
+            }
+            log_ratio += keel::log(ratio);
+        }
+        z_hat[i] = (log_ratio <= -1000.0) ? 0.0 : keel::exp(0.5 * log_ratio);
+    }
+}
+
+// Solves SVD secular equation in f64:
+//   f(sig) = 1 + sum_{k=0}^{K-1} z[k]^2 / (ds[k]^2 - sig^2) = 0
+// with 0 <= ds[0] < ds[1] < ... < ds[K-1], z[k] > 0.
+// Outputs sigmas[j] (ascending) and deltas[i + j * K] = ds[i] - sigmas[j], plus Gu-Eisenstat z_hat.
+inline void solve_secular_svd_f64(usize K, const f64* ds, const f64* z, f64* sigmas, f64* deltas, f64* z_hat,
+                                  Allocator* alloc) noexcept {
+    if (K == 0) return;
+    if (K == 1) {
+        const f64 sig = keel::hypot(ds[0], z[0]);
+        sigmas[0] = sig;
+        deltas[0] = ds[0] - sig;
+        z_hat[0] = z[0];
+        return;
+    }
+
+    ArenaTemp scratch = get_scratch(alloc);
+    Array<f64> z2(K, 0.0, scratch.allocator());
+    f64 znorm2 = 0.0;
+    for (usize i = 0; i < K; ++i) {
+        z2[i] = z[i] * z[i];
+        znorm2 += z2[i];
+    }
+    const f64 znorm = keel::sqrt(znorm2);
+    constexpr f64 eps = Limits<f64>::kEpsilon;
+
+    for (usize j = 0; j < K; ++j) {
+        f64 orig = 0.0;
+        f64 lo = 0.0;
+        f64 hi = 0.0;
+        if (j + 1 < K) {
+            const f64 mid = 0.5 * (ds[j] + ds[j + 1]);
+            f64 f_mid = 1.0;
+            for (usize k = 0; k < K; ++k) f_mid += z2[k] / ((ds[k] - mid) * (ds[k] + mid));
+            if (f_mid <= 0.0) {
+                orig = ds[j + 1];
+                lo = mid - orig;
+                hi = 0.0;
+            } else {
+                orig = ds[j];
+                lo = 0.0;
+                hi = mid - orig;
+            }
+        } else {
+            orig = ds[K - 1];
+            lo = 0.0;
+            hi = keel::hypot(orig, znorm) - orig + keel::abs(z[K - 1]) + 16.0 * eps * linalg_detail::linalg_max(1.0, orig);
+        }
+
+        f64 tau = 0.5 * (lo + hi);
+        for (usize it = 0; it < 60; ++it) {
+            const f64 sig_cur = orig + tau;
+            f64 psi = 0.0;
+            f64 phi = 0.0;
+            f64 dpsi_x = 0.0;
+            f64 dphi_x = 0.0;
+            for (usize k = 0; k <= j; ++k) {
+                const f64 dm = (ds[k] - orig) - tau;
+                const f64 dp = ds[k] + sig_cur;
+                const f64 den = dm * dp;
+                const f64 t = z2[k] / den;
+                psi += t;
+                dpsi_x += t / den;
+            }
+            for (usize k = j + 1; k < K; ++k) {
+                const f64 dm = (ds[k] - orig) - tau;
+                const f64 dp = ds[k] + sig_cur;
+                const f64 den = dm * dp;
+                const f64 t = z2[k] / den;
+                phi += t;
+                dphi_x += t / den;
+            }
+            const f64 f = 1.0 + psi + phi;
+            if (keel::abs(f) <= 4.0 * eps * (1.0 + keel::abs(psi) + keel::abs(phi))) break;
+
+            if (f < 0.0) {
+                if (tau > lo) lo = tau;
+            } else {
+                if (tau < hi) hi = tau;
+            }
+
+            f64 tau_new = 0.0;
+            if (j + 1 < K) {
+                const f64 del_L = -(((ds[j] - orig) - tau) * (ds[j] + sig_cur));
+                const f64 del_R = (((ds[j + 1] - orig) - tau) * (ds[j + 1] + sig_cur));
+                const f64 C1 = dpsi_x * (del_L * del_L);
+                const f64 C2 = dphi_x * (del_R * del_R);
+                const f64 c0 = f + C1 / del_L - C2 / del_R;
+                const f64 aq = c0;
+                const f64 bq = c0 * (del_R - del_L) + C1 + C2;
+                const f64 cq = f * del_L * del_R;
+                const f64 disc = linalg_detail::linalg_max(0.0, bq * bq + 4.0 * aq * cq);
+                const f64 sdisc = keel::sqrt(disc);
+                f64 dx = 0.0;
+                if (bq >= 0.0) {
+                    dx = (bq + sdisc != 0.0) ? ((-2.0 * cq) / (bq + sdisc)) : 0.0;
+                } else {
+                    dx = (aq != 0.0) ? ((bq - sdisc) / (2.0 * aq)) : 0.0;
+                }
+                const f64 s2_new = sig_cur * sig_cur + dx;
+                if (s2_new > 0.0) {
+                    tau_new = tau + dx / (sig_cur + keel::sqrt(s2_new));
+                } else {
+                    const f64 df = (dpsi_x + dphi_x) * (2.0 * sig_cur);
+                    tau_new = tau - f / df;
+                }
+            } else {
+                const f64 del_L = -(((ds[K - 1] - orig) - tau) * (ds[K - 1] + sig_cur));
+                const f64 d_all_x = dpsi_x + dphi_x;
+                const f64 C1 = d_all_x * (del_L * del_L);
+                const f64 c0 = f + C1 / del_L;
+                const f64 dx = (c0 > 0.0) ? ((-f * del_L) / c0) : 0.0;
+                const f64 s2_new = sig_cur * sig_cur + dx;
+                if (c0 > 0.0 && s2_new > 0.0) {
+                    tau_new = tau + dx / (sig_cur + keel::sqrt(s2_new));
+                } else {
+                    const f64 df = d_all_x * (2.0 * sig_cur);
+                    tau_new = tau - f / df;
+                }
+            }
+
+            if (!(tau_new > lo && tau_new < hi)) {
+                tau_new = 0.5 * (lo + hi);
+            }
+            const f64 step = keel::abs(tau_new - tau);
+            tau = tau_new;
+            if (step <= 2.0 * eps * linalg_detail::linalg_max(keel::abs(tau), keel::abs(hi - lo))) break;
+        }
+
+        sigmas[j] = orig + tau;
+        for (usize i = 0; i < K; ++i) {
+            deltas[i + j * K] = (ds[i] - orig) - tau;
+        }
+    }
+
+    for (usize i = 0; i < K; ++i) {
+        const f64 self_term = (-deltas[i + i * K]) * (ds[i] + sigmas[i]);
+        if (self_term <= 0.0) {
+            z_hat[i] = 0.0;
+            continue;
+        }
+        f64 log_ratio = keel::log(self_term);
+        for (usize j = 0; j < K; ++j) {
+            if (j == i) continue;
+            const f64 num = (-deltas[i + j * K]) * (ds[i] + sigmas[j]);
+            const f64 den = (ds[j] - ds[i]) * (ds[j] + ds[i]);
+            const f64 ratio = num / den;
+            if (ratio <= 0.0) {
+                log_ratio = -1000.0;
+                break;
+            }
+            log_ratio += keel::log(ratio);
+        }
+        z_hat[i] = (log_ratio <= -1000.0) ? 0.0 : keel::exp(0.5 * log_ratio);
+    }
+}
+
+} // namespace keel::linalg::eig_detail

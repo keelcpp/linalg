@@ -6,84 +6,95 @@
 namespace keel::linalg {
 
 // ============================================================================
-// Balancing, Eigenvalue Problems, Hessenberg, Schur, and Generalized Schur (QZ)
+// Balancing, Symmetric/Hermitian & General Eigenvalue Problems,
+// Hessenberg, Schur, and Generalized Schur (QZ) across f32/f64/c32/c64
 // ============================================================================
 
-/// Parlett-Reinsch diagonal-similarity balancing (EISPACK balanc) for n x n matrix `B` in place (f64).
-///   permute : if true, isolates rows/columns first and writes 0-based swap history to `perm` (length n, optional)
-///   scale   : length-n output diagonal scaling factors
-///   low_out, high_out : optional 0-based active submatrix bounds [low, high]
-void balance_matrix(f64* B, usize n, bool permute, f64* scale, usize* perm = nullptr, usize* low_out = nullptr,
-                    usize* high_out = nullptr) noexcept;
+#define KEEL_LINALG_DECLARE_EIGEN_COMMON_API(T, R)                                                                     \
+    void balance_matrix(T* B, usize n, bool permute, R* scale, usize* perm = nullptr, usize* low_out = nullptr,        \
+                        usize* high_out = nullptr) noexcept;                                                           \
+                                                                                                                       \
+    void tridiag_factor(MatrixUplo uplo, usize n, T* A, usize lda, R* d, R* e, T* tau,                                 \
+                        Allocator* alloc = nullptr) noexcept;                                                          \
+    [[nodiscard]] bool eig_herm(EigJob job, MatrixUplo uplo, usize n, T* A, usize lda, R* D,                           \
+                                Allocator* alloc = nullptr) noexcept;                                                  \
+    void eig_herm(const T* A, usize n, T* V, R* D, Allocator* alloc = nullptr) noexcept;                               \
+    [[nodiscard]] bool eig_herm_select(EigJob job, EigRange range, MatrixUplo uplo, usize n, const T* A, usize lda,    \
+                                       R vl, R vu, usize il, usize iu, R abstol, usize* m_out, R* D, T* V, usize ldv,  \
+                                       Allocator* alloc = nullptr) noexcept;                                           \
+    [[nodiscard]] bool eig_herm_generalized(GenEigType itype, EigJob job, MatrixUplo uplo, usize n, T* A, usize lda,   \
+                                            T* B, usize ldb, R* D, Allocator* alloc = nullptr) noexcept;               \
+                                                                                                                       \
+    void hess_factor(usize n, usize ilo, usize ihi, T* A, usize lda, T* tau, Allocator* alloc = nullptr) noexcept;     \
+    void hess_generate(usize n, usize ilo, usize ihi, T* A, usize lda, const T* tau,                                   \
+                       Allocator* alloc = nullptr) noexcept;                                                           \
+    void hess_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize ilo, usize ihi, const T* A,     \
+                       usize lda, const T* tau, T* C, usize ldc, Allocator* alloc = nullptr) noexcept;                 \
+    void hess_reduce(T* H, usize n, T* P, Allocator* alloc = nullptr) noexcept;
 
-/// Parlett-Reinsch diagonal-similarity balancing for n x n matrix `B` in place (c64).
-void balance_matrix(c64* B, usize n, bool permute, f64* scale, usize* perm = nullptr, usize* low_out = nullptr,
-                    usize* high_out = nullptr) noexcept;
+KEEL_LINALG_DECLARE_EIGEN_COMMON_API(f32, f32)
+KEEL_LINALG_DECLARE_EIGEN_COMMON_API(f64, f64)
+KEEL_LINALG_DECLARE_EIGEN_COMMON_API(c32, f32)
+KEEL_LINALG_DECLARE_EIGEN_COMMON_API(c64, f64)
 
-/// Symmetric eigendecomposition A = V * diag(D) * V^T (f64, column-major n x n).
-/// Uses classical Jacobi for n <= 16 and Householder tridiagonalization + implicit QL for n > 16.
-/// Eigenvalues in `D[0..n-1]` are sorted in ascending order; columns of `V` are orthonormal.
-void eig_sym(const f64* A, usize n, f64* V, f64* D, Allocator* alloc = nullptr) noexcept;
+#undef KEEL_LINALG_DECLARE_EIGEN_COMMON_API
 
-/// Symmetric generalized eigendecomposition A * V = B * V * diag(D) via Cholesky reduction (f64).
-/// Succeeds when B is SPD (standard reduction, B-orthonormal V) or when A is SPD and B is
-/// singular/indefinite (reciprocal reduction, max-entry normalized V, Inf for zero eigenvalues of B).
-/// Returns true if handled via symmetric Cholesky reduction, false if neither A nor B is SPD
-/// (caller should fall back to general `qz_factor`).
-[[nodiscard]] bool eig_sym_generalized(const f64* A, const f64* B, usize n, f64* V, f64* D,
-                                       Allocator* alloc = nullptr) noexcept;
+#define KEEL_LINALG_DECLARE_EIGEN_REAL_API(R, C)                                                                       \
+    [[nodiscard]] bool tridiag_eig(EigJob job, usize n, R* d, R* e, R* Z, usize ldz,                                   \
+                                   Allocator* alloc = nullptr) noexcept;                                               \
+    [[nodiscard]] bool eig_sym(EigJob job, MatrixUplo uplo, usize n, R* A, usize lda, R* D,                            \
+                               Allocator* alloc = nullptr) noexcept;                                                   \
+    void eig_sym(const R* A, usize n, R* V, R* D, Allocator* alloc = nullptr) noexcept;                                \
+    [[nodiscard]] bool eig_sym_select(EigJob job, EigRange range, MatrixUplo uplo, usize n, const R* A, usize lda,     \
+                                      R vl, R vu, usize il, usize iu, R abstol, usize* m_out, R* D, R* V, usize ldv,   \
+                                      Allocator* alloc = nullptr) noexcept;                                            \
+    [[nodiscard]] bool eig_sym_generalized(const R* A, const R* B, usize n, R* V, R* D,                                \
+                                           Allocator* alloc = nullptr) noexcept;                                       \
+    [[nodiscard]] bool eigs_sym_generalized_smallest_abs(const R* A, const R* B, usize n, usize k, R* V, R* D,         \
+                                                         Allocator* alloc = nullptr) noexcept;                         \
+                                                                                                                       \
+    void schur_real(const R* A, usize n, R* U, R* T, Allocator* alloc = nullptr) noexcept;                             \
+    [[nodiscard]] bool schur_real(EigJob job, usize n, R* T, usize ldt, R* U, usize ldu, C* evals = nullptr,           \
+                                  Allocator* alloc = nullptr) noexcept;                                                \
+    void ordschur_real(R* U, R* T, usize n, const u8* select, Allocator* alloc = nullptr) noexcept;                    \
+    void schur_eigenvectors_real(const R* U, const R* T, usize n, C* VL, C* VR, C* evals,                              \
+                                 Allocator* alloc = nullptr) noexcept;                                                 \
+    void rsf2csf(const R* UR, const R* TR, usize n, C* UC, C* TC) noexcept;                                            \
+    [[nodiscard]] bool cdf2rdf(const C* V, const C* D, usize n, R* VR, R* DR) noexcept;                                \
+    [[nodiscard]] bool eig_general(const R* A, usize n, C* evals, C* VL = nullptr, C* VR = nullptr,                    \
+                                   Allocator* alloc = nullptr) noexcept;                                               \
+                                                                                                                       \
+    [[nodiscard]] bool qz_real(const R* A, const R* B, usize n, R* AA, R* BB, R* Q, R* Z,                              \
+                               Allocator* alloc = nullptr) noexcept;                                                   \
+    void ordqz_real(R* AA, R* BB, R* Q, R* Z, usize n, const u8* select, Allocator* alloc = nullptr) noexcept;         \
+    void qz_real_eigenvectors(const R* AA, const R* BB, const R* Z, usize n, C* V, C* evals,                           \
+                              Allocator* alloc = nullptr) noexcept;
 
-/// Compute the `k` smallest-magnitude generalized eigenpairs of symmetric `(A, B)` with SPD `A`
-/// via skyline Cholesky + reorthogonalized Lanczos on H = R_A^{-T} B R_A^{-1}.
-///   V : n x k column-major eigenvectors
-///   D : length k eigenvalues sorted in ascending algebraic order
-/// Returns true on success, false if `A` is not SPD or the Krylov subspace has dimension < k.
-[[nodiscard]] bool eigs_sym_generalized_smallest_abs(const f64* A, const f64* B, usize n, usize k, f64* V, f64* D,
-                                                     Allocator* alloc = nullptr) noexcept;
+KEEL_LINALG_DECLARE_EIGEN_REAL_API(f32, c32)
+KEEL_LINALG_DECLARE_EIGEN_REAL_API(f64, c64)
 
-/// In-place upper-Hessenberg reduction H_out = P^T * H_in * P via Householder reflectors (f64).
-/// `H` is overwritten with the upper Hessenberg matrix; `P` (n x n) receives the orthogonal transform.
-void hess_reduce(f64* H, usize n, f64* P, Allocator* alloc = nullptr) noexcept;
+#undef KEEL_LINALG_DECLARE_EIGEN_REAL_API
 
-/// In-place upper-Hessenberg reduction H_out = P^H * H_in * P via Householder reflectors (c64).
-void hess_reduce(c64* H, usize n, c64* P, Allocator* alloc = nullptr) noexcept;
+#define KEEL_LINALG_DECLARE_EIGEN_COMPLEX_API(C)                                                                       \
+    [[nodiscard]] bool schur_complex(const C* A, usize n, C* U, C* T, Allocator* alloc = nullptr) noexcept;            \
+    [[nodiscard]] bool schur_complex(EigJob job, usize n, C* T, usize ldt, C* U, usize ldu, C* evals = nullptr,        \
+                                     Allocator* alloc = nullptr) noexcept;                                             \
+    void ordschur_complex(C* U, C* T, usize n, const u8* select, Allocator* alloc = nullptr) noexcept;                 \
+    void schur_eigenvectors(const C* U, const C* T, usize n, C* V, C* evals, Allocator* alloc = nullptr) noexcept;     \
+    void schur_eigenvectors(const C* U, const C* T, usize n, C* VL, C* VR, C* evals,                                   \
+                            Allocator* alloc = nullptr) noexcept;                                                      \
+    [[nodiscard]] bool eig_general(const C* A, usize n, C* evals, C* VL = nullptr, C* VR = nullptr,                    \
+                                   Allocator* alloc = nullptr) noexcept;                                               \
+                                                                                                                       \
+    [[nodiscard]] bool qz_factor(const C* A, const C* B, usize n, C* AA, C* BB, C* Q, C* Z,                            \
+                                 Allocator* alloc = nullptr) noexcept;                                                 \
+    void ordqz_complex(C* AA, C* BB, C* Q, C* Z, usize n, const u8* select, Allocator* alloc = nullptr) noexcept;      \
+    void qz_eigenvectors(const C* AA, const C* BB, const C* Z, usize n, C* V, C* evals,                                \
+                         Allocator* alloc = nullptr) noexcept;
 
-/// Real quasi-upper-triangular Schur decomposition A = U * T * U^T (f64).
-/// Uses Hessenberg reduction + Francis double-shift implicit QR + LAPACK dlanv2 2x2 standardization.
-void schur_real(const f64* A, usize n, f64* U, f64* T, Allocator* alloc = nullptr) noexcept;
+KEEL_LINALG_DECLARE_EIGEN_COMPLEX_API(c32)
+KEEL_LINALG_DECLARE_EIGEN_COMPLEX_API(c64)
 
-/// Complex upper-triangular Schur decomposition A = U * T * U^H (c64).
-/// Uses Hessenberg reduction + Wilkinson-shifted complex QR.
-/// Returns false if QR iteration fails to converge.
-[[nodiscard]] bool schur_complex(const c64* A, usize n, c64* U, c64* T, Allocator* alloc = nullptr) noexcept;
-
-/// Compute unit-norm right eigenvectors `V` (n x n) and eigenvalues `evals` (length n) from a
-/// complex upper-triangular Schur decomposition A = U * T * U^H via triangular back-substitution.
-void schur_eigenvectors(const c64* U, const c64* T, usize n, c64* V, c64* evals, Allocator* alloc = nullptr) noexcept;
-
-/// Reorder a complex Schur decomposition A = U * T * U^H in place so eigenvalues with `select[i] != 0`
-/// are moved to the top-left diagonal block.
-void ordschur_complex(c64* U, c64* T, usize n, const u8* select, Allocator* alloc = nullptr) noexcept;
-
-/// Convert a real quasi-upper-triangular Schur form (UR, TR) to complex upper-triangular form (UC, TC).
-void rsf2csf(const f64* UR, const f64* TR, usize n, c64* UC, c64* TC) noexcept;
-
-/// Convert a complex diagonalized pair (V, D) with adjacent conjugate pairs into real block-diagonal
-/// form (VR, DR). Returns false if a complex eigenvalue is dangling or lacks its conjugate partner.
-[[nodiscard]] bool cdf2rdf(const c64* V, const c64* D, usize n, f64* VR, f64* DR) noexcept;
-
-/// Complex generalized Schur (QZ) decomposition of square pencil (A, B):
-///   Q * A * Z = AA,  Q * B * Z = BB   (AA, BB upper triangular; Q, Z unitary).
-/// Returns false if QZ iteration fails to converge.
-[[nodiscard]] bool qz_factor(const c64* A, const c64* B, usize n, c64* AA, c64* BB, c64* Q, c64* Z) noexcept;
-
-/// Reorder a complex generalized Schur pencil (AA, BB, Q, Z) in place so entries with `select[i] != 0`
-/// appear in the top-left block.
-void ordqz_complex(c64* AA, c64* BB, c64* Q, c64* Z, usize n, const u8* select, Allocator* alloc = nullptr) noexcept;
-
-/// Compute unit-norm right generalized eigenvectors `V` (n x n) and eigenvalues `evals` (length n)
-/// from an upper-triangular complex QZ decomposition (AA, BB, Z).
-void qz_eigenvectors(const c64* AA, const c64* BB, const c64* Z, usize n, c64* V, c64* evals,
-                     Allocator* alloc = nullptr) noexcept;
+#undef KEEL_LINALG_DECLARE_EIGEN_COMPLEX_API
 
 } // namespace keel::linalg

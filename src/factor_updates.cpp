@@ -103,31 +103,32 @@ void balance_permute(T* B, usize n, usize& low, usize& high, usize* perm) noexce
 }
 
 template <typename T>
-void balance_scale(T* B, usize n, f64* d, usize low, usize high) noexcept {
-    constexpr f64 kRadix = 2.0;
-    constexpr f64 kSqrdx = kRadix * kRadix;
-    constexpr f64 kThreshold = 0.95;
+void balance_scale(T* B, usize n, RealOf<T>* d, usize low, usize high) noexcept {
+    using R = RealOf<T>;
+    constexpr R kRadix = R(2);
+    constexpr R kSqrdx = kRadix * kRadix;
+    constexpr R kThreshold = R(0.95);
 
-    for (usize i = 0; i < n; ++i) d[i] = 1.0;
+    for (usize i = 0; i < n; ++i) d[i] = R(1);
     if (n <= 1 || low >= high) return;
 
     bool done = false;
     while (!done) {
         done = true;
         for (usize i = low; i <= high; ++i) {
-            f64 r = 0.0;
-            f64 c = 0.0;
+            R r = R(0);
+            R c = R(0);
             for (usize j = low; j <= high; ++j) {
                 if (j == i) continue;
                 r += keel::abs(B[i + j * n]);
                 c += keel::abs(B[j + i * n]);
             }
             if (!keel::is_finite(r) || !keel::is_finite(c)) return;
-            if (r == 0.0 || c == 0.0) continue;
+            if (r == R(0) || c == R(0)) continue;
 
-            f64 g = r / kRadix;
-            f64 f = 1.0;
-            const f64 s = c + r;
+            R g = r / kRadix;
+            R f = R(1);
+            const R s = c + r;
             while (c < g) {
                 f *= kRadix;
                 c *= kSqrdx;
@@ -148,7 +149,7 @@ void balance_scale(T* B, usize n, f64* d, usize low, usize high) noexcept {
 }
 
 template <typename T>
-void balance_matrix_impl(T* B, usize n, bool permute, f64* scale, usize* perm, usize* low_out,
+void balance_matrix_impl(T* B, usize n, bool permute, RealOf<T>* scale, usize* perm, usize* low_out,
                          usize* high_out) noexcept {
     usize low = 0;
     usize high = (n > 0) ? (n - 1) : 0;
@@ -466,7 +467,15 @@ KEEL_LINALG_DEFINE_UPDATES(c64)
 // Parlett-Reinsch Matrix Balancing
 // ============================================================================
 
+void balance_matrix(f32* B, usize n, bool permute, f32* scale, usize* perm, usize* low_out, usize* high_out) noexcept {
+    balance_matrix_impl(B, n, permute, scale, perm, low_out, high_out);
+}
+
 void balance_matrix(f64* B, usize n, bool permute, f64* scale, usize* perm, usize* low_out, usize* high_out) noexcept {
+    balance_matrix_impl(B, n, permute, scale, perm, low_out, high_out);
+}
+
+void balance_matrix(c32* B, usize n, bool permute, f32* scale, usize* perm, usize* low_out, usize* high_out) noexcept {
     balance_matrix_impl(B, n, permute, scale, perm, low_out, high_out);
 }
 

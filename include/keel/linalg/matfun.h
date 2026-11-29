@@ -7,37 +7,23 @@
 namespace keel::linalg {
 
 // ============================================================================
-// Matrix Functions and Sylvester Equation (Column-Major)
+// Matrix Functions and Sylvester Equation (Column-Major) across f32/f64/c32/c64
 // ============================================================================
 
-/// Matrix exponential exp(A) for n x n matrix via scaling-and-squaring Pade(6) (f64).
-/// Returns false if the Pade denominator matrix is singular.
-[[nodiscard]] bool expm(const f64* A, usize n, f64* X, Allocator* alloc = nullptr) noexcept;
+#define KEEL_LINALG_DECLARE_MATFUN_API(T, R, C)                                                                        \
+    [[nodiscard]] bool expm(const T* A, usize n, T* X, Allocator* alloc = nullptr) noexcept;                           \
+    [[nodiscard]] bool sqrtm(const T* A, usize n, T* X, Allocator* alloc = nullptr) noexcept;                          \
+    [[nodiscard]] bool logm(const T* A, usize n, T* X, Allocator* alloc = nullptr) noexcept;                           \
+    [[nodiscard]] bool funm(const T* A, usize n, FunctionRef<C(C)> f, T* X, Allocator* alloc = nullptr) noexcept;      \
+    [[nodiscard]] bool sylvester(const T* A, usize m, const T* B, usize n, const T* C_mat, T* X,                       \
+                                 Allocator* alloc = nullptr) noexcept;                                                 \
+    [[nodiscard]] bool expmv(R t, const T* A, usize n, const T* v, T* out, Allocator* alloc = nullptr) noexcept;
 
-/// Matrix exponential exp(A) for n x n matrix via scaling-and-squaring Pade(6) (c64).
-[[nodiscard]] bool expm(const c64* A, usize n, c64* X, Allocator* alloc = nullptr) noexcept;
+KEEL_LINALG_DECLARE_MATFUN_API(f32, f32, c32)
+KEEL_LINALG_DECLARE_MATFUN_API(f64, f64, c64)
+KEEL_LINALG_DECLARE_MATFUN_API(c32, f32, c32)
+KEEL_LINALG_DECLARE_MATFUN_API(c64, f64, c64)
 
-/// Principal matrix square root sqrt(A) for n x n matrix via complex Schur + Bjorck-Hammarling (c64).
-/// Returns false if the underlying Schur decomposition fails to converge.
-[[nodiscard]] bool sqrtm(const c64* A, usize n, c64* X, Allocator* alloc = nullptr) noexcept;
-
-/// Principal matrix logarithm log(A) for n x n matrix via complex Schur + inverse scaling-and-squaring (c64).
-/// Returns false if the underlying Schur decomposition fails to converge.
-[[nodiscard]] bool logm(const c64* A, usize n, c64* X, Allocator* alloc = nullptr) noexcept;
-
-/// General matrix function f(A) for n x n matrix via complex Schur + Parlett recurrence (c64).
-/// Returns false if the underlying Schur decomposition fails to converge.
-[[nodiscard]] bool funm(const c64* A, usize n, FunctionRef<c64(c64)> f, c64* X, Allocator* alloc = nullptr) noexcept;
-
-/// Solve the Sylvester equation A * X + X * B = C via Bartels-Stewart (complex Schur) (c64).
-///   A : m x m, B : n x n, C : m x n, X : m x n (column-major).
-/// Returns false if Schur decomposition fails to converge.
-[[nodiscard]] bool sylvester(const c64* A, usize m, const c64* B, usize n, const c64* C, c64* X,
-                             Allocator* alloc = nullptr) noexcept;
-
-/// Action of the matrix exponential exp(t * A) * v via Arnoldi Krylov projection (f64).
-///   A : n x n, v : length n, out : length n.
-/// Returns false if the projected Pade solve fails.
-[[nodiscard]] bool expmv(f64 t, const f64* A, usize n, const f64* v, f64* out, Allocator* alloc = nullptr) noexcept;
+#undef KEEL_LINALG_DECLARE_MATFUN_API
 
 } // namespace keel::linalg

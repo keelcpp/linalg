@@ -541,6 +541,58 @@ def main():
         ref_Qdr, ref_Rdr = sla.qr_delete(*sla.qr(up_A), 3, which="row")
         assert_close("scipy:qr_delete_row_c64", up_Qdr @ up_Rdr, ref_Qdr @ ref_Rdr, 1e-11, results)
 
+        # 2d. Stage 7: 4-type SVD, Eigh, Generalized Type 2/3, AED Real Schur, Real/Complex QZ, Sylvester, Sqrtm, Logm
+        s7_svd_A = load_mat_c64(os.path.join(tmp, "s7_svd_A.bin"), 68, 40)
+        s7_svd_U = load_mat_c64(os.path.join(tmp, "s7_svd_U.bin"), 68, 40)
+        s7_svd_S = load_vec_f64(os.path.join(tmp, "s7_svd_S.bin"))
+        s7_svd_V = load_mat_c64(os.path.join(tmp, "s7_svd_V.bin"), 40, 40)
+        assert_close("scipy:svd_c64_68x40_S", s7_svd_S, sla.svdvals(s7_svd_A), 1e-11, results)
+        assert_close("scipy:svd_c64_68x40_recon", s7_svd_U @ np.diag(s7_svd_S) @ s7_svd_V.conj().T, s7_svd_A, 1e-11, results)
+
+        s7_eigh_A = load_mat_c64(os.path.join(tmp, "s7_eigh_A.bin"), 72, 72)
+        s7_eigh_D = load_vec_f64(os.path.join(tmp, "s7_eigh_D.bin"))
+        assert_close("scipy:eig_herm_c64_72", s7_eigh_D, sla.eigvalsh(s7_eigh_A), 1e-11, results)
+
+        s7_gA = load_mat_c64(os.path.join(tmp, "s7_geigh_A.bin"), 40, 40)
+        s7_gB = load_mat_c64(os.path.join(tmp, "s7_geigh_B.bin"), 40, 40)
+        assert_close("scipy:eig_herm_gen_type2_c64", load_vec_f64(os.path.join(tmp, "s7_geigh_D2.bin")),
+                     sla.eigh(s7_gA, s7_gB, eigvals_only=True, type=2), 1e-10, results)
+        assert_close("scipy:eig_herm_gen_type3_c64", load_vec_f64(os.path.join(tmp, "s7_geigh_D3.bin")),
+                     sla.eigh(s7_gA, s7_gB, eigvals_only=True, type=3), 1e-10, results)
+
+        s7_sA96 = load_mat_f64(os.path.join(tmp, "s7_schur_A96.bin"), 96, 96)
+        s7_sU96 = load_mat_f64(os.path.join(tmp, "s7_schur_U96.bin"), 96, 96)
+        s7_sT96 = load_mat_f64(os.path.join(tmp, "s7_schur_T96.bin"), 96, 96)
+        assert_close("scipy:schur_real_96_recon", s7_sU96 @ s7_sT96 @ s7_sU96.T, s7_sA96, 1e-10, results)
+        assert_close("scipy:schur_real_96_eigs", sort_complex(load_vec_c64(os.path.join(tmp, "s7_schur_evals96.bin"))),
+                     sort_complex(sla.eigvals(s7_sA96)), 1e-10, results)
+
+        s7_qA = load_mat_f64(os.path.join(tmp, "s7_qz_A.bin"), 16, 16)
+        s7_qB = load_mat_f64(os.path.join(tmp, "s7_qz_B.bin"), 16, 16)
+        s7_qAA = load_mat_f64(os.path.join(tmp, "s7_qz_AA.bin"), 16, 16)
+        s7_qBB = load_mat_f64(os.path.join(tmp, "s7_qz_BB.bin"), 16, 16)
+        s7_qQ = load_mat_f64(os.path.join(tmp, "s7_qz_Q.bin"), 16, 16)
+        s7_qZ = load_mat_f64(os.path.join(tmp, "s7_qz_Z.bin"), 16, 16)
+        assert_close("scipy:qz_real_ord_reconA", s7_qQ @ s7_qA @ s7_qZ, s7_qAA, 1e-10, results)
+        assert_close("scipy:qz_real_ord_reconB", s7_qQ @ s7_qB @ s7_qZ, s7_qBB, 1e-10, results)
+
+        s7_qcA = load_mat_c64(os.path.join(tmp, "s7_qz_cA.bin"), 80, 80)
+        s7_qcB = load_mat_c64(os.path.join(tmp, "s7_qz_cB.bin"), 80, 80)
+        assert_close("scipy:qz_c64_80_eigs", sort_complex(load_vec_c64(os.path.join(tmp, "s7_qz_ceigs.bin"))),
+                     sort_complex(sla.eigvals(s7_qcA, s7_qcB)), 1e-10, results)
+
+        s7_syA = load_mat_f64(os.path.join(tmp, "s7_sylv_A.bin"), 18, 18)
+        s7_syB = load_mat_f64(os.path.join(tmp, "s7_sylv_B.bin"), 14, 14)
+        s7_syC = load_mat_f64(os.path.join(tmp, "s7_sylv_C.bin"), 18, 14)
+        s7_syX = load_mat_f64(os.path.join(tmp, "s7_sylv_X.bin"), 18, 14)
+        assert_close("scipy:sylvester_f64_18x14", s7_syX, sla.solve_sylvester(s7_syA, s7_syB, s7_syC), 1e-10, results)
+
+        s7_mfA = load_mat_f64(os.path.join(tmp, "s7_mf_A.bin"), 12, 12)
+        assert_close("scipy:sqrtm_f64_12", load_mat_f64(os.path.join(tmp, "s7_mf_sqrtm.bin"), 12, 12),
+                     sla.sqrtm(s7_mfA), 1e-10, results)
+        assert_close("scipy:logm_f64_12", load_mat_f64(os.path.join(tmp, "s7_mf_logm.bin"), 12, 12),
+                     sla.logm(s7_mfA), 1e-10, results)
+
         # 3. Cholesky, SVD, Symmetric & Generalized Eigensolvers
         cA = load_mat_f64(os.path.join(tmp, "chol_A.bin"), 90, 90)
         cR = load_mat_f64(os.path.join(tmp, "chol_R.bin"), 90, 90)

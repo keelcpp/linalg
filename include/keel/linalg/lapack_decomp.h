@@ -58,8 +58,19 @@ namespace keel::linalg {
                                  usize* rank_out = nullptr, R* singular_values = nullptr,                              \
                                  Allocator* alloc = nullptr) noexcept;                                                 \
                                                                                                                        \
+    void bidiag_factor(usize m, usize n, T* A, usize lda, R* d, R* e, T* tauq, T* taup,                                \
+                       Allocator* alloc = nullptr) noexcept;                                                           \
+    [[nodiscard]] bool svd(SvdJob job, usize m, usize n, T* A, usize lda, R* S, T* U, usize ldu, T* V, usize ldv,      \
+                           Allocator* alloc = nullptr) noexcept;                                                       \
+    [[nodiscard]] bool svd(SvdJob job, const T* A, usize m, usize n, T* U, R* S, T* V,                                 \
+                           Allocator* alloc = nullptr) noexcept;                                                       \
     void svd_jacobi_inplace(T* A, usize m, usize n, T* V, R* S, Allocator* alloc = nullptr) noexcept;                  \
     void svd_full(const T* A, usize m, usize n, T* U, R* S, T* V, Allocator* alloc = nullptr) noexcept;                \
+                                                                                                                       \
+    void gsvd_values(const T* A, usize m, const T* B, usize p, usize n, R* sigmas,                                     \
+                     Allocator* alloc = nullptr) noexcept;                                                             \
+    void gsvd_full(const T* A, usize m, const T* B, usize p, usize n, T* U, T* V, T* X, R* C, R* S,                    \
+                   Allocator* alloc = nullptr) noexcept;                                                               \
                                                                                                                        \
     void qr_update(T* Q, T* R_mat, usize m, usize n, const T* u, const T* v, Allocator* alloc = nullptr) noexcept;     \
     void qr_insert_col(const T* Q_in, const T* R_in, usize m, usize n, usize col, const T* x, T* Q_out, T* R_out,      \
@@ -86,26 +97,10 @@ KEEL_LINALG_DECLARE_DECOMP_API(c64, f64)
 ///   d        : length m
 ///   x        : length n (output)
 ///   residual : optional length m output receiving d - C * x
-NnlsStats lsqnonneg(const f64* C, usize m, usize n, const f64* d, f64* x, f64* residual = nullptr,
+NnlsStats lsqnonneg(const f32* C, usize m, usize n, const f32* d, f32* x, f32* residual = nullptr,
                     Allocator* alloc = nullptr) noexcept;
 
-/// Generalized singular values of (A, B) where A is m x n, B is p x n (m + p >= n) (f64).
-/// Writes min(m, n) values sorted ascending into `sigmas` (Inf where s_i == 0).
-void gsvd_values(const f64* A, usize m, const f64* B, usize p, usize n, f64* sigmas,
-                 Allocator* alloc = nullptr) noexcept;
-
-/// Generalized singular values of (A, B) (c64).
-void gsvd_values(const c64* A, usize m, const c64* B, usize p, usize n, f64* sigmas,
-                 Allocator* alloc = nullptr) noexcept;
-
-/// Generalized SVD of (A, B) where A is m x n, B is p x n (m + p >= n) (f64):
-///   A = U * C * X^T,  B = V * S * X^T
-///   U : m x m, V : p x n, X : n x n, C : m x n (diagonal), S : p x n (diagonal).
-void gsvd_full(const f64* A, usize m, const f64* B, usize p, usize n, f64* U, f64* V, f64* X, f64* C, f64* S,
-               Allocator* alloc = nullptr) noexcept;
-
-/// Generalized SVD of (A, B) (c64): A = U * C * X^H, B = V * S * X^H.
-void gsvd_full(const c64* A, usize m, const c64* B, usize p, usize n, c64* U, c64* V, c64* X, f64* C, f64* S,
-               Allocator* alloc = nullptr) noexcept;
+NnlsStats lsqnonneg(const f64* C, usize m, usize n, const f64* d, f64* x, f64* residual = nullptr,
+                    Allocator* alloc = nullptr) noexcept;
 
 } // namespace keel::linalg

@@ -89,7 +89,8 @@ usize rref_impl(T* B, usize m, usize n, RealOf<T> tol_in, usize* pivot_cols) noe
 }
 
 template <typename T>
-void gsvd_values_impl(const T* A, usize m, const T* B, usize p, usize n, f64* sigmas, Allocator* alloc) noexcept {
+void gsvd_values_impl(const T* A, usize m, const T* B, usize p, usize n, RealOf<T>* sigmas, Allocator* alloc) noexcept {
+    using R = RealOf<T>;
     if (m == 0 || n == 0 || p == 0) return;
 
     ArenaTemp scratch = get_scratch(alloc);
@@ -100,9 +101,11 @@ void gsvd_values_impl(const T* A, usize m, const T* B, usize p, usize n, f64* si
         keel::mem_copy(K.data() + m + j * mp, B + j * p, p * sizeof(T));
     }
 
-    Array<T> Qk(mp * mp, T(0), scratch.allocator());
-    Array<T> Rk(mp * n, T(0), scratch.allocator());
-    qr_householder(K.data(), mp, n, Qk.data(), Rk.data(), scratch.allocator());
+    Array<T> tau(n < mp ? n : mp, T(0), scratch.allocator());
+    qr_factor(mp, n, K.data(), mp, tau.data(), scratch.allocator());
+    Array<T> Qk(mp * n, T(0), scratch.allocator());
+    keel::mem_copy(Qk.data(), K.data(), mp * n * sizeof(T));
+    qr_generate(mp, n, (n < mp ? n : mp), Qk.data(), mp, tau.data(), scratch.allocator());
 
     Array<T> Q1(m * n, T(0), scratch.allocator());
     for (usize j = 0; j < n; ++j) {
@@ -110,20 +113,19 @@ void gsvd_values_impl(const T* A, usize m, const T* B, usize p, usize n, f64* si
     }
 
     const usize num_vals = linalg_detail::linalg_min(m, n);
-    Array<T> U_tmp(m * m, T(0), scratch.allocator());
-    Array<T> V_tmp(n * n, T(0), scratch.allocator());
-    Array<f64> c_vals(num_vals, 0.0, scratch.allocator());
-    svd_full(Q1.data(), m, n, U_tmp.data(), c_vals.data(), V_tmp.data(), scratch.allocator());
+    Array<R> c_vals(num_vals, R(0), scratch.allocator());
+    (void)svd(SvdJob::None, m, n, Q1.data(), m, c_vals.data(), static_cast<T*>(nullptr), m,
+              static_cast<T*>(nullptr), n, scratch.allocator());
 
+    const R s_zero = R(64) * Limits<R>::kEpsilon;
     for (usize i = 0; i < num_vals; ++i) {
-        f64 c = c_vals[i];
-        if (c > 1.0) c = 1.0;
-        if (c < 0.0) c = 0.0;
-        const f64 s = keel::sqrt(linalg_detail::linalg_max(0.0, 1.0 - c * c));
-        sigmas[i] = (s < 1e-14) ? Limits<f64>::infinity() : (c / s);
+        R c = c_vals[i];
+        if (c > R(1)) c = R(1);
+        if (c < R(0)) c = R(0);
+        const R s = keel::sqrt(linalg_detail::linalg_max(R(0), R(1) - c * c));
+        sigmas[i] = (s < s_zero) ? Limits<R>::infinity() : (c / s);
     }
 
-    // Sort ascending.
     for (usize i = 0; i + 1 < num_vals; ++i) {
         usize best = i;
         for (usize j = i + 1; j < num_vals; ++j) {
@@ -134,8 +136,9 @@ void gsvd_values_impl(const T* A, usize m, const T* B, usize p, usize n, f64* si
 }
 
 template <typename T>
-void gsvd_full_impl(const T* A, usize m, const T* B, usize p, usize n, T* U, T* V, T* X, f64* C, f64* S,
+void gsvd_full_impl(const T* A, usize m, const T* B, usize p, usize n, T* U, T* V, T* X, RealOf<T>* C, RealOf<T>* S,
                     Allocator* alloc) noexcept {
+    using R = RealOf<T>;
     if (m == 0 || n == 0 || p == 0) return;
 
     ArenaTemp scratch = get_scratch(alloc);
@@ -163,64 +166,63 @@ void gsvd_full_impl(const T* A, usize m, const T* B, usize p, usize n, T* U, T* 
     }
 
     const usize min_mn = linalg_detail::linalg_min(m, n);
-    Array<f64> c_diag(min_mn, 0.0, scratch.allocator());
+    Array<R> c_diag(min_mn, R(0), scratch.allocator());
     Array<T> W(n * n, T(0), scratch.allocator());
-    svd_full(Q1.data(), m, n, U, c_diag.data(), W.data(), scratch.allocator());
+    (void)svd(SvdJob::All, Q1.data(), m, n, U, c_diag.data(), W.data(), scratch.allocator());
 
-    for (usize i = 0; i < m * n; ++i) C[i] = 0.0;
+    for (usize i = 0; i < m * n; ++i) C[i] = R(0);
     for (usize j = 0; j < min_mn; ++j) C[j + j * m] = c_diag[j];
 
-    // Q2_W = Q2 * W
     Array<T> Q2_W(p * n, T(0), scratch.allocator());
     gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, p, n, n, T(1), Q2.data(), p, W.data(), n, T(0),
          Q2_W.data(), p);
 
-    for (usize i = 0; i < p * n; ++i) S[i] = 0.0;
+    for (usize i = 0; i < p * n; ++i) S[i] = R(0);
     const usize min_pn = linalg_detail::linalg_min(p, n);
+    const R s_zero = R(16) * Limits<R>::kEpsilon;
     for (usize j = 0; j < n; ++j) {
-        const f64 cj = (j < min_mn) ? keel::abs(c_diag[j]) : 0.0;
-        const f64 sj = keel::sqrt(linalg_detail::linalg_max(0.0, 1.0 - cj * cj));
+        const R cj = (j < min_mn) ? keel::abs(c_diag[j]) : R(0);
+        const R sj = keel::sqrt(linalg_detail::linalg_max(R(0), R(1) - cj * cj));
         if (j < min_pn) S[j + j * p] = sj;
         for (usize i = 0; i < p; ++i) {
-            V[i + j * p] = (sj > 1e-15) ? (Q2_W[i + j * p] / sj) : T(0);
+            V[i + j * p] = (sj > s_zero) ? (Q2_W[i + j * p] / sj) : T(0);
         }
     }
 
-    // X = Rk^H * W
     gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, n, n, n, T(1), Rk.data(), n, W.data(), n, T(0), X, n);
 }
 
 } // namespace
 
-NnlsStats lsqnonneg(const f64* C, usize m, usize n, const f64* d, f64* x, f64* residual_out,
-                    Allocator* alloc) noexcept {
+template <typename R>
+NnlsStats lsqnonneg_impl(const R* C, usize m, usize n, const R* d, R* x, R* residual_out, Allocator* alloc) noexcept {
     NnlsStats stats{0.0, 0, true};
 
-    for (usize j = 0; j < n; ++j) x[j] = 0.0;
+    for (usize j = 0; j < n; ++j) x[j] = R(0);
 
     ArenaTemp scratch = get_scratch(alloc);
-    Array<f64> res_buf(m, 0.0, scratch.allocator());
-    f64* rd = (residual_out != nullptr) ? residual_out : res_buf.data();
+    Array<R> res_buf(m, R(0), scratch.allocator());
+    R* rd = (residual_out != nullptr) ? residual_out : res_buf.data();
     for (usize i = 0; i < m; ++i) rd[i] = d[i];
 
     f64 resnorm = 0.0;
-    for (usize i = 0; i < m; ++i) resnorm += rd[i] * rd[i];
+    for (usize i = 0; i < m; ++i) resnorm += as<f64>(rd[i]) * as<f64>(rd[i]);
     stats.resnorm = resnorm;
     if (n == 0) return stats;
 
-    f64 cnorm = 0.0;
+    R cnorm = R(0);
     for (usize k = 0; k < m * n; ++k) cnorm = linalg_detail::linalg_max(cnorm, keel::abs(C[k]));
-    const f64 tol = 10.0 * Limits<f64>::kEpsilon * linalg_detail::linalg_max(cnorm, 1.0) *
-                    as<f64>(linalg_detail::linalg_max(m, n));
+    const R tol = R(10) * Limits<R>::kEpsilon * linalg_detail::linalg_max(cnorm, R(1)) *
+                  as<R>(linalg_detail::linalg_max(m, n));
 
     Array<u8> in_z(n, u8{1}, scratch.allocator());
-    Array<f64> w(n, 0.0, scratch.allocator());
-    Array<f64> s(n, 0.0, scratch.allocator());
+    Array<R> w(n, R(0), scratch.allocator());
+    Array<R> s(n, R(0), scratch.allocator());
     Array<usize> p_idx(scratch.allocator());
-    Array<f64> cp_buf(scratch.allocator());
-    Array<f64> ctc(scratch.allocator());
-    Array<f64> ctd(scratch.allocator());
-    Array<f64> sp(scratch.allocator());
+    Array<R> cp_buf(scratch.allocator());
+    Array<R> ctc(scratch.allocator());
+    Array<R> ctd(scratch.allocator());
+    Array<R> sp(scratch.allocator());
 
     const usize max_outer = 3 * n;
     usize outer_iter = 0;
@@ -228,17 +230,17 @@ NnlsStats lsqnonneg(const f64* C, usize m, usize n, const f64* d, f64* x, f64* r
 
     auto recompute_residual = [&]() noexcept {
         for (usize i = 0; i < m; ++i) rd[i] = d[i];
-        gemv(MatrixTranspose::NoTrans, m, n, -1.0, C, m, x, 1, 1.0, rd, 1);
+        gemv(MatrixTranspose::NoTrans, m, n, R(-1), C, m, x, 1, R(1), rd, 1);
         f64 rn = 0.0;
-        for (usize i = 0; i < m; ++i) rn += rd[i] * rd[i];
+        for (usize i = 0; i < m; ++i) rn += as<f64>(rd[i]) * as<f64>(rd[i]);
         stats.resnorm = rn;
     };
 
     while (outer_iter < max_outer) {
-        gemv(MatrixTranspose::Trans, m, n, 1.0, C, m, rd, 1, 0.0, w.data(), 1);
+        gemv(MatrixTranspose::Trans, m, n, R(1), C, m, rd, 1, R(0), w.data(), 1);
 
         usize t = n;
-        f64 max_w = tol;
+        R max_w = tol;
         for (usize j = 0; j < n; ++j) {
             if (in_z[j] != 0 && w[j] > max_w) {
                 max_w = w[j];
@@ -260,42 +262,42 @@ NnlsStats lsqnonneg(const f64* C, usize m, usize n, const f64* d, f64* x, f64* r
             const usize p = p_idx.size();
             cp_buf.resize(m * p);
             for (usize k = 0; k < p; ++k) {
-                keel::mem_copy(cp_buf.data() + k * m, C + p_idx[k] * m, m * sizeof(f64));
+                keel::mem_copy(cp_buf.data() + k * m, C + p_idx[k] * m, m * sizeof(R));
             }
 
             ctc.resize(p * p);
             ctd.resize(p);
             sp.resize(p);
-            gemm(MatrixTranspose::Trans, MatrixTranspose::NoTrans, p, p, m, 1.0, cp_buf.data(), m, cp_buf.data(), m,
-                 0.0, ctc.data(), p);
-            gemv(MatrixTranspose::Trans, m, p, 1.0, cp_buf.data(), m, d, 1, 0.0, ctd.data(), 1);
+            gemm(MatrixTranspose::Trans, MatrixTranspose::NoTrans, p, p, m, R(1), cp_buf.data(), m, cp_buf.data(), m,
+                 R(0), ctc.data(), p);
+            gemv(MatrixTranspose::Trans, m, p, R(1), cp_buf.data(), m, d, 1, R(0), ctd.data(), 1);
 
             if (!la_solve(ctc.data(), p, p, ctd.data(), 1, sp.data(), scratch.allocator())) {
                 break;
             }
 
-            for (usize j = 0; j < n; ++j) s[j] = 0.0;
+            for (usize j = 0; j < n; ++j) s[j] = R(0);
             for (usize k = 0; k < p; ++k) s[p_idx[k]] = sp[k];
 
             bool all_pos = true;
             for (usize k = 0; k < p; ++k) {
-                if (sp[k] <= 0.0) {
+                if (sp[k] <= R(0)) {
                     all_pos = false;
                     break;
                 }
             }
             if (all_pos) {
-                keel::mem_copy(x, s.data(), n * sizeof(f64));
+                keel::mem_copy(x, s.data(), n * sizeof(R));
                 break;
             }
 
-            f64 alpha = Limits<f64>::infinity();
+            R alpha = Limits<R>::infinity();
             for (usize k = 0; k < p; ++k) {
                 const usize j = p_idx[k];
-                if (sp[k] <= 0.0) {
-                    const f64 denom = x[j] - sp[k];
-                    if (denom > 0.0) {
-                        const f64 a = x[j] / denom;
+                if (sp[k] <= R(0)) {
+                    const R denom = x[j] - sp[k];
+                    if (denom > R(0)) {
+                        const R a = x[j] / denom;
                         if (a < alpha) alpha = a;
                     }
                 }
@@ -305,7 +307,7 @@ NnlsStats lsqnonneg(const f64* C, usize m, usize n, const f64* d, f64* x, f64* r
             for (usize k = 0; k < p; ++k) {
                 const usize j = p_idx[k];
                 if (keel::abs(x[j]) < tol) {
-                    x[j] = 0.0;
+                    x[j] = R(0);
                     in_z[j] = 1;
                 }
             }
@@ -316,6 +318,14 @@ NnlsStats lsqnonneg(const f64* C, usize m, usize n, const f64* d, f64* x, f64* r
     stats.iterations = outer_iter;
     stats.converged = converged;
     return stats;
+}
+
+NnlsStats lsqnonneg(const f32* C, usize m, usize n, const f32* d, f32* x, f32* residual_out, Allocator* alloc) noexcept {
+    return lsqnonneg_impl(C, m, n, d, x, residual_out, alloc);
+}
+
+NnlsStats lsqnonneg(const f64* C, usize m, usize n, const f64* d, f64* x, f64* residual_out, Allocator* alloc) noexcept {
+    return lsqnonneg_impl(C, m, n, d, x, residual_out, alloc);
 }
 
 usize rref(f32* A, usize m, usize n, f32 tol, usize* pivot_cols) noexcept {
@@ -334,22 +344,20 @@ usize rref(c64* A, usize m, usize n, f64 tol, usize* pivot_cols) noexcept {
     return rref_impl(A, m, n, tol, pivot_cols);
 }
 
-void gsvd_values(const f64* A, usize m, const f64* B, usize p, usize n, f64* sigmas, Allocator* alloc) noexcept {
-    gsvd_values_impl(A, m, B, p, n, sigmas, alloc);
-}
+#define KEEL_LINALG_DEFINE_GSVD(T, R)                                                                                  \
+    void gsvd_values(const T* A, usize m, const T* B, usize p, usize n, R* sigmas, Allocator* alloc) noexcept {        \
+        gsvd_values_impl(A, m, B, p, n, sigmas, alloc);                                                                \
+    }                                                                                                                  \
+    void gsvd_full(const T* A, usize m, const T* B, usize p, usize n, T* U, T* V, T* X, R* C, R* S,                    \
+                   Allocator* alloc) noexcept {                                                                        \
+        gsvd_full_impl(A, m, B, p, n, U, V, X, C, S, alloc);                                                           \
+    }
 
-void gsvd_values(const c64* A, usize m, const c64* B, usize p, usize n, f64* sigmas, Allocator* alloc) noexcept {
-    gsvd_values_impl(A, m, B, p, n, sigmas, alloc);
-}
+KEEL_LINALG_DEFINE_GSVD(f32, f32)
+KEEL_LINALG_DEFINE_GSVD(f64, f64)
+KEEL_LINALG_DEFINE_GSVD(c32, f32)
+KEEL_LINALG_DEFINE_GSVD(c64, f64)
 
-void gsvd_full(const f64* A, usize m, const f64* B, usize p, usize n, f64* U, f64* V, f64* X, f64* C, f64* S,
-               Allocator* alloc) noexcept {
-    gsvd_full_impl(A, m, B, p, n, U, V, X, C, S, alloc);
-}
-
-void gsvd_full(const c64* A, usize m, const c64* B, usize p, usize n, c64* U, c64* V, c64* X, f64* C, f64* S,
-               Allocator* alloc) noexcept {
-    gsvd_full_impl(A, m, B, p, n, U, V, X, C, S, alloc);
-}
+#undef KEEL_LINALG_DEFINE_GSVD
 
 } // namespace keel::linalg

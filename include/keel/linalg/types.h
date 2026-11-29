@@ -46,6 +46,18 @@ enum class EigJob : u8 {
     Vec = 1,
 };
 
+enum class EigRange : u8 {
+    All = 0,
+    Value = 1,
+    Index = 2,
+};
+
+enum class GenEigType : u8 {
+    Type1 = 1, // A * x = lambda * B * x
+    Type2 = 2, // A * B * x = lambda * x
+    Type3 = 3, // B * A * x = lambda * x
+};
+
 enum class MatrixNorm : u8 {
     One = 0,
     Inf = 1,

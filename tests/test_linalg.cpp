@@ -2526,6 +2526,151 @@ keel::i32 dump_reference(keel::StringRef dir) {
         if (!write_bin(dir, "gsvd_A.bin", GA.data(), GA.size())) return 2;
         if (!write_bin(dir, "gsvd_B.bin", GB.data(), GB.size())) return 2;
         if (!write_bin(dir, "gsvd_sig.bin", gsig.data(), gsig.size())) return 2;
+
+        // 4b. Stage 7 comprehensive dumps (s7_*) for SciPy parity verification
+        // s7_svd_c64 (68x40): blocked bidiag / QR compression + bdsdc
+        {
+            const keel::usize sm = 68, sn = 40;
+            keel::Array<keel::c64> sA(sm * sn), sU(sm * sn), sV(sn * sn);
+            keel::Array<keel::f64> sS(sn);
+            for (keel::usize j = 0; j < sn; ++j)
+                for (keel::usize i = 0; i < sm; ++i) sA[i + j * sm] = det_cval(i, j, 960);
+            if (!keel::linalg::svd(keel::linalg::SvdJob::Thin, sA.data(), sm, sn, sU.data(), sS.data(), sV.data()))
+                return 3;
+            if (!write_bin(dir, "s7_svd_A.bin", sA.data(), sA.size())) return 2;
+            if (!write_bin(dir, "s7_svd_U.bin", sU.data(), sU.size())) return 2;
+            if (!write_bin(dir, "s7_svd_S.bin", sS.data(), sS.size())) return 2;
+            if (!write_bin(dir, "s7_svd_V.bin", sV.data(), sV.size())) return 2;
+        }
+        // s7_eigh_c64 (72x72) & s7_geigh_c64 Type 2 / Type 3 (40x40)
+        {
+            const keel::usize hn = 72;
+            keel::Array<keel::c64> hA(hn * hn), hV(hn * hn);
+            keel::Array<keel::f64> hD(hn);
+            for (keel::usize j = 0; j < hn; ++j) {
+                for (keel::usize i = 0; i <= j; ++i) {
+                    const keel::c64 v = (i == j) ? keel::c64(det_val(i, j, 961) + 4.0, 0.0) : det_cval(i, j, 961);
+                    hA[i + j * hn] = v;
+                    hA[j + i * hn] = keel::conj(v);
+                }
+            }
+            keel::linalg::eig_herm(hA.data(), hn, hV.data(), hD.data());
+            if (!write_bin(dir, "s7_eigh_A.bin", hA.data(), hA.size())) return 2;
+            if (!write_bin(dir, "s7_eigh_D.bin", hD.data(), hD.size())) return 2;
+
+            const keel::usize gn2 = 40;
+            keel::Array<keel::c64> G1(gn2 * gn2), G2(gn2 * gn2), Ag(gn2 * gn2, keel::c64(0.0, 0.0)),
+                Bg(gn2 * gn2, keel::c64(0.0, 0.0));
+            for (keel::usize i = 0; i < gn2 * gn2; ++i) {
+                G1[i] = det_cval(i, 1, 962);
+                G2[i] = det_cval(i, 2, 963);
+            }
+            keel::linalg::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans,
+                               gn2, gn2, gn2, keel::c64(1.0, 0.0), G1.data(), gn2, G1.data(), gn2,
+                               keel::c64(0.0, 0.0), Ag.data(), gn2);
+            keel::linalg::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans,
+                               gn2, gn2, gn2, keel::c64(1.0, 0.0), G2.data(), gn2, G2.data(), gn2,
+                               keel::c64(0.0, 0.0), Bg.data(), gn2);
+            for (keel::usize i = 0; i < gn2; ++i) {
+                Ag[i + i * gn2] += keel::c64(5.0, 0.0);
+                Bg[i + i * gn2] += keel::c64(6.0, 0.0);
+            }
+            keel::Array<keel::c64> A2(gn2 * gn2), B2(gn2 * gn2), A3(gn2 * gn2), B3(gn2 * gn2);
+            keel::mem_copy(A2.data(), Ag.data(), Ag.size() * sizeof(keel::c64));
+            keel::mem_copy(B2.data(), Bg.data(), Bg.size() * sizeof(keel::c64));
+            keel::mem_copy(A3.data(), Ag.data(), Ag.size() * sizeof(keel::c64));
+            keel::mem_copy(B3.data(), Bg.data(), Bg.size() * sizeof(keel::c64));
+            keel::Array<keel::f64> D2(gn2), D3(gn2);
+            if (!keel::linalg::eig_herm_generalized(keel::linalg::GenEigType::Type2, keel::linalg::EigJob::Vec,
+                                                    keel::linalg::MatrixUplo::Lower, gn2, A2.data(), gn2, B2.data(),
+                                                    gn2, D2.data()))
+                return 3;
+            if (!keel::linalg::eig_herm_generalized(keel::linalg::GenEigType::Type3, keel::linalg::EigJob::Vec,
+                                                    keel::linalg::MatrixUplo::Upper, gn2, A3.data(), gn2, B3.data(),
+                                                    gn2, D3.data()))
+                return 3;
+            if (!write_bin(dir, "s7_geigh_A.bin", Ag.data(), Ag.size())) return 2;
+            if (!write_bin(dir, "s7_geigh_B.bin", Bg.data(), Bg.size())) return 2;
+            if (!write_bin(dir, "s7_geigh_D2.bin", D2.data(), D2.size())) return 2;
+            if (!write_bin(dir, "s7_geigh_D3.bin", D3.data(), D3.size())) return 2;
+        }
+        // s7_schur_r96 (AED), s7_qz_r (16x16), s7_qz_c80 (80x80), s7_sylv_r (18x14), s7_sqrtm_r/logm_r (12x12), s7_nnls_f32
+        {
+            const keel::usize n96 = 96;
+            keel::Array<keel::f64> Sr(n96 * n96), Ur(n96 * n96), Tr(n96 * n96);
+            for (keel::usize j = 0; j < n96; ++j)
+                for (keel::usize i = 0; i < n96; ++i) Sr[i + j * n96] = det_val(i, j, 964);
+            keel::linalg::schur_real(Sr.data(), n96, Ur.data(), Tr.data());
+            keel::Array<keel::c64> uc(n96 * n96), tc(n96 * n96), eval96(n96);
+            keel::linalg::rsf2csf(Ur.data(), Tr.data(), n96, uc.data(), tc.data());
+            for (keel::usize i = 0; i < n96; ++i) eval96[i] = tc[i + i * n96];
+            if (!write_bin(dir, "s7_schur_A96.bin", Sr.data(), Sr.size())) return 2;
+            if (!write_bin(dir, "s7_schur_U96.bin", Ur.data(), Ur.size())) return 2;
+            if (!write_bin(dir, "s7_schur_T96.bin", Tr.data(), Tr.size())) return 2;
+            if (!write_bin(dir, "s7_schur_evals96.bin", eval96.data(), eval96.size())) return 2;
+
+            const keel::usize nq = 16;
+            keel::Array<keel::f64> qA(nq * nq), qB(nq * nq), qAA(nq * nq), qBB(nq * nq), qQ(nq * nq), qZ(nq * nq);
+            for (keel::usize j = 0; j < nq; ++j) {
+                for (keel::usize i = 0; i < nq; ++i) {
+                    qA[i + j * nq] = det_val(i, j, 965);
+                    qB[i + j * nq] = det_val(i, j, 966);
+                }
+                qB[j + j * nq] += 4.0;
+            }
+            if (!keel::linalg::qz_real(qA.data(), qB.data(), nq, qAA.data(), qBB.data(), qQ.data(), qZ.data())) return 3;
+            keel::Array<keel::u8> qsel(nq, keel::u8{0});
+            qsel[nq - 1] = keel::u8{1};
+            keel::linalg::ordqz_real(qAA.data(), qBB.data(), qQ.data(), qZ.data(), nq, qsel.data());
+            if (!write_bin(dir, "s7_qz_A.bin", qA.data(), qA.size())) return 2;
+            if (!write_bin(dir, "s7_qz_B.bin", qB.data(), qB.size())) return 2;
+            if (!write_bin(dir, "s7_qz_AA.bin", qAA.data(), qAA.size())) return 2;
+            if (!write_bin(dir, "s7_qz_BB.bin", qBB.data(), qBB.size())) return 2;
+            if (!write_bin(dir, "s7_qz_Q.bin", qQ.data(), qQ.size())) return 2;
+            if (!write_bin(dir, "s7_qz_Z.bin", qZ.data(), qZ.size())) return 2;
+
+            const keel::usize nc80 = 80;
+            keel::Array<keel::c64> cA(nc80 * nc80), cB(nc80 * nc80), cAA(nc80 * nc80), cBB(nc80 * nc80),
+                cQ(nc80 * nc80), cZ(nc80 * nc80), ceig(nc80);
+            for (keel::usize j = 0; j < nc80; ++j) {
+                for (keel::usize i = 0; i < nc80; ++i) {
+                    cA[i + j * nc80] = det_cval(i, j, 967);
+                    cB[i + j * nc80] = det_cval(i, j, 968);
+                }
+                cB[j + j * nc80] += keel::c64(6.0, 0.5);
+            }
+            if (!keel::linalg::qz_factor(cA.data(), cB.data(), nc80, cAA.data(), cBB.data(), cQ.data(), cZ.data()))
+                return 3;
+            for (keel::usize i = 0; i < nc80; ++i) ceig[i] = cAA[i + i * nc80] / cBB[i + i * nc80];
+            if (!write_bin(dir, "s7_qz_cA.bin", cA.data(), cA.size())) return 2;
+            if (!write_bin(dir, "s7_qz_cB.bin", cB.data(), cB.size())) return 2;
+            if (!write_bin(dir, "s7_qz_ceigs.bin", ceig.data(), ceig.size())) return 2;
+
+            const keel::usize sm2 = 18, sn2 = 14;
+            keel::Array<keel::f64> SA(sm2 * sm2), SB(sn2 * sn2), SC(sm2 * sn2), SX(sm2 * sn2);
+            for (keel::usize i = 0; i < SA.size(); ++i) SA[i] = det_val(i, 1, 969);
+            for (keel::usize i = 0; i < sm2; ++i) SA[i + i * sm2] += 4.5;
+            for (keel::usize i = 0; i < SB.size(); ++i) SB[i] = det_val(i, 2, 970);
+            for (keel::usize i = 0; i < sn2; ++i) SB[i + i * sn2] += 5.5;
+            for (keel::usize i = 0; i < SC.size(); ++i) SC[i] = det_val(i, 3, 971);
+            if (!keel::linalg::sylvester(SA.data(), sm2, SB.data(), sn2, SC.data(), SX.data())) return 3;
+            if (!write_bin(dir, "s7_sylv_A.bin", SA.data(), SA.size())) return 2;
+            if (!write_bin(dir, "s7_sylv_B.bin", SB.data(), SB.size())) return 2;
+            if (!write_bin(dir, "s7_sylv_C.bin", SC.data(), SC.size())) return 2;
+            if (!write_bin(dir, "s7_sylv_X.bin", SX.data(), SX.size())) return 2;
+
+            const keel::usize nf = 12;
+            keel::Array<keel::f64> FA(nf * nf), FS(nf * nf), FL(nf * nf);
+            for (keel::usize j = 0; j < nf; ++j) {
+                for (keel::usize i = 0; i < nf; ++i) FA[i + j * nf] = 0.25 * det_val(i, j, 972);
+                FA[j + j * nf] += 4.0;
+            }
+            if (!keel::linalg::sqrtm(FA.data(), nf, FS.data())) return 3;
+            if (!keel::linalg::logm(FA.data(), nf, FL.data())) return 3;
+            if (!write_bin(dir, "s7_mf_A.bin", FA.data(), FA.size())) return 2;
+            if (!write_bin(dir, "s7_mf_sqrtm.bin", FS.data(), FS.size())) return 2;
+            if (!write_bin(dir, "s7_mf_logm.bin", FL.data(), FL.size())) return 2;
+        }
     }
 
     // 5. BLAS Level 1 full reference vectors (f32, f64, c32, c64)
@@ -4697,6 +4842,409 @@ void test_stage6_qr_lstsq_full() {
     test_stage6_type<keel::c64>(1e-11);
 }
 
+template <typename T>
+void test_stage7_common_type(keel::f64 tol) {
+    using namespace keel::linalg;
+    using R = RealOf<T>;
+    using C = keel::Complex<R>;
+
+    // 1. Blocked bidiag_factor (tall 42x36 & wide 36x42) + svd (None, Thin, All) + zero matrix
+    {
+        const keel::usize mt = 42, nt = 36;
+        keel::Array<T> A(mt * nt), B(mt * nt), Q(mt * mt, T(0)), Pt(nt * nt, T(0));
+        for (keel::usize j = 0; j < nt; ++j)
+            for (keel::usize i = 0; i < mt; ++i) A[i + j * mt] = make_scalar_val<T>(i, j, 7001);
+        keel::mem_copy(B.data(), A.data(), A.size() * sizeof(T));
+        keel::Array<R> d(nt), e(nt - 1);
+        keel::Array<T> tauq(nt), taup(nt - 1);
+        bidiag_factor(mt, nt, B.data(), mt, d.data(), e.data(), tauq.data(), taup.data());
+
+        // Check SVD(None), SVD(Thin), SVD(All) at 68x68 (D&C), 80x40 (tall QR-precomp), 40x80 (wide), and rank-deficient 50x50
+        const keel::usize dims_m[3] = {68, 80, 40};
+        const keel::usize dims_n[3] = {68, 40, 80};
+        for (keel::usize di = 0; di < 3; ++di) {
+            const keel::usize m = dims_m[di], n = dims_n[di];
+            const keel::usize mn = (m < n) ? m : n;
+            keel::Array<T> M(m * n), U_thin(m * mn), V_thin(n * mn), U_all(m * m), V_all(n * n);
+            keel::Array<R> S_none(mn), S_thin(mn), S_all(mn);
+            for (keel::usize j = 0; j < n; ++j)
+                for (keel::usize i = 0; i < m; ++i) M[i + j * m] = make_scalar_val<T>(i, j, 7005 + m);
+            CHECK(svd(SvdJob::None, M.data(), m, n, static_cast<T*>(nullptr), S_none.data(),
+                      static_cast<T*>(nullptr)));
+            CHECK(svd(SvdJob::Thin, M.data(), m, n, U_thin.data(), S_thin.data(), V_thin.data()));
+            CHECK(svd(SvdJob::All, M.data(), m, n, U_all.data(), S_all.data(), V_all.data()));
+            for (keel::usize i = 0; i < mn; ++i) {
+                CHECK(keel::abs(S_none[i] - S_thin[i]) <= tol * 400.0);
+                CHECK(keel::abs(S_all[i] - S_thin[i]) <= tol * 400.0);
+            }
+            keel::Array<T> US(m * mn), rec(m * n, T(0));
+            for (keel::usize j = 0; j < mn; ++j)
+                for (keel::usize i = 0; i < m; ++i) US[i + j * m] = U_thin[i + j * m] * S_thin[j];
+            gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, m, n, mn, T(1), US.data(), m, V_thin.data(), n,
+                 T(0), rec.data(), m);
+            for (keel::usize i = 0; i < m * n; ++i) CHECK(keel::abs(rec[i] - M[i]) <= tol * 500.0);
+
+            keel::Array<T> UtU(m * m, T(0)), VtV(n * n, T(0));
+            gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, m, m, m, T(1), U_all.data(), m, U_all.data(), m,
+                 T(0), UtU.data(), m);
+            gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, n, n, n, T(1), V_all.data(), n, V_all.data(), n,
+                 T(0), VtV.data(), n);
+            for (keel::usize j = 0; j < m; ++j)
+                for (keel::usize i = 0; i < m; ++i)
+                    CHECK(keel::abs(UtU[i + j * m] - ((i == j) ? T(1) : T(0))) <= tol * 500.0);
+            for (keel::usize j = 0; j < n; ++j)
+                for (keel::usize i = 0; i < n; ++i)
+                    CHECK(keel::abs(VtV[i + j * n] - ((i == j) ? T(1) : T(0))) <= tol * 500.0);
+        }
+
+        // Zero matrix SVD
+        keel::Array<T> Z0(8 * 6, T(0)), U0(8 * 8), V0(6 * 6);
+        keel::Array<R> S0(6, R(-1));
+        CHECK(svd(SvdJob::All, Z0.data(), 8, 6, U0.data(), S0.data(), V0.data()));
+        for (keel::usize i = 0; i < 6; ++i) CHECK(S0[i] == R(0));
+
+        // gsvd_values & gsvd_full (12x8, 10x8)
+        const keel::usize gm = 12, gp = 10, gn = 8;
+        keel::Array<T> GA(gm * gn), GB(gp * gn), GU(gm * gm), GV(gp * gp), GX(gn * gn);
+        keel::Array<R> GC(gm * gn), GS(gp * gn), Gsig(gn);
+        for (keel::usize i = 0; i < GA.size(); ++i) GA[i] = make_scalar_val<T>(i, 1, 7010);
+        for (keel::usize i = 0; i < GB.size(); ++i) GB[i] = make_scalar_val<T>(i, 2, 7011);
+        gsvd_values(GA.data(), gm, GB.data(), gp, gn, Gsig.data());
+        gsvd_full(GA.data(), gm, GB.data(), gp, gn, GU.data(), GV.data(), GX.data(), GC.data(), GS.data());
+        for (keel::usize i = 0; i + 1 < gn; ++i) CHECK(Gsig[i] <= Gsig[i + 1] + tol * 100.0);
+    }
+
+    // 2. Blocked tridiag_factor (Lower/Upper), eig_herm (Lower/Upper, NoVec/Vec, n=72), eig_herm_select, eig_herm_generalized (Types 1/2/3)
+    {
+        const keel::usize n = 72;
+        keel::Array<T> H(n * n, T(0));
+        for (keel::usize j = 0; j < n; ++j) {
+            for (keel::usize i = 0; i <= j; ++i) {
+                T v = make_scalar_val<T>(i, j, 7020);
+                if (i == j) {
+                    if constexpr (ScalarTraits<T>::kIsComplex) {
+                        v = T(v.real() + R(4), R(0));
+                    } else {
+                        v = v + R(4);
+                    }
+                }
+                H[i + j * n] = v;
+                if constexpr (ScalarTraits<T>::kIsComplex) {
+                    H[j + i * n] = keel::conj(v);
+                } else {
+                    H[j + i * n] = v;
+                }
+            }
+        }
+        keel::Array<T> Hl(n * n), Hu(n * n), tau_l(n - 1), tau_u(n - 1);
+        keel::mem_copy(Hl.data(), H.data(), H.size() * sizeof(T));
+        keel::mem_copy(Hu.data(), H.data(), H.size() * sizeof(T));
+        keel::Array<R> D_l(n), D_u(n), D_nv(n);
+        CHECK(eig_herm(EigJob::Vec, MatrixUplo::Lower, n, Hl.data(), n, D_l.data()));
+        CHECK(eig_herm(EigJob::Vec, MatrixUplo::Upper, n, Hu.data(), n, D_u.data()));
+        keel::Array<T> H_nv(n * n);
+        keel::mem_copy(H_nv.data(), H.data(), H.size() * sizeof(T));
+        CHECK(eig_herm(EigJob::NoVec, MatrixUplo::Lower, n, H_nv.data(), n, D_nv.data()));
+        for (keel::usize i = 0; i < n; ++i) {
+            CHECK(keel::abs(D_l[i] - D_u[i]) <= tol * 600.0);
+            CHECK(keel::abs(D_l[i] - D_nv[i]) <= tol * 600.0);
+        }
+        // Check H * V = V * D
+        keel::Array<T> HV(n * n, T(0));
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, T(1), H.data(), n, Hl.data(), n, T(0),
+             HV.data(), n);
+        for (keel::usize j = 0; j < n; ++j)
+            for (keel::usize i = 0; i < n; ++i) CHECK(keel::abs(HV[i + j * n] - Hl[i + j * n] * D_l[j]) <= tol * 600.0);
+
+        // tridiag_factor directly
+        keel::Array<T> Tf(n * n);
+        keel::mem_copy(Tf.data(), H.data(), H.size() * sizeof(T));
+        keel::Array<R> td(n), te(n - 1);
+        tridiag_factor(MatrixUplo::Upper, n, Tf.data(), n, td.data(), te.data(), tau_u.data());
+
+        // eig_herm_select by Index and by Value
+        keel::usize m_sel = 0;
+        keel::Array<R> Ds(n);
+        keel::Array<T> Vs(n * n);
+        CHECK(eig_herm_select(EigJob::Vec, EigRange::Index, MatrixUplo::Lower, n, H.data(), n, R(0), R(0), 2, 6,
+                              R(0), &m_sel, Ds.data(), Vs.data(), n));
+        CHECK(m_sel == 5);
+        for (keel::usize j = 0; j < m_sel; ++j) CHECK(keel::abs(Ds[j] - D_l[2 + j]) <= tol * 600.0);
+        keel::Array<T> HVs(n * m_sel, T(0));
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, m_sel, n, T(1), H.data(), n, Vs.data(), n, T(0),
+             HVs.data(), n);
+        for (keel::usize j = 0; j < m_sel; ++j)
+            for (keel::usize i = 0; i < n; ++i)
+                CHECK(keel::abs(HVs[i + j * n] - Vs[i + j * n] * Ds[j]) <= tol * 800.0);
+
+        const R vl = R(0.5) * (D_l[10] + D_l[11]);
+        const R vu = R(0.5) * (D_l[15] + D_l[16]);
+        CHECK(eig_herm_select(EigJob::NoVec, EigRange::Value, MatrixUplo::Upper, n, H.data(), n, vl, vu, 0, 0, R(0),
+                              &m_sel, Ds.data(), static_cast<T*>(nullptr), n));
+        CHECK(m_sel == 5);
+        for (keel::usize j = 0; j < m_sel; ++j) CHECK(keel::abs(Ds[j] - D_l[11 + j]) <= tol * 600.0);
+
+        // Generalized HPD Type 1, Type 2, Type 3 (n = 40, Lower & Upper -> blocked hegst)
+        const keel::usize ng = 40;
+        keel::Array<T> M1(ng * ng), M2(ng * ng), Ag(ng * ng, T(0)), Bg(ng * ng, T(0));
+        for (keel::usize i = 0; i < ng * ng; ++i) {
+            M1[i] = make_scalar_val<T>(i, 3, 7025);
+            M2[i] = make_scalar_val<T>(i, 4, 7026);
+        }
+        gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, ng, ng, ng, T(1), M1.data(), ng, M1.data(), ng,
+             T(0), Ag.data(), ng);
+        gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, ng, ng, ng, T(1), M2.data(), ng, M2.data(), ng,
+             T(0), Bg.data(), ng);
+        for (keel::usize i = 0; i < ng; ++i) {
+            Ag[i + i * ng] += T(R(5));
+            Bg[i + i * ng] += T(R(6));
+        }
+        for (GenEigType tp : {GenEigType::Type1, GenEigType::Type2, GenEigType::Type3}) {
+            for (MatrixUplo ul : {MatrixUplo::Lower, MatrixUplo::Upper}) {
+                keel::Array<T> Aw(ng * ng), Bw(ng * ng);
+                keel::mem_copy(Aw.data(), Ag.data(), Ag.size() * sizeof(T));
+                keel::mem_copy(Bw.data(), Bg.data(), Bg.size() * sizeof(T));
+                keel::Array<R> Dg(ng);
+                CHECK(eig_herm_generalized(tp, EigJob::Vec, ul, ng, Aw.data(), ng, Bw.data(), ng, Dg.data()));
+                keel::Array<T> Lhs(ng * ng, T(0)), Rhs(ng * ng, T(0)), tmp(ng * ng, T(0));
+                if (tp == GenEigType::Type1) {
+                    // A*V = B*V*D
+                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, ng, ng, ng, T(1), Ag.data(), ng, Aw.data(),
+                         ng, T(0), Lhs.data(), ng);
+                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, ng, ng, ng, T(1), Bg.data(), ng, Aw.data(),
+                         ng, T(0), tmp.data(), ng);
+                    for (keel::usize j = 0; j < ng; ++j)
+                        for (keel::usize i = 0; i < ng; ++i) Rhs[i + j * ng] = tmp[i + j * ng] * Dg[j];
+                } else if (tp == GenEigType::Type2) {
+                    // A*B*V = V*D
+                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, ng, ng, ng, T(1), Bg.data(), ng, Aw.data(),
+                         ng, T(0), tmp.data(), ng);
+                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, ng, ng, ng, T(1), Ag.data(), ng,
+                         tmp.data(), ng, T(0), Lhs.data(), ng);
+                    for (keel::usize j = 0; j < ng; ++j)
+                        for (keel::usize i = 0; i < ng; ++i) Rhs[i + j * ng] = Aw[i + j * ng] * Dg[j];
+                } else {
+                    // B*A*V = V*D
+                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, ng, ng, ng, T(1), Ag.data(), ng, Aw.data(),
+                         ng, T(0), tmp.data(), ng);
+                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, ng, ng, ng, T(1), Bg.data(), ng,
+                         tmp.data(), ng, T(0), Lhs.data(), ng);
+                    for (keel::usize j = 0; j < ng; ++j)
+                        for (keel::usize i = 0; i < ng; ++i) Rhs[i + j * ng] = Aw[i + j * ng] * Dg[j];
+                }
+                for (keel::usize i = 0; i < ng * ng; ++i) CHECK(keel::abs(Lhs[i] - Rhs[i]) <= tol * 1500.0);
+            }
+        }
+    }
+
+    // 3. balance_matrix, blocked hess_factor/generate/multiply/reduce (n=52), eig_general, matrix functions (expm, sqrtm, logm, funm, expmv, sylvester)
+    {
+        const keel::usize n = 52;
+        keel::Array<T> A(n * n);
+        for (keel::usize j = 0; j < n; ++j)
+            for (keel::usize i = 0; i < n; ++i) A[i + j * n] = make_scalar_val<T>(i, j, 7030);
+
+        keel::Array<T> Ab(n * n);
+        keel::mem_copy(Ab.data(), A.data(), A.size() * sizeof(T));
+        keel::Array<R> scale(n);
+        keel::Array<keel::usize> perm(n);
+        keel::usize lo = 0, hi = n - 1;
+        balance_matrix(Ab.data(), n, true, scale.data(), perm.data(), &lo, &hi);
+
+        keel::Array<T> H(n * n), P(n * n);
+        keel::mem_copy(H.data(), A.data(), A.size() * sizeof(T));
+        keel::Array<T> tau(n - 1);
+        keel::Array<T> Hfac(n * n);
+        keel::mem_copy(Hfac.data(), A.data(), A.size() * sizeof(T));
+        hess_factor(n, 0, n - 1, Hfac.data(), n, tau.data());
+        hess_reduce(H.data(), n, P.data());
+        // Check P^H * A * P == H
+        keel::Array<T> AP(n * n, T(0)), PtAP(n * n, T(0));
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, T(1), A.data(), n, P.data(), n, T(0),
+             AP.data(), n);
+        gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, n, n, n, T(1), P.data(), n, AP.data(), n, T(0),
+             PtAP.data(), n);
+        for (keel::usize i = 0; i < n * n; ++i) CHECK(keel::abs(PtAP[i] - H[i]) <= tol * 800.0);
+
+        // hess_multiply(Left, NoTrans) matches P * C
+        keel::Array<T> C0(n * 3), Ch(n * 3), Cr(n * 3, T(0));
+        for (keel::usize i = 0; i < C0.size(); ++i) C0[i] = make_scalar_val<T>(i, 0, 7031);
+        keel::mem_copy(Ch.data(), C0.data(), C0.size() * sizeof(T));
+        hess_multiply(MatrixSide::Left, MatrixTranspose::NoTrans, n, 3, 0, n - 1, Hfac.data(), n, tau.data(), Ch.data(),
+                      n);
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, 3, n, T(1), P.data(), n, C0.data(), n, T(0),
+             Cr.data(), n);
+        for (keel::usize i = 0; i < C0.size(); ++i) CHECK(keel::abs(Ch[i] - Cr[i]) <= tol * 800.0);
+
+        // eig_general (n = 28): A * VR = VR * diag(evals), VL^H * A = diag(evals) * VL^H
+        const keel::usize ne = 28;
+        keel::Array<T> Ae(ne * ne);
+        for (keel::usize j = 0; j < ne; ++j) {
+            for (keel::usize i = 0; i < ne; ++i) Ae[i + j * ne] = make_scalar_val<T>(i, j, 7032);
+            Ae[j + j * ne] += T(R(4));
+        }
+        keel::Array<C> evals(ne), VL(ne * ne), VR(ne * ne), Ac(ne * ne);
+        for (keel::usize i = 0; i < ne * ne; ++i) Ac[i] = C(Ae[i]);
+        CHECK(eig_general(Ae.data(), ne, evals.data(), VL.data(), VR.data()));
+        keel::Array<C> AV(ne * ne, C(0)), AhVL(ne * ne, C(0));
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, ne, ne, ne, C(1), Ac.data(), ne, VR.data(), ne, C(0),
+             AV.data(), ne);
+        gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, ne, ne, ne, C(1), Ac.data(), ne, VL.data(), ne, C(0),
+             AhVL.data(), ne);
+        for (keel::usize j = 0; j < ne; ++j) {
+            for (keel::usize i = 0; i < ne; ++i) {
+                CHECK(keel::abs(AV[i + j * ne] - VR[i + j * ne] * evals[j]) <= tol * 1500.0);
+                CHECK(keel::abs(AhVL[i + j * ne] - VL[i + j * ne] * keel::conj(evals[j])) <= tol * 1500.0);
+            }
+        }
+
+        // expm, sqrtm, logm, funm, expmv, sylvester (n = 8)
+        const keel::usize nf = 8;
+        keel::Array<T> Af(nf * nf), E(nf * nf), S(nf * nf), L(nf * nf), LE(nf * nf), F(nf * nf);
+        for (keel::usize j = 0; j < nf; ++j) {
+            for (keel::usize i = 0; i < nf; ++i) Af[i + j * nf] = R(0.15) * make_scalar_val<T>(i, j, 7035);
+            Af[j + j * nf] += T(R(3));
+        }
+        CHECK(sqrtm(Af.data(), nf, S.data()));
+        keel::Array<T> S2(nf * nf, T(0));
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, nf, nf, nf, T(1), S.data(), nf, S.data(), nf, T(0),
+             S2.data(), nf);
+        for (keel::usize i = 0; i < nf * nf; ++i) CHECK(keel::abs(S2[i] - Af[i]) <= tol * 500.0);
+
+        CHECK(logm(Af.data(), nf, L.data()));
+        CHECK(expm(L.data(), nf, LE.data()));
+        for (keel::usize i = 0; i < nf * nf; ++i) CHECK(keel::abs(LE[i] - Af[i]) <= tol * 500.0);
+
+        CHECK(funm(Af.data(), nf, [](C z) { return keel::exp(z); }, F.data()));
+        CHECK(expm(Af.data(), nf, E.data()));
+        for (keel::usize i = 0; i < nf * nf; ++i) CHECK(keel::abs(F[i] - E[i]) <= tol * 500.0);
+
+        keel::Array<T> v(nf), y(nf), Ey(nf, T(0)), tAf(nf * nf);
+        for (keel::usize i = 0; i < nf; ++i) v[i] = make_scalar_val<T>(i, 1, 7036);
+        for (keel::usize i = 0; i < nf * nf; ++i) tAf[i] = R(0.5) * Af[i];
+        CHECK(expm(tAf.data(), nf, E.data()));
+        gemv(MatrixTranspose::NoTrans, nf, nf, T(1), E.data(), nf, v.data(), 1, T(0), Ey.data(), 1);
+        CHECK(expmv(R(0.5), Af.data(), nf, v.data(), y.data()));
+        for (keel::usize i = 0; i < nf; ++i) CHECK(keel::abs(y[i] - Ey[i]) <= tol * 500.0);
+
+        // sylvester: 9x7
+        const keel::usize sm = 9, sn = 7;
+        keel::Array<T> SA(sm * sm), SB(sn * sn), SC(sm * sn), SX(sm * sn), Slhs(sm * sn, T(0));
+        for (keel::usize j = 0; j < sm; ++j) {
+            for (keel::usize i = 0; i < sm; ++i) SA[i + j * sm] = make_scalar_val<T>(i, j, 7037);
+            SA[j + j * sm] += T(R(5));
+        }
+        for (keel::usize j = 0; j < sn; ++j) {
+            for (keel::usize i = 0; i < sn; ++i) SB[i + j * sn] = make_scalar_val<T>(i, j, 7038);
+            SB[j + j * sn] += T(R(6));
+        }
+        for (keel::usize i = 0; i < sm * sn; ++i) SC[i] = make_scalar_val<T>(i, 2, 7039);
+        CHECK(sylvester(SA.data(), sm, SB.data(), sn, SC.data(), SX.data()));
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, sm, sn, sm, T(1), SA.data(), sm, SX.data(), sm, T(0),
+             Slhs.data(), sm);
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, sm, sn, sn, T(1), SX.data(), sm, SB.data(), sn, T(1),
+             Slhs.data(), sm);
+        for (keel::usize i = 0; i < sm * sn; ++i) CHECK(keel::abs(Slhs[i] - SC[i]) <= tol * 500.0);
+    }
+}
+
+template <typename R, typename C>
+void test_stage7_real_complex_pairs(keel::f64 tol) {
+    using namespace keel::linalg;
+    // Real AED schur_real (n=96), ordschur_real, tridiag_eig, qz_real & ordqz_real
+    {
+        keel::Array<R> td{R(2), R(3), R(4), R(5)}, te{R(0.5), R(-0.5), R(0.5)}, tZ(16);
+        CHECK(tridiag_eig(EigJob::Vec, 4, td.data(), te.data(), tZ.data(), 4));
+        for (keel::usize i = 0; i < 3; ++i) CHECK(td[i] <= td[i + 1] + tol);
+
+        const keel::usize n96 = 96;
+        keel::Array<R> A(n96 * n96), U(n96 * n96), T(n96 * n96);
+        for (keel::usize j = 0; j < n96; ++j)
+            for (keel::usize i = 0; i < n96; ++i) A[i + j * n96] = make_scalar_val<R>(i, j, 7050);
+        schur_real(A.data(), n96, U.data(), T.data());
+        keel::Array<R> UT(n96 * n96, R(0)), rec(n96 * n96, R(0));
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n96, n96, n96, R(1), U.data(), n96, T.data(), n96,
+             R(0), UT.data(), n96);
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::Trans, n96, n96, n96, R(1), UT.data(), n96, U.data(), n96, R(0),
+             rec.data(), n96);
+        for (keel::usize i = 0; i < n96 * n96; ++i) CHECK(keel::abs(rec[i] - A[i]) <= tol * 3000.0);
+
+        const keel::usize nq = 14;
+        keel::Array<R> qA(nq * nq), qB(nq * nq), AA(nq * nq), BB(nq * nq), Q(nq * nq), Z(nq * nq);
+        for (keel::usize j = 0; j < nq; ++j) {
+            for (keel::usize i = 0; i < nq; ++i) {
+                qA[i + j * nq] = make_scalar_val<R>(i, j, 7052);
+                qB[i + j * nq] = make_scalar_val<R>(i, j, 7053);
+            }
+            qB[j + j * nq] += R(4);
+        }
+        CHECK(qz_real(qA.data(), qB.data(), nq, AA.data(), BB.data(), Q.data(), Z.data()));
+        keel::Array<keel::u8> sel(nq, keel::u8{0});
+        sel[nq - 1] = keel::u8{1};
+        ordqz_real(AA.data(), BB.data(), Q.data(), Z.data(), nq, sel.data());
+        keel::Array<R> QA(nq * nq, R(0)), QAZ(nq * nq, R(0)), QB(nq * nq, R(0)), QBZ(nq * nq, R(0));
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, nq, nq, nq, R(1), Q.data(), nq, qA.data(), nq, R(0),
+             QA.data(), nq);
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, nq, nq, nq, R(1), QA.data(), nq, Z.data(), nq, R(0),
+             QAZ.data(), nq);
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, nq, nq, nq, R(1), Q.data(), nq, qB.data(), nq, R(0),
+             QB.data(), nq);
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, nq, nq, nq, R(1), QB.data(), nq, Z.data(), nq, R(0),
+             QBZ.data(), nq);
+        for (keel::usize i = 0; i < nq * nq; ++i) {
+            CHECK(keel::abs(QAZ[i] - AA[i]) <= tol * 600.0);
+            CHECK(keel::abs(QBZ[i] - BB[i]) <= tol * 600.0);
+        }
+        keel::Array<C> qV(nq * nq), qev(nq);
+        qz_real_eigenvectors(AA.data(), BB.data(), Z.data(), nq, qV.data(), qev.data());
+    }
+
+    // Complex windowed schur_complex (n=80) & qz_factor (n=80)
+    {
+        const keel::usize n80 = 80;
+        keel::Array<C> cA(n80 * n80), cB(n80 * n80), cU(n80 * n80), cT(n80 * n80);
+        keel::Array<C> cAA(n80 * n80), cBB(n80 * n80), cQ(n80 * n80), cZ(n80 * n80);
+        for (keel::usize j = 0; j < n80; ++j) {
+            for (keel::usize i = 0; i < n80; ++i) {
+                cA[i + j * n80] = make_scalar_val<C>(i, j, 7060);
+                cB[i + j * n80] = make_scalar_val<C>(i, j, 7061);
+            }
+            cB[j + j * n80] += C(R(6), R(0.3));
+        }
+        CHECK(schur_complex(cA.data(), n80, cU.data(), cT.data()));
+        keel::Array<C> UT(n80 * n80, C(0)), rec(n80 * n80, C(0));
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n80, n80, n80, C(1), cU.data(), n80, cT.data(), n80,
+             C(0), UT.data(), n80);
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, n80, n80, n80, C(1), UT.data(), n80, cU.data(), n80,
+             C(0), rec.data(), n80);
+        for (keel::usize i = 0; i < n80 * n80; ++i) CHECK(keel::abs(rec[i] - cA[i]) <= tol * 3000.0);
+
+        CHECK(qz_factor(cA.data(), cB.data(), n80, cAA.data(), cBB.data(), cQ.data(), cZ.data()));
+        keel::Array<C> QA(n80 * n80, C(0)), QAZ(n80 * n80, C(0));
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n80, n80, n80, C(1), cQ.data(), n80, cA.data(), n80,
+             C(0), QA.data(), n80);
+        gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n80, n80, n80, C(1), QA.data(), n80, cZ.data(), n80,
+             C(0), QAZ.data(), n80);
+        for (keel::usize i = 0; i < n80 * n80; ++i) CHECK(keel::abs(QAZ[i] - cAA[i]) <= tol * 4000.0);
+    }
+}
+
+void test_stage7_eigen_svd_matfun_full() {
+    test_stage7_common_type<keel::f32>(1e-4);
+    test_stage7_common_type<keel::f64>(1e-11);
+    test_stage7_common_type<keel::c32>(1e-4);
+    test_stage7_common_type<keel::c64>(1e-11);
+    test_stage7_real_complex_pairs<keel::f32, keel::c32>(1e-4);
+    test_stage7_real_complex_pairs<keel::f64, keel::c64>(1e-11);
+
+    // lsqnonneg f32 check
+    const keel::f32 Cf[6] = {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f};
+    const keel::f32 df[2] = {2.0f, 3.0f};
+    keel::f32 xf[3] = {0.0f, 0.0f, 0.0f};
+    CHECK(keel::linalg::lsqnonneg(Cf, 2, 3, df, xf).converged);
+    CHECK(keel::abs((xf[0] + xf[2]) - 2.0f) < 1e-4f && keel::abs((xf[1] + xf[2]) - 3.0f) < 1e-4f);
+}
+
 void test_thread_control_and_types() {
     static_assert(!keel::linalg::ScalarTraits<keel::f32>::kIsComplex);
     static_assert(!keel::linalg::ScalarTraits<keel::f64>::kIsComplex);
@@ -4748,6 +5296,7 @@ int main(int argc, char** argv) {
     test_small_solve_fastpaths();
     test_stage5_solvers_full();
     test_stage6_qr_lstsq_full();
+    test_stage7_eigen_svd_matfun_full();
     test_cholesky();
     test_qr();
     test_svd();

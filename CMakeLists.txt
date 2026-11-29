@@ -71,7 +71,8 @@ set(KEEL_LINALG_SOURCES
     src/solve.cpp
     src/qr_lq.cpp
     src/lstsq.cpp
-    src/decompositions.cpp
+    src/svd.cpp
+    src/eig_sym.cpp
     src/factor_updates.cpp
     src/eig_schur.cpp
     src/qz.cpp

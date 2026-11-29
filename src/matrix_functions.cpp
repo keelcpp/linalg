@@ -1,22 +1,24 @@
-#include "keel/arena.h"
-#include "keel/array.h"
-#include "keel/complex.h"
-#include "keel/core.h"
-#include "keel/linalg.h"
-#include "keel/math.h"
-#include "linalg_internal.h"
+#include "eigen_internal.h"
 
 namespace keel::linalg {
 
 namespace {
 
+using eig_detail::conj_val;
+using eig_detail::copy_rect;
+using eig_detail::kIsComplex;
+using eig_detail::lasy2_impl;
+using eig_detail::one_val;
+using eig_detail::zero_val;
+
 template <typename T>
-[[nodiscard]] f64 mat_1norm(const T* A, usize n) noexcept {
-    f64 mx = 0.0;
+[[nodiscard]] RealOf<T> mat_1norm(const T* A, usize n) noexcept {
+    using R = RealOf<T>;
+    R mx = R(0);
     for (usize j = 0; j < n; ++j) {
-        f64 s = 0.0;
+        R s = R(0);
         for (usize i = 0; i < n; ++i) {
-            const f64 v = keel::abs(A[i + j * n]);
+            const R v = keel::abs(A[i + j * n]);
             if (!keel::is_finite(v)) return v;
             s += v;
         }
@@ -27,15 +29,16 @@ template <typename T>
 
 template <typename T>
 inline void square_gemm(const T* A, const T* B, T* C, usize n) noexcept {
-    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, T(1), A, n, B, n, T(0), C, n);
+    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one_val<T>(), A, n, B, n, zero_val<T>(), C, n);
 }
 
-// Higham (2005) scaling-and-squaring with optimal Padé approximants of degree 3, 5, 7, 9, 13.
+// Higham (2005) scaling-and-squaring with Padé [3, 5, 7, 9, 13] (f64) and [3, 5, 7] (f32).
 template <typename T>
 bool expm_impl(const T* A, usize n, T* X, Allocator* alloc) noexcept {
+    using R = RealOf<T>;
     if (n == 0) return true;
 
-    const f64 a_norm = mat_1norm(A, n);
+    const R a_norm = mat_1norm(A, n);
     if (!keel::is_finite(a_norm)) return false;
 
     static constexpr f64 kTheta3 = 1.495585217958292e-2;
@@ -59,109 +62,148 @@ bool expm_impl(const T* A, usize n, T* X, Allocator* alloc) noexcept {
 
     const usize nn = n * n;
     ArenaTemp scratch = get_scratch(alloc);
-    Array<T> A_s(nn, T(0), scratch.allocator());
+    Array<T> A_s(nn, zero_val<T>(), scratch.allocator());
     keel::mem_copy(A_s.data(), A, nn * sizeof(T));
 
+    const f64 max_theta = IsSame<R, f32> ? kTheta7 : kTheta13;
     i32 s = 0;
-    if (a_norm > kTheta13) {
-        const f64 lg = keel::log2(a_norm / kTheta13);
+    if (as<f64>(a_norm) > max_theta) {
+        const f64 lg = keel::log2(as<f64>(a_norm) / max_theta);
         if (!keel::is_finite(lg) || lg > 1000.0) return false;
         s = keel::ceil_i32(lg);
         if (s < 0) s = 0;
-        const f64 scale = keel::ldexp(1.0, -s);
+        const R scale = as<R>(keel::ldexp(1.0, -s));
         for (usize i = 0; i < nn; ++i) A_s[i] *= scale;
     }
 
-    Array<T> U(nn, T(0), scratch.allocator());
-    Array<T> V(nn, T(0), scratch.allocator());
-    Array<T> A2(nn, T(0), scratch.allocator());
+    Array<T> U(nn, zero_val<T>(), scratch.allocator());
+    Array<T> V(nn, zero_val<T>(), scratch.allocator());
+    Array<T> A2(nn, zero_val<T>(), scratch.allocator());
     square_gemm(A_s.data(), A_s.data(), A2.data(), n);
 
-    if (s == 0 && a_norm <= kTheta9) {
+    if constexpr (IsSame<R, f32>) {
+        // For f32 use optimal Padé [3, 5, 7] (maxTheta == kTheta7 avoids f32 overflow of b13)
         const f64* b = nullptr;
-        i32 deg = 9;
-        if (a_norm <= kTheta3) {
+        i32 deg = 7;
+        const f64 an_s = as<f64>(a_norm) * keel::ldexp(1.0, -s);
+        if (an_s <= kTheta3) {
             b = b3;
             deg = 3;
-        } else if (a_norm <= kTheta5) {
+        } else if (an_s <= kTheta5) {
             b = b5;
             deg = 5;
-        } else if (a_norm <= kTheta7) {
+        } else {
             b = b7;
             deg = 7;
-        } else {
-            b = b9;
-            deg = 9;
         }
-
-        Array<T> W(nn, T(0), scratch.allocator());
+        Array<T> W(nn, zero_val<T>(), scratch.allocator());
         for (usize i = 0; i < n; ++i) {
-            W[i + i * n] = T(b[1]);
-            V[i + i * n] = T(b[0]);
+            W[i + i * n] = T(as<R>(b[1]));
+            V[i + i * n] = T(as<R>(b[0]));
         }
         for (usize i = 0; i < nn; ++i) {
-            W[i] += b[3] * A2[i];
-            V[i] += b[2] * A2[i];
+            W[i] += as<R>(b[3]) * A2[i];
+            V[i] += as<R>(b[2]) * A2[i];
         }
         if (deg >= 5) {
-            Array<T> A4(nn, T(0), scratch.allocator());
+            Array<T> A4(nn, zero_val<T>(), scratch.allocator());
             square_gemm(A2.data(), A2.data(), A4.data(), n);
             for (usize i = 0; i < nn; ++i) {
-                W[i] += b[5] * A4[i];
-                V[i] += b[4] * A4[i];
+                W[i] += as<R>(b[5]) * A4[i];
+                V[i] += as<R>(b[4]) * A4[i];
             }
             if (deg >= 7) {
-                Array<T> A6(nn, T(0), scratch.allocator());
+                Array<T> A6(nn, zero_val<T>(), scratch.allocator());
                 square_gemm(A2.data(), A4.data(), A6.data(), n);
                 for (usize i = 0; i < nn; ++i) {
-                    W[i] += b[7] * A6[i];
-                    V[i] += b[6] * A6[i];
-                }
-                if (deg >= 9) {
-                    Array<T> A8(nn, T(0), scratch.allocator());
-                    square_gemm(A4.data(), A4.data(), A8.data(), n);
-                    for (usize i = 0; i < nn; ++i) {
-                        W[i] += b[9] * A8[i];
-                        V[i] += b[8] * A8[i];
-                    }
+                    W[i] += as<R>(b[7]) * A6[i];
+                    V[i] += as<R>(b[6]) * A6[i];
                 }
             }
         }
         square_gemm(A_s.data(), W.data(), U.data(), n);
     } else {
-        // Padé [13/13] using 4 extra GEMMs: A4, A6, A6*(...), A*(...).
-        Array<T> A4(nn, T(0), scratch.allocator());
-        Array<T> A6(nn, T(0), scratch.allocator());
-        Array<T> T1(nn, T(0), scratch.allocator());
-        Array<T> T2(nn, T(0), scratch.allocator());
-        square_gemm(A2.data(), A2.data(), A4.data(), n);
-        square_gemm(A2.data(), A4.data(), A6.data(), n);
+        if (s == 0 && as<f64>(a_norm) <= kTheta9) {
+            const f64* b = nullptr;
+            i32 deg = 9;
+            if (as<f64>(a_norm) <= kTheta3) {
+                b = b3;
+                deg = 3;
+            } else if (as<f64>(a_norm) <= kTheta5) {
+                b = b5;
+                deg = 5;
+            } else if (as<f64>(a_norm) <= kTheta7) {
+                b = b7;
+                deg = 7;
+            } else {
+                b = b9;
+                deg = 9;
+            }
+            Array<T> W(nn, zero_val<T>(), scratch.allocator());
+            for (usize i = 0; i < n; ++i) {
+                W[i + i * n] = T(as<R>(b[1]));
+                V[i + i * n] = T(as<R>(b[0]));
+            }
+            for (usize i = 0; i < nn; ++i) {
+                W[i] += as<R>(b[3]) * A2[i];
+                V[i] += as<R>(b[2]) * A2[i];
+            }
+            if (deg >= 5) {
+                Array<T> A4(nn, zero_val<T>(), scratch.allocator());
+                square_gemm(A2.data(), A2.data(), A4.data(), n);
+                for (usize i = 0; i < nn; ++i) {
+                    W[i] += as<R>(b[5]) * A4[i];
+                    V[i] += as<R>(b[4]) * A4[i];
+                }
+                if (deg >= 7) {
+                    Array<T> A6(nn, zero_val<T>(), scratch.allocator());
+                    square_gemm(A2.data(), A4.data(), A6.data(), n);
+                    for (usize i = 0; i < nn; ++i) {
+                        W[i] += as<R>(b[7]) * A6[i];
+                        V[i] += as<R>(b[6]) * A6[i];
+                    }
+                    if (deg >= 9) {
+                        Array<T> A8(nn, zero_val<T>(), scratch.allocator());
+                        square_gemm(A4.data(), A4.data(), A8.data(), n);
+                        for (usize i = 0; i < nn; ++i) {
+                            W[i] += as<R>(b[9]) * A8[i];
+                            V[i] += as<R>(b[8]) * A8[i];
+                        }
+                    }
+                }
+            }
+            square_gemm(A_s.data(), W.data(), U.data(), n);
+        } else {
+            Array<T> A4(nn, zero_val<T>(), scratch.allocator());
+            Array<T> A6(nn, zero_val<T>(), scratch.allocator());
+            Array<T> T1(nn, zero_val<T>(), scratch.allocator());
+            Array<T> T2(nn, zero_val<T>(), scratch.allocator());
+            square_gemm(A2.data(), A2.data(), A4.data(), n);
+            square_gemm(A2.data(), A4.data(), A6.data(), n);
 
-        // W_u = A6 * (b13*A6 + b11*A4 + b9*A2) + b7*A6 + b5*A4 + b3*A2 + b1*I
-        for (usize i = 0; i < nn; ++i) {
-            T1[i] = b13[13] * A6[i] + b13[11] * A4[i] + b13[9] * A2[i];
-        }
-        square_gemm(A6.data(), T1.data(), T2.data(), n);
-        for (usize i = 0; i < nn; ++i) {
-            T2[i] += b13[7] * A6[i] + b13[5] * A4[i] + b13[3] * A2[i];
-        }
-        for (usize i = 0; i < n; ++i) T2[i + i * n] += T(b13[1]);
-        square_gemm(A_s.data(), T2.data(), U.data(), n);
+            for (usize i = 0; i < nn; ++i) {
+                T1[i] = as<R>(b13[13]) * A6[i] + as<R>(b13[11]) * A4[i] + as<R>(b13[9]) * A2[i];
+            }
+            square_gemm(A6.data(), T1.data(), T2.data(), n);
+            for (usize i = 0; i < nn; ++i) {
+                T2[i] += as<R>(b13[7]) * A6[i] + as<R>(b13[5]) * A4[i] + as<R>(b13[3]) * A2[i];
+            }
+            for (usize i = 0; i < n; ++i) T2[i + i * n] += T(as<R>(b13[1]));
+            square_gemm(A_s.data(), T2.data(), U.data(), n);
 
-        // V = A6 * (b12*A6 + b10*A4 + b8*A2) + b6*A6 + b4*A4 + b2*A2 + b0*I
-        for (usize i = 0; i < nn; ++i) {
-            T1[i] = b13[12] * A6[i] + b13[10] * A4[i] + b13[8] * A2[i];
+            for (usize i = 0; i < nn; ++i) {
+                T1[i] = as<R>(b13[12]) * A6[i] + as<R>(b13[10]) * A4[i] + as<R>(b13[8]) * A2[i];
+            }
+            square_gemm(A6.data(), T1.data(), V.data(), n);
+            for (usize i = 0; i < nn; ++i) {
+                V[i] += as<R>(b13[6]) * A6[i] + as<R>(b13[4]) * A4[i] + as<R>(b13[2]) * A2[i];
+            }
+            for (usize i = 0; i < n; ++i) V[i + i * n] += T(as<R>(b13[0]));
         }
-        square_gemm(A6.data(), T1.data(), V.data(), n);
-        for (usize i = 0; i < nn; ++i) {
-            V[i] += b13[6] * A6[i] + b13[4] * A4[i] + b13[2] * A2[i];
-        }
-        for (usize i = 0; i < n; ++i) V[i + i * n] += T(b13[0]);
     }
 
-    // Solve (V - U) * X = (V + U)
-    Array<T> P(nn, T(0), scratch.allocator());
-    Array<T> Q(nn, T(0), scratch.allocator());
+    Array<T> P(nn, zero_val<T>(), scratch.allocator());
+    Array<T> Q(nn, zero_val<T>(), scratch.allocator());
     for (usize i = 0; i < nn; ++i) {
         P[i] = V[i] + U[i];
         Q[i] = V[i] - U[i];
@@ -170,7 +212,7 @@ bool expm_impl(const T* A, usize n, T* X, Allocator* alloc) noexcept {
     if (!la_solve(Q.data(), n, n, P.data(), n, X, scratch.allocator())) return false;
 
     if (s > 0) {
-        Array<T> tmp(nn, T(0), scratch.allocator());
+        Array<T> tmp(nn, zero_val<T>(), scratch.allocator());
         for (i32 k = 0; k < s; ++k) {
             square_gemm(X, X, tmp.data(), n);
             keel::mem_copy(X, tmp.data(), nn * sizeof(T));
@@ -179,37 +221,42 @@ bool expm_impl(const T* A, usize n, T* X, Allocator* alloc) noexcept {
     return true;
 }
 
-void schur_reconstruct(const c64* U, const c64* F, usize n, c64* X, Allocator* scratch_alloc) noexcept {
-    // X = U * F * U^H
-    Array<c64> F_Uh(n * n, c64(0.0, 0.0), scratch_alloc);
-    gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, n, n, n, c64(1.0, 0.0), F, n, U, n, c64(0.0, 0.0),
+template <typename C>
+void schur_reconstruct_c(const C* U, const C* F, usize n, C* X, Allocator* scratch_alloc) noexcept {
+    Array<C> F_Uh(n * n, zero_val<C>(), scratch_alloc);
+    gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, n, n, n, one_val<C>(), F, n, U, n, zero_val<C>(),
          F_Uh.data(), n);
-    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, c64(1.0, 0.0), U, n, F_Uh.data(), n,
-         c64(0.0, 0.0), X, n);
+    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one_val<C>(), U, n, F_Uh.data(), n,
+         zero_val<C>(), X, n);
 }
 
-void upper_tri_sqrt(const c64* T, usize n, c64* R) noexcept {
-    for (usize i = 0; i < n * n; ++i) R[i] = c64(0.0, 0.0);
-    for (usize i = 0; i < n; ++i) R[i + i * n] = keel::sqrt(T[i + i * n]);
+template <typename C>
+void upper_tri_sqrt_c(const C* T, usize n, C* R_out) noexcept {
+    using R = RealOf<C>;
+    const R smin = Limits<R>::kEpsilon * R(16);
+    for (usize i = 0; i < n * n; ++i) R_out[i] = zero_val<C>();
+    for (usize i = 0; i < n; ++i) R_out[i + i * n] = keel::sqrt(T[i + i * n]);
 
     for (usize j = 1; j < n; ++j) {
         for (isize i = as<isize>(j) - 1; i >= 0; --i) {
             const usize ui = as<usize>(i);
-            c64 sum = T[ui + j * n];
-            for (usize k = ui + 1; k < j; ++k) sum -= R[ui + k * n] * R[k + j * n];
-            c64 denom = R[ui + ui * n] + R[j + j * n];
-            if (keel::abs(denom) < 1e-14) denom = c64(1e-14, 0.0);
-            R[ui + j * n] = sum / denom;
+            C sum = T[ui + j * n];
+            for (usize k = ui + 1; k < j; ++k) sum -= R_out[ui + k * n] * R_out[k + j * n];
+            C denom = R_out[ui + ui * n] + R_out[j + j * n];
+            if (keel::abs(denom) < smin) denom = C(smin, R(0));
+            R_out[ui + j * n] = sum / denom;
         }
     }
 }
 
-[[nodiscard]] f64 mat_diff_i_1norm(const c64* M, usize n) noexcept {
-    f64 max_col = 0.0;
+template <typename C>
+[[nodiscard]] RealOf<C> mat_diff_i_1norm_c(const C* M, usize n) noexcept {
+    using R = RealOf<C>;
+    R max_col = R(0);
     for (usize j = 0; j < n; ++j) {
-        f64 col_sum = 0.0;
+        R col_sum = R(0);
         for (usize i = 0; i < n; ++i) {
-            const c64 diff = (i == j) ? (M[i + j * n] - c64(1.0, 0.0)) : M[i + j * n];
+            const C diff = (i == j) ? (M[i + j * n] - one_val<C>()) : M[i + j * n];
             col_sum += keel::abs(diff);
         }
         if (col_sum > max_col) max_col = col_sum;
@@ -217,217 +264,192 @@ void upper_tri_sqrt(const c64* T, usize n, c64* R) noexcept {
     return max_col;
 }
 
-// Solves upper-triangular system (I + t * E) * Y = E where E is upper-triangular.
-void solve_upper_ip_te(const c64* E, usize n, f64 t, c64* Y) noexcept {
-    for (usize i = 0; i < n * n; ++i) Y[i] = c64(0.0, 0.0);
+template <typename C>
+void solve_upper_ip_te_c(const C* E, usize n, RealOf<C> t, C* Y) noexcept {
+    for (usize i = 0; i < n * n; ++i) Y[i] = zero_val<C>();
     for (usize j = 0; j < n; ++j) {
         for (isize i = as<isize>(j); i >= 0; --i) {
             const usize ui = as<usize>(i);
-            c64 rhs = E[ui + j * n];
+            C rhs = E[ui + j * n];
             for (usize k = ui + 1; k <= j; ++k) {
                 rhs -= (t * E[ui + k * n]) * Y[k + j * n];
             }
-            const c64 diag = c64(1.0, 0.0) + t * E[ui + ui * n];
+            const C diag = one_val<C>() + t * E[ui + ui * n];
             Y[ui + j * n] = rhs / diag;
         }
     }
 }
 
-// Evaluates f(T_blk) for a confluent/clustered upper-triangular block T_blk of size m x m
-// using Cauchy contour integral Taylor coefficients around cluster mean sigma.
-void eval_confluent_block(const c64* T_blk, usize m, FunctionRef<c64(c64)> f, c64* F_blk,
-                          Allocator* scratch_alloc) noexcept {
-    for (usize i = 0; i < m * m; ++i) F_blk[i] = c64(0.0, 0.0);
+template <typename C>
+bool sqrtm_complex_impl(const C* A, usize n, C* X, Allocator* alloc) noexcept {
+    if (n == 0) return true;
+    ArenaTemp scratch = get_scratch(alloc);
+    Array<C> U(n * n, zero_val<C>(), scratch.allocator());
+    Array<C> T(n * n, zero_val<C>(), scratch.allocator());
+    if (!schur_complex(A, n, U.data(), T.data(), scratch.allocator())) return false;
+
+    Array<C> R_mat(n * n, zero_val<C>(), scratch.allocator());
+    upper_tri_sqrt_c(T.data(), n, R_mat.data());
+    schur_reconstruct_c(U.data(), R_mat.data(), n, X, scratch.allocator());
+    return true;
+}
+
+template <typename C>
+bool logm_complex_impl(const C* A, usize n, C* X, Allocator* alloc) noexcept {
+    using R = RealOf<C>;
+    if (n == 0) return true;
+
+    ArenaTemp scratch = get_scratch(alloc);
+    Array<C> U(n * n, zero_val<C>(), scratch.allocator());
+    Array<C> T(n * n, zero_val<C>(), scratch.allocator());
+    if (!schur_complex(A, n, U.data(), T.data(), scratch.allocator())) return false;
+
+    Array<C> diag_orig(n, zero_val<C>(), scratch.allocator());
+    for (usize i = 0; i < n; ++i) {
+        diag_orig[i] = T[i + i * n];
+        const R d = keel::abs(diag_orig[i]);
+        if (d == R(0) || !keel::is_finite(d)) return false;
+    }
+
+    i32 s_count = 0;
+    Array<C> T_next(n * n, zero_val<C>(), scratch.allocator());
+    while (s_count < 64 && mat_diff_i_1norm_c(T.data(), n) > R(0.25)) {
+        upper_tri_sqrt_c(T.data(), n, T_next.data());
+        keel::mem_copy(T.data(), T_next.data(), n * n * sizeof(C));
+        ++s_count;
+    }
+
+    Array<C> E(n * n, zero_val<C>(), scratch.allocator());
+    for (usize j = 0; j < n; ++j) {
+        for (usize i = 0; i <= j; ++i) {
+            E[i + j * n] = (i == j) ? (T[i + j * n] - one_val<C>()) : T[i + j * n];
+        }
+    }
+
+    static constexpr f64 kGlNodes[7] = {
+        0.025446043828620701, 0.12923440720030277, 0.29707742431130141, 0.5,
+        0.70292257568869854,  0.87076559279969723, 0.9745539561713793,
+    };
+    static constexpr f64 kGlWeights[7] = {
+        0.064742483084434865, 0.13985269574463843, 0.19091502525255935, 0.20897959183673465,
+        0.19091502525255935,  0.13985269574463843, 0.064742483084434865,
+    };
+
+    Array<C> log_t(n * n, zero_val<C>(), scratch.allocator());
+    Array<C> Y(n * n, zero_val<C>(), scratch.allocator());
+    for (usize q = 0; q < 7; ++q) {
+        solve_upper_ip_te_c(E.data(), n, as<R>(kGlNodes[q]), Y.data());
+        const R w = as<R>(kGlWeights[q]);
+        for (usize i = 0; i < n * n; ++i) log_t[i] += w * Y[i];
+    }
+
+    const R scale = as<R>(keel::ldexp(1.0, s_count));
+    for (usize i = 0; i < n * n; ++i) log_t[i] *= scale;
+    for (usize i = 0; i < n; ++i) log_t[i + i * n] = keel::log(diag_orig[i]);
+
+    schur_reconstruct_c(U.data(), log_t.data(), n, X, scratch.allocator());
+    return true;
+}
+
+template <typename C>
+void eval_confluent_block_c(const C* T_blk, usize m, FunctionRef<C(C)> f, C* F_blk,
+                            Allocator* scratch_alloc) noexcept {
+    using R = RealOf<C>;
+    for (usize i = 0; i < m * m; ++i) F_blk[i] = zero_val<C>();
     if (m == 1) {
         F_blk[0] = f(T_blk[0]);
         return;
     }
 
-    c64 sigma(0.0, 0.0);
+    C sigma = zero_val<C>();
     for (usize i = 0; i < m; ++i) sigma += T_blk[i + i * m];
-    sigma /= as<f64>(m);
+    sigma /= as<R>(m);
 
-    f64 max_dev = 0.0;
+    R max_dev = R(0);
     for (usize i = 0; i < m; ++i) {
-        const f64 d = keel::abs(T_blk[i + i * m] - sigma);
+        const R d = keel::abs(T_blk[i + i * m] - sigma);
         if (d > max_dev) max_dev = d;
     }
 
-    // Choose safe analytic contour radius enclosing all block eigenvalues while staying away from origin singularities.
-    const f64 abs_sig = keel::abs(sigma);
-    f64 r = (abs_sig > 0.0) ? linalg_detail::linalg_min(0.05 * linalg_detail::linalg_max(1.0, abs_sig), 0.25 * abs_sig)
-                            : 0.05;
-    if (2.5 * max_dev > r) r = 2.5 * max_dev;
-    if (r < 1e-4) r = 1e-4;
+    const R abs_sig = keel::abs(sigma);
+    R r = (abs_sig > R(0)) ? linalg_detail::linalg_min(R(0.05) * linalg_detail::linalg_max(R(1), abs_sig),
+                                                       R(0.25) * abs_sig)
+                           : R(0.05);
+    if (R(2.5) * max_dev > r) r = R(2.5) * max_dev;
+    if (r < R(1e-4)) r = R(1e-4);
 
     constexpr usize kNumPts = 64;
     const usize max_order = linalg_detail::linalg_min(m + 10, usize{24});
-    Array<c64> fvals(kNumPts, c64(0.0, 0.0), scratch_alloc);
+    Array<C> fvals(kNumPts, zero_val<C>(), scratch_alloc);
     for (usize q = 0; q < kNumPts; ++q) {
-        const f64 theta = (2.0 * kPi * as<f64>(q)) / as<f64>(kNumPts);
-        const c64 z = sigma + r * c64(keel::cos(theta), keel::sin(theta));
+        const R theta = as<R>((2.0 * kPi * as<f64>(q)) / as<f64>(kNumPts));
+        const C z = sigma + r * C(keel::cos(theta), keel::sin(theta));
         fvals[q] = f(z);
     }
 
-    // M = T_blk - sigma * I (upper triangular with small diagonal)
-    Array<c64> M(m * m, c64(0.0, 0.0), scratch_alloc);
+    Array<C> M(m * m, zero_val<C>(), scratch_alloc);
     for (usize j = 0; j < m; ++j) {
         for (usize i = 0; i <= j; ++i) {
             M[i + j * m] = (i == j) ? (T_blk[i + j * m] - sigma) : T_blk[i + j * m];
         }
     }
 
-    Array<c64> Mpow(m * m, c64(0.0, 0.0), scratch_alloc);
-    Array<c64> Mnext(m * m, c64(0.0, 0.0), scratch_alloc);
-    for (usize i = 0; i < m; ++i) Mpow[i + i * m] = c64(1.0, 0.0);
+    Array<C> Mpow(m * m, zero_val<C>(), scratch_alloc);
+    Array<C> Mnext(m * m, zero_val<C>(), scratch_alloc);
+    for (usize i = 0; i < m; ++i) Mpow[i + i * m] = one_val<C>();
 
-    f64 r_pow = 1.0;
-    f64 f_norm = 0.0;
+    R r_pow = R(1);
+    R f_norm = R(0);
+    const R stop_tol = R(32) * Limits<R>::kEpsilon;
     for (usize p = 0; p <= max_order; ++p) {
-        c64 cp(0.0, 0.0);
+        C cp = zero_val<C>();
         for (usize q = 0; q < kNumPts; ++q) {
-            const f64 ang = -(2.0 * kPi * as<f64>(q) * as<f64>(p)) / as<f64>(kNumPts);
-            cp += fvals[q] * c64(keel::cos(ang), keel::sin(ang));
+            const R ang = as<R>(-(2.0 * kPi * as<f64>(q) * as<f64>(p)) / as<f64>(kNumPts));
+            cp += fvals[q] * C(keel::cos(ang), keel::sin(ang));
         }
-        cp /= (as<f64>(kNumPts) * r_pow);
+        cp /= (as<R>(kNumPts) * r_pow);
 
-        f64 term_norm = 0.0;
+        R term_norm = R(0);
         for (usize i = 0; i < m * m; ++i) {
-            const c64 add = cp * Mpow[i];
+            const C add = cp * Mpow[i];
             F_blk[i] += add;
-            const f64 a = keel::abs(add);
+            const R a = keel::abs(add);
             if (a > term_norm) term_norm = a;
-            const f64 fn = keel::abs(F_blk[i]);
+            const R fn = keel::abs(F_blk[i]);
             if (fn > f_norm) f_norm = fn;
         }
-        if (p >= m && term_norm <= 1e-15 * linalg_detail::linalg_max(1.0, f_norm)) break;
+        if (p >= m && term_norm <= stop_tol * linalg_detail::linalg_max(R(1), f_norm)) break;
 
         if (p < max_order) {
-            // Mnext = Mpow * M (both upper triangular)
-            for (usize i = 0; i < m * m; ++i) Mnext[i] = c64(0.0, 0.0);
+            for (usize i = 0; i < m * m; ++i) Mnext[i] = zero_val<C>();
             for (usize j = 0; j < m; ++j) {
                 for (usize i = 0; i <= j; ++i) {
-                    c64 s(0.0, 0.0);
+                    C s = zero_val<C>();
                     for (usize k = i; k <= j; ++k) s += Mpow[i + k * m] * M[k + j * m];
                     Mnext[i + j * m] = s;
                 }
             }
-            keel::mem_copy(Mpow.data(), Mnext.data(), m * m * sizeof(c64));
+            keel::mem_copy(Mpow.data(), Mnext.data(), m * m * sizeof(C));
             r_pow *= r;
         }
     }
 
-    // Exact diagonal when eigenvalues are distinct enough from sigma.
-    for (usize i = 0; i < m; ++i) {
-        F_blk[i + i * m] = f(T_blk[i + i * m]);
-    }
+    for (usize i = 0; i < m; ++i) F_blk[i + i * m] = f(T_blk[i + i * m]);
 }
 
-} // namespace
-
-bool expm(const f64* A, usize n, f64* X, Allocator* alloc) noexcept {
-    return expm_impl(A, n, X, alloc);
-}
-
-bool expm(const c64* A, usize n, c64* X, Allocator* alloc) noexcept {
-    return expm_impl(A, n, X, alloc);
-}
-
-bool sqrtm(const c64* A, usize n, c64* X, Allocator* alloc) noexcept {
+template <typename C>
+bool funm_complex_impl(const C* A, usize n, FunctionRef<C(C)> f, C* X, Allocator* alloc) noexcept {
+    using R = RealOf<C>;
     if (n == 0) return true;
 
     ArenaTemp scratch = get_scratch(alloc);
-    Array<c64> U(n * n, c64(0.0, 0.0), scratch.allocator());
-    Array<c64> T(n * n, c64(0.0, 0.0), scratch.allocator());
+    Array<C> U(n * n, zero_val<C>(), scratch.allocator());
+    Array<C> T(n * n, zero_val<C>(), scratch.allocator());
     if (!schur_complex(A, n, U.data(), T.data(), scratch.allocator())) return false;
 
-    Array<c64> R(n * n, c64(0.0, 0.0), scratch.allocator());
-    upper_tri_sqrt(T.data(), n, R.data());
-    schur_reconstruct(U.data(), R.data(), n, X, scratch.allocator());
-    return true;
-}
-
-bool logm(const c64* A, usize n, c64* X, Allocator* alloc) noexcept {
-    if (n == 0) return true;
-
-    ArenaTemp scratch = get_scratch(alloc);
-    Array<c64> U(n * n, c64(0.0, 0.0), scratch.allocator());
-    Array<c64> T(n * n, c64(0.0, 0.0), scratch.allocator());
-    if (!schur_complex(A, n, U.data(), T.data(), scratch.allocator())) return false;
-
-    Array<c64> diag_orig(n, c64(0.0, 0.0), scratch.allocator());
-    for (usize i = 0; i < n; ++i) {
-        diag_orig[i] = T[i + i * n];
-        const f64 d = keel::abs(diag_orig[i]);
-        if (d == 0.0 || !keel::is_finite(d)) return false;
-    }
-
-    i32 s_count = 0;
-    Array<c64> T_next(n * n, c64(0.0, 0.0), scratch.allocator());
-    while (s_count < 64 && mat_diff_i_1norm(T.data(), n) > 0.25) {
-        upper_tri_sqrt(T.data(), n, T_next.data());
-        keel::mem_copy(T.data(), T_next.data(), n * n * sizeof(c64));
-        ++s_count;
-    }
-
-    Array<c64> E(n * n, c64(0.0, 0.0), scratch.allocator());
-    for (usize j = 0; j < n; ++j) {
-        for (usize i = 0; i <= j; ++i) {
-            E[i + j * n] = (i == j) ? (T[i + j * n] - c64(1.0, 0.0)) : T[i + j * n];
-        }
-    }
-
-    // 7-point Gauss-Legendre quadrature on [0, 1] (equivalent to [7/7] Padé of log(I + E),
-    // achieving < 2e-16 relative error for ||E||_1 <= 0.25).
-    static constexpr f64 kGlNodes[7] = {
-        0.025446043828620701,
-        0.12923440720030277,
-        0.29707742431130141,
-        0.5,
-        0.70292257568869854,
-        0.87076559279969723,
-        0.9745539561713793,
-    };
-    static constexpr f64 kGlWeights[7] = {
-        0.064742483084434865,
-        0.13985269574463843,
-        0.19091502525255935,
-        0.20897959183673465,
-        0.19091502525255935,
-        0.13985269574463843,
-        0.064742483084434865,
-    };
-
-    Array<c64> log_t(n * n, c64(0.0, 0.0), scratch.allocator());
-    Array<c64> Y(n * n, c64(0.0, 0.0), scratch.allocator());
-    for (usize q = 0; q < 7; ++q) {
-        solve_upper_ip_te(E.data(), n, kGlNodes[q], Y.data());
-        const f64 w = kGlWeights[q];
-        for (usize i = 0; i < n * n; ++i) log_t[i] += w * Y[i];
-    }
-
-    const f64 scale = keel::ldexp(1.0, s_count);
-    for (usize i = 0; i < n * n; ++i) log_t[i] *= scale;
-    // Restore exact principal-branch diagonal log(T_ii) to avoid 2^s rounding drift.
-    for (usize i = 0; i < n; ++i) log_t[i + i * n] = keel::log(diag_orig[i]);
-
-    schur_reconstruct(U.data(), log_t.data(), n, X, scratch.allocator());
-    return true;
-}
-
-bool funm(const c64* A, usize n, FunctionRef<c64(c64)> f, c64* X, Allocator* alloc) noexcept {
-    if (n == 0) return true;
-
-    ArenaTemp scratch = get_scratch(alloc);
-    Array<c64> U(n * n, c64(0.0, 0.0), scratch.allocator());
-    Array<c64> T(n * n, c64(0.0, 0.0), scratch.allocator());
-    if (!schur_complex(A, n, U.data(), T.data(), scratch.allocator())) return false;
-
-    // Davies-Higham Schur-Parlett blocking: cluster eigenvalues within delta = 0.05.
-    constexpr f64 kDelta = 0.05;
+    constexpr R kDelta = R(0.05);
     Array<usize> cluster_id(n, usize{0}, scratch.allocator());
     for (usize i = 0; i < n; ++i) cluster_id[i] = i;
-
     auto find_root = [&](usize x) noexcept -> usize {
         while (cluster_id[x] != x) {
             cluster_id[x] = cluster_id[cluster_id[x]];
@@ -438,17 +460,15 @@ bool funm(const c64* A, usize n, FunctionRef<c64(c64)> f, c64* X, Allocator* all
 
     for (usize i = 0; i < n; ++i) {
         for (usize j = i + 1; j < n; ++j) {
-            const f64 scale = linalg_detail::linalg_max(1.0, linalg_detail::linalg_max(keel::abs(T[i + i * n]),
-                                                                                        keel::abs(T[j + j * n])));
+            const R scale = linalg_detail::linalg_max(R(1), linalg_detail::linalg_max(keel::abs(T[i + i * n]),
+                                                                                      keel::abs(T[j + j * n])));
             if (keel::abs(T[i + i * n] - T[j + j * n]) <= kDelta * scale) {
-                const usize ri = find_root(i);
-                const usize rj = find_root(j);
+                const usize ri = find_root(i), rj = find_root(j);
                 if (ri != rj) cluster_id[rj] = ri;
             }
         }
     }
 
-    // Relabel clusters densely 0..num_blocks-1.
     Array<usize> root_to_blk(n, n, scratch.allocator());
     Array<usize> blk_sizes(scratch.allocator());
     usize num_blocks = 0;
@@ -462,7 +482,6 @@ bool funm(const c64* A, usize n, FunctionRef<c64(c64)> f, c64* X, Allocator* all
         ++blk_sizes[cluster_id[i]];
     }
 
-    // Reorder Schur form so clusters are contiguous: pull cluster c to front for c = num_blocks-1 down to 0.
     if (num_blocks > 1) {
         Array<u8> sel(n, u8{0}, scratch.allocator());
         Array<usize> cur_cid(n, usize{0}, scratch.allocator());
@@ -471,7 +490,6 @@ bool funm(const c64* A, usize n, FunctionRef<c64(c64)> f, c64* X, Allocator* all
             const usize uc = as<usize>(c);
             for (usize i = 0; i < n; ++i) sel[i] = (cur_cid[i] == uc) ? u8{1} : u8{0};
             ordschur_complex(U.data(), T.data(), n, sel.data(), scratch.allocator());
-            // Mirror exact bubble-reorder on cur_cid.
             for (usize i = 0; i < n; ++i) {
                 for (isize j = as<isize>(n) - 2; j >= as<isize>(i); --j) {
                     const usize uj = as<usize>(j);
@@ -487,199 +505,328 @@ bool funm(const c64* A, usize n, FunctionRef<c64(c64)> f, c64* X, Allocator* all
     Array<usize> blk_off(num_blocks + 1, usize{0}, scratch.allocator());
     for (usize b = 0; b < num_blocks; ++b) blk_off[b + 1] = blk_off[b] + blk_sizes[b];
 
-    Array<c64> F(n * n, c64(0.0, 0.0), scratch.allocator());
-
-    // 1. Evaluate each diagonal block F_{bb} = f(T_{bb}).
+    Array<C> F(n * n, zero_val<C>(), scratch.allocator());
     for (usize b = 0; b < num_blocks; ++b) {
-        const usize s0 = blk_off[b];
-        const usize mb = blk_sizes[b];
+        const usize s0 = blk_off[b], mb = blk_sizes[b];
         if (mb == 1) {
             F[s0 + s0 * n] = f(T[s0 + s0 * n]);
         } else {
-            Array<c64> T_blk(mb * mb, c64(0.0, 0.0), scratch.allocator());
-            Array<c64> F_blk(mb * mb, c64(0.0, 0.0), scratch.allocator());
+            Array<C> T_blk(mb * mb, zero_val<C>(), scratch.allocator());
+            Array<C> F_blk(mb * mb, zero_val<C>(), scratch.allocator());
             for (usize j = 0; j < mb; ++j) {
-                for (usize i = 0; i <= j; ++i) {
-                    T_blk[i + j * mb] = T[(s0 + i) + (s0 + j) * n];
-                }
+                for (usize i = 0; i <= j; ++i) T_blk[i + j * mb] = T[(s0 + i) + (s0 + j) * n];
             }
-            eval_confluent_block(T_blk.data(), mb, f, F_blk.data(), scratch.allocator());
+            eval_confluent_block_c(T_blk.data(), mb, f, F_blk.data(), scratch.allocator());
             for (usize j = 0; j < mb; ++j) {
-                for (usize i = 0; i <= j; ++i) {
-                    F[(s0 + i) + (s0 + j) * n] = F_blk[i + j * mb];
-                }
+                for (usize i = 0; i <= j; ++i) F[(s0 + i) + (s0 + j) * n] = F_blk[i + j * mb];
             }
         }
     }
 
-    // 2. Block Parlett recurrence: solve T_{aa}*F_{ab} - F_{ab}*T_{bb} = R_{ab}.
     for (usize b = 1; b < num_blocks; ++b) {
-        const usize sb = blk_off[b];
-        const usize nb = blk_sizes[b];
+        const usize sb = blk_off[b], nb = blk_sizes[b];
         for (isize a = as<isize>(b) - 1; a >= 0; --a) {
-            const usize ua = as<usize>(a);
-            const usize sa = blk_off[ua];
-            const usize na = blk_sizes[ua];
-
-            // Compute R_{ab} = F_{aa}*T_{ab} - T_{ab}*F_{bb} + sum_{k=a+1}^{b-1} (F_{ak}*T_{kb} - T_{ak}*F_{kb})
+            const usize ua = as<usize>(a), sa = blk_off[ua], na = blk_sizes[ua];
             for (usize j = 0; j < nb; ++j) {
                 for (isize i = as<isize>(na) - 1; i >= 0; --i) {
-                    const usize ui = as<usize>(i);
-                    const usize gi = sa + ui;
-                    const usize gj = sb + j;
-                    c64 rhs(0.0, 0.0);
-                    // F_{aa} * T_{ab}
+                    const usize ui = as<usize>(i), gi = sa + ui, gj = sb + j;
+                    C rhs = zero_val<C>();
                     for (usize k = ui; k < na; ++k) rhs += F[gi + (sa + k) * n] * T[(sa + k) + gj * n];
-                    // - T_{ab} * F_{bb}
                     for (usize k = 0; k <= j; ++k) rhs -= T[gi + (sb + k) * n] * F[(sb + k) + gj * n];
-                    // Intermediate blocks k in (a, b)
-                    for (usize k = sa + na; k < sb; ++k) {
-                        rhs += F[gi + k * n] * T[k + gj * n] - T[gi + k * n] * F[k + gj * n];
-                    }
-                    // Triangular Sylvester back-sub terms within (a, b)
+                    for (usize k = sa + na; k < sb; ++k) rhs += F[gi + k * n] * T[k + gj * n] - T[gi + k * n] * F[k + gj * n];
                     for (usize k = ui + 1; k < na; ++k) rhs -= T[gi + (sa + k) * n] * F[(sa + k) + gj * n];
                     for (usize k = 0; k < j; ++k) rhs += F[gi + (sb + k) * n] * T[(sb + k) + gj * n];
-
-                    const c64 denom = T[gi + gi * n] - T[gj + gj * n];
+                    const C denom = T[gi + gi * n] - T[gj + gj * n];
                     F[gi + gj * n] = rhs / denom;
                 }
             }
         }
     }
 
-    schur_reconstruct(U.data(), F.data(), n, X, scratch.allocator());
+    schur_reconstruct_c(U.data(), F.data(), n, X, scratch.allocator());
     return true;
 }
 
-bool sylvester(const c64* A, usize m, const c64* B, usize n, const c64* C, c64* X, Allocator* alloc) noexcept {
+template <typename R>
+bool sqrtm_real_impl(const R* A, usize n, R* X, Allocator* alloc) noexcept {
+    using C = Complex<R>;
+    if (n == 0) return true;
+    ArenaTemp scratch = get_scratch(alloc);
+    Array<C> Ac(n * n, zero_val<C>(), scratch.allocator());
+    Array<C> Xc(n * n, zero_val<C>(), scratch.allocator());
+    for (usize i = 0; i < n * n; ++i) Ac[i] = C(A[i], R(0));
+    if (!sqrtm_complex_impl(Ac.data(), n, Xc.data(), scratch.allocator())) return false;
+
+    R re_nrm = R(0), im_nrm = R(0);
+    for (usize i = 0; i < n * n; ++i) {
+        re_nrm = linalg_detail::linalg_max(re_nrm, keel::abs(Xc[i].real()));
+        im_nrm = linalg_detail::linalg_max(im_nrm, keel::abs(Xc[i].imag()));
+        X[i] = Xc[i].real();
+    }
+    return im_nrm <= R(128) * Limits<R>::kEpsilon * as<R>(n) * linalg_detail::linalg_max(R(1), re_nrm);
+}
+
+template <typename R>
+bool logm_real_impl(const R* A, usize n, R* X, Allocator* alloc) noexcept {
+    using C = Complex<R>;
+    if (n == 0) return true;
+    ArenaTemp scratch = get_scratch(alloc);
+    Array<C> Ac(n * n, zero_val<C>(), scratch.allocator());
+    Array<C> Xc(n * n, zero_val<C>(), scratch.allocator());
+    for (usize i = 0; i < n * n; ++i) Ac[i] = C(A[i], R(0));
+    if (!logm_complex_impl(Ac.data(), n, Xc.data(), scratch.allocator())) return false;
+
+    R re_nrm = R(0), im_nrm = R(0);
+    for (usize i = 0; i < n * n; ++i) {
+        re_nrm = linalg_detail::linalg_max(re_nrm, keel::abs(Xc[i].real()));
+        im_nrm = linalg_detail::linalg_max(im_nrm, keel::abs(Xc[i].imag()));
+        X[i] = Xc[i].real();
+    }
+    return im_nrm <= R(128) * Limits<R>::kEpsilon * as<R>(n) * linalg_detail::linalg_max(R(1), re_nrm);
+}
+
+template <typename R>
+bool funm_real_impl(const R* A, usize n, FunctionRef<Complex<R>(Complex<R>)> f, R* X, Allocator* alloc) noexcept {
+    using C = Complex<R>;
+    if (n == 0) return true;
+    ArenaTemp scratch = get_scratch(alloc);
+    Array<C> Ac(n * n, zero_val<C>(), scratch.allocator());
+    Array<C> Xc(n * n, zero_val<C>(), scratch.allocator());
+    for (usize i = 0; i < n * n; ++i) Ac[i] = C(A[i], R(0));
+    if (!funm_complex_impl(Ac.data(), n, f, Xc.data(), scratch.allocator())) return false;
+
+    R re_nrm = R(0), im_nrm = R(0);
+    for (usize i = 0; i < n * n; ++i) {
+        re_nrm = linalg_detail::linalg_max(re_nrm, keel::abs(Xc[i].real()));
+        im_nrm = linalg_detail::linalg_max(im_nrm, keel::abs(Xc[i].imag()));
+        X[i] = Xc[i].real();
+    }
+    return im_nrm <= R(128) * Limits<R>::kEpsilon * as<R>(n) * linalg_detail::linalg_max(R(1), re_nrm);
+}
+
+// Native Real Bartels-Stewart (*trsyl) via real Schur form (avoids 4x complex overhead)
+template <typename R>
+bool sylvester_real_impl(const R* A, usize m, const R* B, usize n, const R* C_mat, R* X, Allocator* alloc) noexcept {
     if (m == 0 || n == 0) return true;
 
     ArenaTemp scratch = get_scratch(alloc);
-    Array<c64> Ua(m * m, c64(0.0, 0.0), scratch.allocator());
-    Array<c64> Ta(m * m, c64(0.0, 0.0), scratch.allocator());
-    Array<c64> Ub(n * n, c64(0.0, 0.0), scratch.allocator());
-    Array<c64> Tb(n * n, c64(0.0, 0.0), scratch.allocator());
+    Array<R> Ua(m * m, R(0), scratch.allocator()), Ta(m * m, R(0), scratch.allocator());
+    Array<R> Ub(n * n, R(0), scratch.allocator()), Tb(n * n, R(0), scratch.allocator());
+    schur_real(A, m, Ua.data(), Ta.data(), scratch.allocator());
+    schur_real(B, n, Ub.data(), Tb.data(), scratch.allocator());
+
+    R norm_a = mat_1norm(Ta.data(), m), norm_b = mat_1norm(Tb.data(), n);
+    const R smin = R(16) * Limits<R>::kEpsilon * linalg_detail::linalg_max(R(1), linalg_detail::linalg_max(norm_a, norm_b));
+
+    Array<R> UaT_C(m * n, R(0), scratch.allocator());
+    Array<R> Y(m * n, R(0), scratch.allocator());
+    gemm(MatrixTranspose::Trans, MatrixTranspose::NoTrans, m, n, m, R(1), Ua.data(), m, C_mat, m, R(0), UaT_C.data(), m);
+    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, n, R(1), UaT_C.data(), m, Ub.data(), n, R(0), Y.data(), m);
+
+    // Solve Ta * Y + Y * Tb = C_tilde blockwise (1x1 and 2x2 Schur blocks)
+    usize jb = 0;
+    while (jb < n) {
+        const usize nb = (jb + 1 < n && Tb[(jb + 1) + jb * n] != R(0)) ? 2 : 1;
+        isize ia_end = as<isize>(m);
+        while (ia_end > 0) {
+            const usize ihi = as<usize>(ia_end) - 1;
+            const usize na = (ihi >= 1 && Ta[ihi + (ihi - 1) * m] != R(0)) ? 2 : 1;
+            const usize ia = ihi + 1 - na;
+
+            R rhs[4]{};
+            for (usize c = 0; c < nb; ++c) {
+                for (usize r = 0; r < na; ++r) {
+                    R val = Y[(ia + r) + (jb + c) * m];
+                    for (usize k = ia + na; k < m; ++k) val -= Ta[(ia + r) + k * m] * Y[k + (jb + c) * m];
+                    for (usize k = 0; k < jb; ++k) val -= Y[(ia + r) + k * m] * Tb[k + (jb + c) * n];
+                    rhs[r + c * na] = val;
+                }
+            }
+            if (na == 1 && nb == 1) {
+                const R denom = Ta[ia + ia * m] + Tb[jb + jb * n];
+                if (keel::abs(denom) <= smin) return false;
+                Y[ia + jb * m] = rhs[0] / denom;
+            } else {
+                R xblk[4]{}, scl = R(1);
+                lasy2_impl(false, false, 1, na, nb, Ta.data() + ia + ia * m, m, Tb.data() + jb + jb * n, n, rhs, na, scl,
+                           xblk, na);
+                for (usize c = 0; c < nb; ++c) {
+                    for (usize r = 0; r < na; ++r) Y[(ia + r) + (jb + c) * m] = xblk[r + c * na] / scl;
+                }
+            }
+            ia_end -= as<isize>(na);
+        }
+        jb += nb;
+    }
+
+    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, m, R(1), Ua.data(), m, Y.data(), m, R(0), UaT_C.data(), m);
+    gemm(MatrixTranspose::NoTrans, MatrixTranspose::Trans, m, n, n, R(1), UaT_C.data(), m, Ub.data(), n, R(0), X, m);
+    return true;
+}
+
+template <typename C>
+bool sylvester_complex_impl(const C* A, usize m, const C* B, usize n, const C* C_mat, C* X,
+                            Allocator* alloc) noexcept {
+    using R = RealOf<C>;
+    if (m == 0 || n == 0) return true;
+
+    ArenaTemp scratch = get_scratch(alloc);
+    Array<C> Ua(m * m, zero_val<C>(), scratch.allocator()), Ta(m * m, zero_val<C>(), scratch.allocator());
+    Array<C> Ub(n * n, zero_val<C>(), scratch.allocator()), Tb(n * n, zero_val<C>(), scratch.allocator());
 
     if (!schur_complex(A, m, Ua.data(), Ta.data(), scratch.allocator())) return false;
     if (!schur_complex(B, n, Ub.data(), Tb.data(), scratch.allocator())) return false;
 
-    f64 scale = 1.0;
+    R scale = R(1);
     for (usize i = 0; i < m; ++i) scale = linalg_detail::linalg_max(scale, keel::abs(Ta[i + i * m]));
     for (usize j = 0; j < n; ++j) scale = linalg_detail::linalg_max(scale, keel::abs(Tb[j + j * n]));
-    const f64 sing_tol = 1e-14 * scale;
+    const R sing_tol = R(32) * Limits<R>::kEpsilon * scale;
 
-    // C_tilde = Ua^H * C * Ub
-    Array<c64> UaH_C(m * n, c64(0.0, 0.0), scratch.allocator());
-    Array<c64> C_tilde(m * n, c64(0.0, 0.0), scratch.allocator());
-    gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, m, n, m, c64(1.0, 0.0), Ua.data(), m, C, m,
-         c64(0.0, 0.0), UaH_C.data(), m);
-    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, n, c64(1.0, 0.0), UaH_C.data(), m, Ub.data(), n,
-         c64(0.0, 0.0), C_tilde.data(), m);
+    Array<C> UaH_C(m * n, zero_val<C>(), scratch.allocator());
+    Array<C> C_tilde(m * n, zero_val<C>(), scratch.allocator());
+    gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, m, n, m, one_val<C>(), Ua.data(), m, C_mat, m,
+         zero_val<C>(), UaH_C.data(), m);
+    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, n, one_val<C>(), UaH_C.data(), m, Ub.data(), n,
+         zero_val<C>(), C_tilde.data(), m);
 
-    Array<c64> Y(m * n, c64(0.0, 0.0), scratch.allocator());
+    Array<C> Y(m * n, zero_val<C>(), scratch.allocator());
     for (usize j = 0; j < n; ++j) {
         for (isize i = as<isize>(m) - 1; i >= 0; --i) {
             const usize ui = as<usize>(i);
-            c64 s = C_tilde[ui + j * m];
+            C s = C_tilde[ui + j * m];
             for (usize k = ui + 1; k < m; ++k) s -= Ta[ui + k * m] * Y[k + j * m];
             for (usize k = 0; k < j; ++k) s -= Y[ui + k * m] * Tb[k + j * n];
-            const c64 denom = Ta[ui + ui * m] + Tb[j + j * n];
+            const C denom = Ta[ui + ui * m] + Tb[j + j * n];
             if (keel::abs(denom) <= sing_tol) return false;
             Y[ui + j * m] = s / denom;
         }
     }
 
-    // X = Ua * Y * Ub^H
-    Array<c64> Ua_Y(m * n, c64(0.0, 0.0), scratch.allocator());
-    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, m, c64(1.0, 0.0), Ua.data(), m, Y.data(), m,
-         c64(0.0, 0.0), Ua_Y.data(), m);
-    gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, m, n, n, c64(1.0, 0.0), Ua_Y.data(), m, Ub.data(), n,
-         c64(0.0, 0.0), X, m);
+    Array<C> Ua_Y(m * n, zero_val<C>(), scratch.allocator());
+    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, m, one_val<C>(), Ua.data(), m, Y.data(), m,
+         zero_val<C>(), Ua_Y.data(), m);
+    gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, m, n, n, one_val<C>(), Ua_Y.data(), m, Ub.data(), n,
+         zero_val<C>(), X, m);
     return true;
 }
 
-bool expmv(f64 t, const f64* A, usize n, const f64* v, f64* out, Allocator* alloc) noexcept {
+template <typename T>
+bool expmv_impl(RealOf<T> t, const T* A, usize n, const T* v, T* out, Allocator* alloc) noexcept {
+    using R = RealOf<T>;
     if (n == 0) return true;
     if (!keel::is_finite(t)) return false;
 
-    if (t == 0.0) {
-        keel::mem_copy(out, v, n * sizeof(f64));
+    if (t == R(0)) {
+        keel::mem_copy(out, v, n * sizeof(T));
         return true;
     }
 
-    const f64 a_norm = mat_1norm(A, n);
+    const R a_norm = mat_1norm(A, n);
     if (!keel::is_finite(a_norm)) return false;
 
-    const f64 beta0 = nrm2(n, v);
+    const R beta0 = nrm2(n, v);
     if (!keel::is_finite(beta0)) return false;
-    if (beta0 == 0.0) {
-        for (usize i = 0; i < n; ++i) out[i] = 0.0;
+    if (beta0 == R(0)) {
+        for (usize i = 0; i < n; ++i) out[i] = zero_val<T>();
         return true;
     }
 
-    // Step-splitting keeps ||dt * A||_1 <= 2.0 so m <= 30 Arnoldi converges to machine precision
-    // even for large |t| * ||A||.
-    const f64 ta_norm = keel::abs(t) * a_norm;
+    const R ta_norm = keel::abs(t) * a_norm;
     const usize m = linalg_detail::linalg_min(usize{30}, n);
-    const usize num_steps = (m == n || ta_norm <= 2.0) ? usize{1} : as<usize>(keel::ceil(ta_norm / 2.0));
-    const f64 dt = t / as<f64>(num_steps);
+    const usize num_steps = (m == n || ta_norm <= R(2)) ? usize{1} : as<usize>(keel::ceil(ta_norm / R(2)));
+    const R dt = t / as<R>(num_steps);
+    const R stop_h = R(16) * Limits<R>::kEpsilon * linalg_detail::linalg_max(R(1), a_norm);
 
     ArenaTemp scratch = get_scratch(alloc);
-    Array<f64> cur(n, 0.0, scratch.allocator());
-    keel::mem_copy(cur.data(), v, n * sizeof(f64));
+    Array<T> cur(n, zero_val<T>(), scratch.allocator());
+    keel::mem_copy(cur.data(), v, n * sizeof(T));
 
-    Array<f64> V(n * (m + 1), 0.0, scratch.allocator());
-    Array<f64> H(m * m, 0.0, scratch.allocator());
-    Array<f64> work(n, 0.0, scratch.allocator());
-    Array<f64> Hsq(m * m, 0.0, scratch.allocator());
-    Array<f64> F(m * m, 0.0, scratch.allocator());
+    Array<T> V(n * (m + 1), zero_val<T>(), scratch.allocator());
+    Array<T> H(m * m, zero_val<T>(), scratch.allocator());
+    Array<T> work(n, zero_val<T>(), scratch.allocator());
+    Array<T> Hsq(m * m, zero_val<T>(), scratch.allocator());
+    Array<T> F(m * m, zero_val<T>(), scratch.allocator());
 
     for (usize step = 0; step < num_steps; ++step) {
-        const f64 beta = nrm2(n, cur.data());
-        if (beta == 0.0) {
-            for (usize i = 0; i < n; ++i) out[i] = 0.0;
+        const R beta = nrm2(n, cur.data());
+        if (beta == R(0)) {
+            for (usize i = 0; i < n; ++i) out[i] = zero_val<T>();
             return true;
         }
         if (!keel::is_finite(beta)) return false;
 
-        for (usize i = 0; i < m * m; ++i) H[i] = 0.0;
+        for (usize i = 0; i < m * m; ++i) H[i] = zero_val<T>();
         for (usize i = 0; i < n; ++i) V[i] = cur[i] / beta;
 
         usize m_eff = m;
         for (usize j = 0; j < m; ++j) {
-            gemv(MatrixTranspose::NoTrans, n, n, 1.0, A, n, V.data() + j * n, 1, 0.0, work.data(), 1);
-
-            // Double-pass modified Gram-Schmidt for full orthogonality.
+            gemv(MatrixTranspose::NoTrans, n, n, one_val<T>(), A, n, V.data() + j * n, 1, zero_val<T>(), work.data(), 1);
             for (usize pass = 0; pass < 2; ++pass) {
                 for (usize i = 0; i <= j; ++i) {
-                    const f64 hij = dot(n, V.data() + i * n, work.data());
+                    const T hij = eig_detail::dot_contig(n, V.data() + i * n, work.data(), true);
                     H[i + j * m] += hij;
                     axpy(n, -hij, V.data() + i * n, work.data());
                 }
             }
-
-            const f64 hjp1 = nrm2(n, work.data());
-            if (hjp1 <= 1e-14 * linalg_detail::linalg_max(1.0, a_norm)) {
+            const R hjp1 = nrm2(n, work.data());
+            if (hjp1 <= stop_h) {
                 m_eff = j + 1;
                 break;
             }
-            if (j + 1 < m) H[(j + 1) + j * m] = hjp1;
-            const f64 inv_h = 1.0 / hjp1;
+            if (j + 1 < m) H[(j + 1) + j * m] = T(hjp1);
+            const R inv_h = R(1) / hjp1;
             for (usize k = 0; k < n; ++k) V[k + (j + 1) * n] = work[k] * inv_h;
         }
 
         for (usize j = 0; j < m_eff; ++j) {
-            for (usize i = 0; i < m_eff; ++i) {
-                Hsq[i + j * m_eff] = dt * H[i + j * m];
-            }
+            for (usize i = 0; i < m_eff; ++i) Hsq[i + j * m_eff] = dt * H[i + j * m];
         }
-
-        if (!expm(Hsq.data(), m_eff, F.data(), scratch.allocator())) return false;
-        gemv(MatrixTranspose::NoTrans, n, m_eff, beta, V.data(), n, F.data(), 1, 0.0, cur.data(), 1);
+        if (!expm_impl(Hsq.data(), m_eff, F.data(), scratch.allocator())) return false;
+        gemv(MatrixTranspose::NoTrans, n, m_eff, T(beta), V.data(), n, F.data(), 1, zero_val<T>(), cur.data(), 1);
     }
 
-    keel::mem_copy(out, cur.data(), n * sizeof(f64));
+    keel::mem_copy(out, cur.data(), n * sizeof(T));
     return true;
 }
+
+} // namespace
+
+#define KEEL_LINALG_DEFINE_MATFUN_REAL(R, C)                                                                           \
+    bool expm(const R* A, usize n, R* X, Allocator* alloc) noexcept { return expm_impl(A, n, X, alloc); }              \
+    bool sqrtm(const R* A, usize n, R* X, Allocator* alloc) noexcept { return sqrtm_real_impl(A, n, X, alloc); }       \
+    bool logm(const R* A, usize n, R* X, Allocator* alloc) noexcept { return logm_real_impl(A, n, X, alloc); }         \
+    bool funm(const R* A, usize n, FunctionRef<C(C)> f, R* X, Allocator* alloc) noexcept {                             \
+        return funm_real_impl(A, n, f, X, alloc);                                                                      \
+    }                                                                                                                  \
+    bool sylvester(const R* A, usize m, const R* B, usize n, const R* C_mat, R* X, Allocator* alloc) noexcept {        \
+        return sylvester_real_impl(A, m, B, n, C_mat, X, alloc);                                                       \
+    }                                                                                                                  \
+    bool expmv(R t, const R* A, usize n, const R* v, R* out, Allocator* alloc) noexcept {                              \
+        return expmv_impl(t, A, n, v, out, alloc);                                                                     \
+    }
+
+KEEL_LINALG_DEFINE_MATFUN_REAL(f32, c32)
+KEEL_LINALG_DEFINE_MATFUN_REAL(f64, c64)
+
+#undef KEEL_LINALG_DEFINE_MATFUN_REAL
+
+#define KEEL_LINALG_DEFINE_MATFUN_COMPLEX(C, R)                                                                        \
+    bool expm(const C* A, usize n, C* X, Allocator* alloc) noexcept { return expm_impl(A, n, X, alloc); }              \
+    bool sqrtm(const C* A, usize n, C* X, Allocator* alloc) noexcept { return sqrtm_complex_impl(A, n, X, alloc); }    \
+    bool logm(const C* A, usize n, C* X, Allocator* alloc) noexcept { return logm_complex_impl(A, n, X, alloc); }      \
+    bool funm(const C* A, usize n, FunctionRef<C(C)> f, C* X, Allocator* alloc) noexcept {                             \
+        return funm_complex_impl(A, n, f, X, alloc);                                                                   \
+    }                                                                                                                  \
+    bool sylvester(const C* A, usize m, const C* B, usize n, const C* C_mat, C* X, Allocator* alloc) noexcept {        \
+        return sylvester_complex_impl(A, m, B, n, C_mat, X, alloc);                                                    \
+    }                                                                                                                  \
+    bool expmv(R t, const C* A, usize n, const C* v, C* out, Allocator* alloc) noexcept {                              \
+        return expmv_impl(t, A, n, v, out, alloc);                                                                     \
+    }
+
+KEEL_LINALG_DEFINE_MATFUN_COMPLEX(c32, f32)
+KEEL_LINALG_DEFINE_MATFUN_COMPLEX(c64, f64)
+
+#undef KEEL_LINALG_DEFINE_MATFUN_COMPLEX
 
 } // namespace keel::linalg

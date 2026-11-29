@@ -176,6 +176,54 @@ struct OpenBlasApi {
     void (*dgesdd)(const char* jobz, const i32* m, const i32* n, f64* a, const i32* lda, f64* s, f64* u,
                    const i32* ldu, f64* vt, const i32* ldvt, f64* work, const i32* lwork, i32* iwork, i32* info,
                    usize jobz_len) = nullptr;
+    void (*ssyevd)(const char* jobz, const char* uplo, const i32* n, f32* a, const i32* lda, f32* w, f32* work,
+                   const i32* lwork, i32* iwork, const i32* liwork, i32* info, usize jobz_len,
+                   usize uplo_len) = nullptr;
+    void (*zheevd)(const char* jobz, const char* uplo, const i32* n, void* a, const i32* lda, f64* w, void* work,
+                   const i32* lwork, f64* rwork, const i32* lrwork, i32* iwork, const i32* liwork, i32* info,
+                   usize jobz_len, usize uplo_len) = nullptr;
+    void (*dsygvd)(const i32* itype, const char* jobz, const char* uplo, const i32* n, f64* a, const i32* lda, f64* b,
+                   const i32* ldb, f64* w, f64* work, const i32* lwork, i32* iwork, const i32* liwork, i32* info,
+                   usize jobz_len, usize uplo_len) = nullptr;
+    void (*zhegvd)(const i32* itype, const char* jobz, const char* uplo, const i32* n, void* a, const i32* lda, void* b,
+                   const i32* ldb, f64* w, void* work, const i32* lwork, f64* rwork, const i32* lrwork, i32* iwork,
+                   const i32* liwork, i32* info, usize jobz_len, usize uplo_len) = nullptr;
+    void (*sgesdd)(const char* jobz, const i32* m, const i32* n, f32* a, const i32* lda, f32* s, f32* u,
+                   const i32* ldu, f32* vt, const i32* ldvt, f32* work, const i32* lwork, i32* iwork, i32* info,
+                   usize jobz_len) = nullptr;
+    void (*zgesdd)(const char* jobz, const i32* m, const i32* n, void* a, const i32* lda, f64* s, void* u,
+                   const i32* ldu, void* vt, const i32* ldvt, void* work, const i32* lwork, f64* rwork, i32* iwork,
+                   i32* info, usize jobz_len) = nullptr;
+    void (*dgehrd)(const i32* n, const i32* ilo, const i32* ihi, f64* a, const i32* lda, f64* tau, f64* work,
+                   const i32* lwork, i32* info) = nullptr;
+    void (*zgehrd)(const i32* n, const i32* ilo, const i32* ihi, void* a, const i32* lda, void* tau, void* work,
+                   const i32* lwork, i32* info) = nullptr;
+    void (*dgees)(const char* jobvs, const char* sort, const void* select, const i32* n, f64* a, const i32* lda,
+                  i32* sdim, f64* wr, f64* wi, f64* vs, const i32* ldvs, f64* work, const i32* lwork, i32* bwork,
+                  i32* info, usize jobvs_len, usize sort_len) = nullptr;
+    void (*zgees)(const char* jobvs, const char* sort, const void* select, const i32* n, void* a, const i32* lda,
+                  i32* sdim, void* w, void* vs, const i32* ldvs, void* work, const i32* lwork, f64* rwork, i32* bwork,
+                  i32* info, usize jobvs_len, usize sort_len) = nullptr;
+    void (*dgeev)(const char* jobvl, const char* jobvr, const i32* n, f64* a, const i32* lda, f64* wr, f64* wi,
+                  f64* vl, const i32* ldvl, f64* vr, const i32* ldvr, f64* work, const i32* lwork, i32* info,
+                  usize jobvl_len, usize jobvr_len) = nullptr;
+    void (*zgeev)(const char* jobvl, const char* jobvr, const i32* n, void* a, const i32* lda, void* w, void* vl,
+                  const i32* ldvl, void* vr, const i32* ldvr, void* work, const i32* lwork, f64* rwork, i32* info,
+                  usize jobvl_len, usize jobvr_len) = nullptr;
+    void (*dgges)(const char* jobvsl, const char* jobvsr, const char* sort, const void* selctg, const i32* n, f64* a,
+                  const i32* lda, f64* b, const i32* ldb, i32* sdim, f64* alphar, f64* alphai, f64* beta, f64* vsl,
+                  const i32* ldvsl, f64* vsr, const i32* ldvsr, f64* work, const i32* lwork, i32* bwork, i32* info,
+                  usize j1_len, usize j2_len, usize sort_len) = nullptr;
+    void (*zgges)(const char* jobvsl, const char* jobvsr, const char* sort, const void* selctg, const i32* n, void* a,
+                  const i32* lda, void* b, const i32* ldb, i32* sdim, void* alpha, void* beta, void* vsl,
+                  const i32* ldvsl, void* vsr, const i32* ldvsr, void* work, const i32* lwork, f64* rwork, i32* bwork,
+                  i32* info, usize j1_len, usize j2_len, usize sort_len) = nullptr;
+    void (*dtrsyl)(const char* trana, const char* tranb, const i32* isgn, const i32* m, const i32* n, const f64* a,
+                   const i32* lda, const f64* b, const i32* ldb, f64* c, const i32* ldc, f64* scale, i32* info,
+                   usize trana_len, usize tranb_len) = nullptr;
+    void (*ztrsyl)(const char* trana, const char* tranb, const i32* isgn, const i32* m, const i32* n, const void* a,
+                   const i32* lda, const void* b, const i32* ldb, void* c, const i32* ldc, f64* scale, i32* info,
+                   usize trana_len, usize tranb_len) = nullptr;
 
     [[nodiscard]] bool available() const noexcept { return lib.is_open() && cblas_dgemm != nullptr; }
 };
@@ -337,6 +385,22 @@ bool try_load_openblas(OpenBlasApi& api, StringRef explicit_path, u32 threads) {
         api.dgelsy = resolve_sym<decltype(api.dgelsy)>(api.lib, "dgelsy_");
         api.dsyevd = resolve_sym<decltype(api.dsyevd)>(api.lib, "dsyevd_");
         api.dgesdd = resolve_sym<decltype(api.dgesdd)>(api.lib, "dgesdd_");
+        api.ssyevd = resolve_sym<decltype(api.ssyevd)>(api.lib, "ssyevd_");
+        api.zheevd = resolve_sym<decltype(api.zheevd)>(api.lib, "zheevd_");
+        api.dsygvd = resolve_sym<decltype(api.dsygvd)>(api.lib, "dsygvd_");
+        api.zhegvd = resolve_sym<decltype(api.zhegvd)>(api.lib, "zhegvd_");
+        api.sgesdd = resolve_sym<decltype(api.sgesdd)>(api.lib, "sgesdd_");
+        api.zgesdd = resolve_sym<decltype(api.zgesdd)>(api.lib, "zgesdd_");
+        api.dgehrd = resolve_sym<decltype(api.dgehrd)>(api.lib, "dgehrd_");
+        api.zgehrd = resolve_sym<decltype(api.zgehrd)>(api.lib, "zgehrd_");
+        api.dgees = resolve_sym<decltype(api.dgees)>(api.lib, "dgees_");
+        api.zgees = resolve_sym<decltype(api.zgees)>(api.lib, "zgees_");
+        api.dgeev = resolve_sym<decltype(api.dgeev)>(api.lib, "dgeev_");
+        api.zgeev = resolve_sym<decltype(api.zgeev)>(api.lib, "zgeev_");
+        api.dgges = resolve_sym<decltype(api.dgges)>(api.lib, "dgges_");
+        api.zgges = resolve_sym<decltype(api.zgges)>(api.lib, "zgges_");
+        api.dtrsyl = resolve_sym<decltype(api.dtrsyl)>(api.lib, "dtrsyl_");
+        api.ztrsyl = resolve_sym<decltype(api.ztrsyl)>(api.lib, "ztrsyl_");
 
         if (api.set_num_threads) {
             api.set_num_threads(as<i32>(threads));
@@ -2876,6 +2940,492 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 flops = (4.0 / 3.0) * as<f64>(ny) * as<f64>(ny) * as<f64>(ny);
             print_row("dgelsy", ny, kt * 1e3, flops / kt * 1e-9, ob.dgelsy != nullptr, ot * 1e3,
                       (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+        }
+    }
+
+    // Stage 7: Eigensolvers (D&C), Generalized Eig, SVD (D&C), Hessenberg, Schur, QZ, Sylvester, Expm (1T)
+    {
+        const usize s7_sizes[] = {64, 128, 256, 512};
+        const usize s7_cnt = quick ? 3 : 4;
+        for (usize si = 0; si < s7_cnt; ++si) {
+            const usize n = s7_sizes[si];
+            const i32 ni = as<i32>(n);
+            const u32 reps = (n <= 64) ? 50u : (n <= 128) ? 16u : (n <= 256) ? 4u : 2u;
+
+            // ssyevd (f32 D&C eig_sym)
+            {
+                Array<f64> Ad(n * n);
+                fill_rand_f64(Ad.data(), n * n, 200 + si);
+                Array<f32> A(n * n), Ak(n * n), Ao(n * n), Dk(n), Do(n);
+                for (usize j = 0; j < n; ++j)
+                    for (usize i = 0; i <= j; ++i) {
+                        const f32 v = as<f32>(0.5 * (Ad[i + j * n] + Ad[j + i * n])) + ((i == j) ? 2.0f : 0.0f);
+                        A[i + j * n] = A[j + i * n] = v;
+                    }
+                const f64 kt = measure_sec(
+                    [&]() {
+                        mem_copy(Ak.data(), A.data(), n * n * sizeof(f32));
+                        (void)keel::linalg::eig_sym(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
+                    },
+                    reps);
+                f64 ot = 0.0, err = 0.0;
+                if (ob.ssyevd) {
+                    i32 info = 0, q = -1, iwopt = 0;
+                    f32 wopt = 0.0f;
+                    ob.ssyevd("V", "L", &ni, Ao.data(), &ni, Do.data(), &wopt, &q, &iwopt, &q, &info, 1, 1);
+                    Array<f32> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                    Array<i32> iwork(iwopt > 0 ? as<usize>(iwopt) : n * 8);
+                    const i32 lw = as<i32>(work.size()), liw = as<i32>(iwork.size());
+                    ot = measure_sec(
+                        [&]() {
+                            mem_copy(Ao.data(), A.data(), n * n * sizeof(f32));
+                            ob.ssyevd("V", "L", &ni, Ao.data(), &ni, Do.data(), work.data(), &lw, iwork.data(), &liw,
+                                      &info, 1, 1);
+                        },
+                        reps);
+                    for (usize i = 0; i < n; ++i) {
+                        const f64 d = keel::abs(as<f64>(Dk[i] - Do[i]));
+                        if (d > err) err = d;
+                    }
+                }
+                print_row("ssyevd", n, kt * 1e3, 0.0, ob.ssyevd != nullptr, ot * 1e3, 0.0, err);
+            }
+
+            // dsyevd (f64 D&C eig_sym)
+            {
+                Array<f64> A(n * n), Ak(n * n), Ao(n * n), Dk(n), Do(n);
+                fill_rand_f64(A.data(), n * n, 205 + si);
+                for (usize j = 0; j < n; ++j)
+                    for (usize i = 0; i <= j; ++i) {
+                        const f64 v = 0.5 * (A[i + j * n] + A[j + i * n]) + ((i == j) ? 2.0 : 0.0);
+                        A[i + j * n] = A[j + i * n] = v;
+                    }
+                const f64 kt = measure_sec(
+                    [&]() {
+                        mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
+                        (void)keel::linalg::eig_sym(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
+                    },
+                    reps);
+                f64 ot = 0.0, err = 0.0;
+                if (ob.dsyevd) {
+                    i32 info = 0, q = -1, iwopt = 0;
+                    f64 wopt = 0.0;
+                    ob.dsyevd("V", "L", &ni, Ao.data(), &ni, Do.data(), &wopt, &q, &iwopt, &q, &info, 1, 1);
+                    Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                    Array<i32> iwork(iwopt > 0 ? as<usize>(iwopt) : n * 8);
+                    const i32 lw = as<i32>(work.size()), liw = as<i32>(iwork.size());
+                    ot = measure_sec(
+                        [&]() {
+                            mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                            ob.dsyevd("V", "L", &ni, Ao.data(), &ni, Do.data(), work.data(), &lw, iwork.data(), &liw,
+                                      &info, 1, 1);
+                        },
+                        reps);
+                    err = max_abs_diff_f64(Dk.data(), Do.data(), n);
+                }
+                print_row("dsyevd", n, kt * 1e3, 0.0, ob.dsyevd != nullptr, ot * 1e3, 0.0, err);
+            }
+
+            // zheevd (c64 D&C eig_herm)
+            {
+                Array<c64> A(n * n), Ak(n * n), Ao(n * n);
+                fill_cmat(A.data(), n, 210 + si);
+                for (usize j = 0; j < n; ++j) {
+                    for (usize i = 0; i < j; ++i) A[j + i * n] = keel::conj(A[i + j * n]);
+                    A[j + j * n] = c64(A[j + j * n].real() + 2.0, 0.0);
+                }
+                Array<f64> Dk(n), Do(n);
+                const f64 kt = measure_sec(
+                    [&]() {
+                        mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
+                        (void)keel::linalg::eig_herm(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
+                    },
+                    reps);
+                f64 ot = 0.0, err = 0.0;
+                if (ob.zheevd) {
+                    i32 info = 0, q = -1, iwopt = 0;
+                    c64 wopt(0.0, 0.0);
+                    f64 rwopt = 0.0;
+                    ob.zheevd("V", "L", &ni, Ao.data(), &ni, Do.data(), &wopt, &q, &rwopt, &q, &iwopt, &q, &info, 1, 1);
+                    Array<c64> work(as<usize>(wopt.real()) > 0 ? as<usize>(wopt.real()) : n * 64);
+                    Array<f64> rwork(as<usize>(rwopt) > 0 ? as<usize>(rwopt) : n * n * 2 + 8 * n);
+                    Array<i32> iwork(iwopt > 0 ? as<usize>(iwopt) : n * 8);
+                    const i32 lw = as<i32>(work.size()), lrw = as<i32>(rwork.size()), liw = as<i32>(iwork.size());
+                    ot = measure_sec(
+                        [&]() {
+                            mem_copy(Ao.data(), A.data(), n * n * sizeof(c64));
+                            ob.zheevd("V", "L", &ni, Ao.data(), &ni, Do.data(), work.data(), &lw, rwork.data(), &lrw,
+                                      iwork.data(), &liw, &info, 1, 1);
+                        },
+                        reps);
+                    err = max_abs_diff_f64(Dk.data(), Do.data(), n);
+                }
+                print_row("zheevd", n, kt * 1e3, 0.0, ob.zheevd != nullptr, ot * 1e3, 0.0, err);
+            }
+
+            // dsygvd (Type 1 generalized f64 D&C)
+            {
+                Array<f64> A(n * n), B(n * n), Ak(n * n), Bk(n * n), Ao(n * n), Bo(n * n), Dk(n), Do(n);
+                fill_rand_f64(A.data(), n * n, 215 + si);
+                fill_rand_f64(B.data(), n * n, 216 + si);
+                for (usize j = 0; j < n; ++j)
+                    for (usize i = 0; i <= j; ++i) {
+                        A[i + j * n] = A[j + i * n] = 0.5 * (A[i + j * n] + A[j + i * n]);
+                        B[i + j * n] = B[j + i * n] = (i == j) ? as<f64>(n) + 4.0 : 0.05 * (B[i + j * n] + B[j + i * n]);
+                    }
+                const f64 kt = measure_sec(
+                    [&]() {
+                        mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
+                        mem_copy(Bk.data(), B.data(), n * n * sizeof(f64));
+                        (void)keel::linalg::eig_herm_generalized(GenEigType::Type1, EigJob::Vec, MatrixUplo::Lower, n,
+                                                                 Ak.data(), n, Bk.data(), n, Dk.data());
+                    },
+                    reps);
+                f64 ot = 0.0, err = 0.0;
+                if (ob.dsygvd) {
+                    const i32 itype = 1;
+                    i32 info = 0, q = -1, iwopt = 0;
+                    f64 wopt = 0.0;
+                    ob.dsygvd(&itype, "V", "L", &ni, Ao.data(), &ni, Bo.data(), &ni, Do.data(), &wopt, &q, &iwopt, &q,
+                              &info, 1, 1);
+                    Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                    Array<i32> iwork(iwopt > 0 ? as<usize>(iwopt) : n * 8);
+                    const i32 lw = as<i32>(work.size()), liw = as<i32>(iwork.size());
+                    ot = measure_sec(
+                        [&]() {
+                            mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                            mem_copy(Bo.data(), B.data(), n * n * sizeof(f64));
+                            ob.dsygvd(&itype, "V", "L", &ni, Ao.data(), &ni, Bo.data(), &ni, Do.data(), work.data(),
+                                      &lw, iwork.data(), &liw, &info, 1, 1);
+                        },
+                        reps);
+                    err = max_abs_diff_f64(Dk.data(), Do.data(), n);
+                }
+                print_row("dsygvd", n, kt * 1e3, 0.0, ob.dsygvd != nullptr, ot * 1e3, 0.0, err);
+            }
+
+            // sgesdd, dgesdd, zgesdd (SVD Thin D&C)
+            {
+                Array<f64> Ad(n * n);
+                fill_rand_f64(Ad.data(), n * n, 220 + si);
+                Array<f32> A32(n * n), A32k(n * n), A32o(n * n), U32(n * n), Vt32(n * n), S32k(n), S32o(n);
+                for (usize i = 0; i < n * n; ++i) A32[i] = as<f32>(Ad[i]);
+                const f64 kt32 = measure_sec(
+                    [&]() {
+                        mem_copy(A32k.data(), A32.data(), n * n * sizeof(f32));
+                        (void)keel::linalg::svd(SvdJob::Thin, n, n, A32k.data(), n, S32k.data(), U32.data(), n,
+                                                Vt32.data(), n);
+                    },
+                    reps);
+                f64 ot32 = 0.0, err32 = 0.0;
+                if (ob.sgesdd) {
+                    i32 info = 0, q = -1;
+                    f32 wopt = 0.0f;
+                    Array<i32> iwork(8 * n);
+                    ob.sgesdd("S", &ni, &ni, A32o.data(), &ni, S32o.data(), U32.data(), &ni, Vt32.data(), &ni, &wopt,
+                              &q, iwork.data(), &info, 1);
+                    Array<f32> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                    const i32 lw = as<i32>(work.size());
+                    ot32 = measure_sec(
+                        [&]() {
+                            mem_copy(A32o.data(), A32.data(), n * n * sizeof(f32));
+                            ob.sgesdd("S", &ni, &ni, A32o.data(), &ni, S32o.data(), U32.data(), &ni, Vt32.data(), &ni,
+                                      work.data(), &lw, iwork.data(), &info, 1);
+                        },
+                        reps);
+                    for (usize i = 0; i < n; ++i) {
+                        const f64 d = keel::abs(as<f64>(S32k[i] - S32o[i]));
+                        if (d > err32) err32 = d;
+                    }
+                }
+                print_row("sgesdd", n, kt32 * 1e3, 0.0, ob.sgesdd != nullptr, ot32 * 1e3, 0.0, err32);
+
+                Array<f64> Ak(n * n), Ao(n * n), Uk(n * n), Vk(n * n), Sk(n), So(n);
+                const f64 kt64 = measure_sec(
+                    [&]() {
+                        mem_copy(Ak.data(), Ad.data(), n * n * sizeof(f64));
+                        (void)keel::linalg::svd(SvdJob::Thin, n, n, Ak.data(), n, Sk.data(), Uk.data(), n, Vk.data(),
+                                                n);
+                    },
+                    reps);
+                f64 ot64 = 0.0, err64 = 0.0;
+                if (ob.dgesdd) {
+                    i32 info = 0, q = -1;
+                    f64 wopt = 0.0;
+                    Array<i32> iwork(8 * n);
+                    ob.dgesdd("S", &ni, &ni, Ao.data(), &ni, So.data(), Uk.data(), &ni, Vk.data(), &ni, &wopt, &q,
+                              iwork.data(), &info, 1);
+                    Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                    const i32 lw = as<i32>(work.size());
+                    ot64 = measure_sec(
+                        [&]() {
+                            mem_copy(Ao.data(), Ad.data(), n * n * sizeof(f64));
+                            ob.dgesdd("S", &ni, &ni, Ao.data(), &ni, So.data(), Uk.data(), &ni, Vk.data(), &ni,
+                                      work.data(), &lw, iwork.data(), &info, 1);
+                        },
+                        reps);
+                    err64 = max_abs_diff_f64(Sk.data(), So.data(), n);
+                }
+                print_row("dgesdd", n, kt64 * 1e3, 0.0, ob.dgesdd != nullptr, ot64 * 1e3, 0.0, err64);
+
+                Array<c64> Z(n * n), Zk(n * n), Zo(n * n), ZU(n * n), ZVt(n * n);
+                fill_cmat(Z.data(), n, 225 + si);
+                const f64 ktz = measure_sec(
+                    [&]() {
+                        mem_copy(Zk.data(), Z.data(), n * n * sizeof(c64));
+                        (void)keel::linalg::svd(SvdJob::Thin, n, n, Zk.data(), n, Sk.data(), ZU.data(), n, ZVt.data(),
+                                                n);
+                    },
+                    reps);
+                f64 otz = 0.0, errz = 0.0;
+                if (ob.zgesdd) {
+                    i32 info = 0, q = -1;
+                    c64 wopt(0.0, 0.0);
+                    Array<f64> rwork(5 * n * n + 7 * n);
+                    Array<i32> iwork(8 * n);
+                    ob.zgesdd("S", &ni, &ni, Zo.data(), &ni, So.data(), ZU.data(), &ni, ZVt.data(), &ni, &wopt, &q,
+                              rwork.data(), iwork.data(), &info, 1);
+                    Array<c64> work(as<usize>(wopt.real()) > 0 ? as<usize>(wopt.real()) : n * 64);
+                    const i32 lw = as<i32>(work.size());
+                    otz = measure_sec(
+                        [&]() {
+                            mem_copy(Zo.data(), Z.data(), n * n * sizeof(c64));
+                            ob.zgesdd("S", &ni, &ni, Zo.data(), &ni, So.data(), ZU.data(), &ni, ZVt.data(), &ni,
+                                      work.data(), &lw, rwork.data(), iwork.data(), &info, 1);
+                        },
+                        reps);
+                    errz = max_abs_diff_f64(Sk.data(), So.data(), n);
+                }
+                print_row("zgesdd", n, ktz * 1e3, 0.0, ob.zgesdd != nullptr, otz * 1e3, 0.0, errz);
+            }
+
+            // dgehrd & zgehrd
+            {
+                Array<f64> A(n * n), Ak(n * n), Ao(n * n), tauk(n), tauo(n);
+                fill_rand_f64(A.data(), n * n, 230 + si);
+                const f64 kt = measure_sec(
+                    [&]() {
+                        mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
+                        keel::linalg::hess_factor(n, 0, n - 1, Ak.data(), n, tauk.data());
+                    },
+                    reps);
+                f64 ot = 0.0, err = 0.0;
+                if (ob.dgehrd) {
+                    const i32 ilo = 1, ihi = ni;
+                    i32 info = 0, q = -1;
+                    f64 wopt = 0.0;
+                    ob.dgehrd(&ni, &ilo, &ihi, Ao.data(), &ni, tauo.data(), &wopt, &q, &info);
+                    Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                    const i32 lw = as<i32>(work.size());
+                    ot = measure_sec(
+                        [&]() {
+                            mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                            ob.dgehrd(&ni, &ilo, &ihi, Ao.data(), &ni, tauo.data(), work.data(), &lw, &info);
+                        },
+                        reps);
+                    err = max_abs_diff_f64(Ak.data(), Ao.data(), n * n);
+                }
+                const f64 flops = (10.0 / 3.0) * as<f64>(n) * as<f64>(n) * as<f64>(n);
+                print_row("dgehrd", n, kt * 1e3, flops / kt * 1e-9, ob.dgehrd != nullptr, ot * 1e3,
+                          (ot > 0.0) ? flops / ot * 1e-9 : 0.0, err);
+            }
+
+            // Schur (dgees/zgees), Eig_general (dgeev/zgeev), QZ (dgges/zgges), Sylvester (dtrsyl/ztrsyl), Expm up to N=256
+            if (n <= 256) {
+                Array<f64> A(n * n), B(n * n), Tk(n * n), Uk(n * n), Ao(n * n), Bo(n * n), Vso(n * n), Qk(n * n),
+                    Zk(n * n), Qo(n * n), Zo(n * n);
+                fill_rand_f64(A.data(), n * n, 240 + si);
+                fill_rand_f64(B.data(), n * n, 241 + si);
+                for (usize j = 0; j < n; ++j) B[j + j * n] += 6.0;
+
+                // dgees
+                Array<c64> evk(n);
+                const f64 kt_es = measure_sec(
+                    [&]() {
+                        mem_copy(Tk.data(), A.data(), n * n * sizeof(f64));
+                        (void)keel::linalg::schur_real(EigJob::Vec, n, Tk.data(), n, Uk.data(), n, evk.data());
+                    },
+                    reps);
+                f64 ot_es = 0.0;
+                if (ob.dgees) {
+                    i32 sdim = 0, info = 0, q = -1, bw = 0;
+                    f64 wopt = 0.0;
+                    Array<f64> wr(n), wi(n);
+                    ob.dgees("V", "N", nullptr, &ni, Ao.data(), &ni, &sdim, wr.data(), wi.data(), Vso.data(), &ni,
+                             &wopt, &q, &bw, &info, 1, 1);
+                    Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                    const i32 lw = as<i32>(work.size());
+                    ot_es = measure_sec(
+                        [&]() {
+                            mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                            ob.dgees("V", "N", nullptr, &ni, Ao.data(), &ni, &sdim, wr.data(), wi.data(), Vso.data(),
+                                     &ni, work.data(), &lw, &bw, &info, 1, 1);
+                        },
+                        reps);
+                }
+                print_row("dgees", n, kt_es * 1e3, 0.0, ob.dgees != nullptr, ot_es * 1e3, 0.0, 0.0);
+
+                // zgees
+                Array<c64> ZA(n * n), ZB(n * n), ZTk(n * n), ZUk(n * n), ZAo(n * n), ZBo(n * n), ZVso(n * n);
+                fill_cmat(ZA.data(), n, 242 + si);
+                fill_cmat(ZB.data(), n, 243 + si);
+                for (usize j = 0; j < n; ++j) ZB[j + j * n] += c64(6.0, 0.2);
+                const f64 kt_zes = measure_sec(
+                    [&]() {
+                        mem_copy(ZTk.data(), ZA.data(), n * n * sizeof(c64));
+                        (void)keel::linalg::schur_complex(EigJob::Vec, n, ZTk.data(), n, ZUk.data(), n, evk.data());
+                    },
+                    reps);
+                f64 ot_zes = 0.0;
+                if (ob.zgees) {
+                    i32 sdim = 0, info = 0, q = -1, bw = 0;
+                    c64 wopt(0.0, 0.0);
+                    Array<f64> rw(n);
+                    ob.zgees("V", "N", nullptr, &ni, ZAo.data(), &ni, &sdim, evk.data(), ZVso.data(), &ni, &wopt, &q,
+                             rw.data(), &bw, &info, 1, 1);
+                    Array<c64> work(as<usize>(wopt.real()) > 0 ? as<usize>(wopt.real()) : n * 64);
+                    const i32 lw = as<i32>(work.size());
+                    ot_zes = measure_sec(
+                        [&]() {
+                            mem_copy(ZAo.data(), ZA.data(), n * n * sizeof(c64));
+                            ob.zgees("V", "N", nullptr, &ni, ZAo.data(), &ni, &sdim, evk.data(), ZVso.data(), &ni,
+                                     work.data(), &lw, rw.data(), &bw, &info, 1, 1);
+                        },
+                        reps);
+                }
+                print_row("zgees", n, kt_zes * 1e3, 0.0, ob.zgees != nullptr, ot_zes * 1e3, 0.0, 0.0);
+
+                // dgeev
+                Array<c64> Vrk(n * n);
+                const f64 kt_ev = measure_sec(
+                    [&]() {
+                        (void)keel::linalg::eig_general(A.data(), n, evk.data(), static_cast<c64*>(nullptr),
+                                                        Vrk.data());
+                    },
+                    reps);
+                f64 ot_ev = 0.0;
+                if (ob.dgeev) {
+                    i32 info = 0, q = -1;
+                    f64 wopt = 0.0;
+                    Array<f64> wr(n), wi(n);
+                    ob.dgeev("N", "V", &ni, Ao.data(), &ni, wr.data(), wi.data(), nullptr, &ni, Vso.data(), &ni,
+                             &wopt, &q, &info, 1, 1);
+                    Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                    const i32 lw = as<i32>(work.size());
+                    ot_ev = measure_sec(
+                        [&]() {
+                            mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                            ob.dgeev("N", "V", &ni, Ao.data(), &ni, wr.data(), wi.data(), nullptr, &ni, Vso.data(), &ni,
+                                     work.data(), &lw, &info, 1, 1);
+                        },
+                        reps);
+                }
+                print_row("dgeev", n, kt_ev * 1e3, 0.0, ob.dgeev != nullptr, ot_ev * 1e3, 0.0, 0.0);
+
+                // dgges & zgges
+                const f64 kt_qz = measure_sec(
+                    [&]() {
+                        (void)keel::linalg::qz_real(A.data(), B.data(), n, Tk.data(), Uk.data(), Qk.data(), Zk.data());
+                    },
+                    reps);
+                f64 ot_qz = 0.0;
+                if (ob.dgges) {
+                    i32 sdim = 0, info = 0, q = -1, bw = 0;
+                    f64 wopt = 0.0;
+                    Array<f64> ar(n), ai(n), bt(n);
+                    ob.dgges("V", "V", "N", nullptr, &ni, Ao.data(), &ni, Bo.data(), &ni, &sdim, ar.data(), ai.data(),
+                             bt.data(), Qo.data(), &ni, Zo.data(), &ni, &wopt, &q, &bw, &info, 1, 1, 1);
+                    Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                    const i32 lw = as<i32>(work.size());
+                    ot_qz = measure_sec(
+                        [&]() {
+                            mem_copy(Ao.data(), A.data(), n * n * sizeof(f64));
+                            mem_copy(Bo.data(), B.data(), n * n * sizeof(f64));
+                            ob.dgges("V", "V", "N", nullptr, &ni, Ao.data(), &ni, Bo.data(), &ni, &sdim, ar.data(),
+                                     ai.data(), bt.data(), Qo.data(), &ni, Zo.data(), &ni, work.data(), &lw, &bw, &info,
+                                     1, 1, 1);
+                        },
+                        reps);
+                }
+                print_row("dgges", n, kt_qz * 1e3, 0.0, ob.dgges != nullptr, ot_qz * 1e3, 0.0, 0.0);
+
+                Array<c64> ZAA(n * n), ZBB(n * n), ZQ(n * n), ZZ(n * n);
+                const f64 kt_zqz = measure_sec(
+                    [&]() {
+                        (void)keel::linalg::qz_factor(ZA.data(), ZB.data(), n, ZAA.data(), ZBB.data(), ZQ.data(),
+                                                      ZZ.data());
+                    },
+                    reps);
+                f64 ot_zqz = 0.0;
+                if (ob.zgges) {
+                    i32 sdim = 0, info = 0, q = -1, bw = 0;
+                    c64 wopt(0.0, 0.0);
+                    Array<c64> al(n), bt(n);
+                    Array<f64> rw(8 * n);
+                    ob.zgges("V", "V", "N", nullptr, &ni, ZAo.data(), &ni, ZBo.data(), &ni, &sdim, al.data(), bt.data(),
+                             ZUk.data(), &ni, Vrk.data(), &ni, &wopt, &q, rw.data(), &bw, &info, 1, 1, 1);
+                    Array<c64> work(as<usize>(wopt.real()) > 0 ? as<usize>(wopt.real()) : n * 64);
+                    const i32 lw = as<i32>(work.size());
+                    ot_zqz = measure_sec(
+                        [&]() {
+                            mem_copy(ZAo.data(), ZA.data(), n * n * sizeof(c64));
+                            mem_copy(ZBo.data(), ZB.data(), n * n * sizeof(c64));
+                            ob.zgges("V", "V", "N", nullptr, &ni, ZAo.data(), &ni, ZBo.data(), &ni, &sdim, al.data(),
+                                     bt.data(), ZUk.data(), &ni, Vrk.data(), &ni, work.data(), &lw, rw.data(), &bw,
+                                     &info, 1, 1, 1);
+                        },
+                        reps);
+                }
+                print_row("zgges", n, kt_zqz * 1e3, 0.0, ob.zgges != nullptr, ot_zqz * 1e3, 0.0, 0.0);
+
+                // sylvester (full Sylvester: A*X + X*B = C vs 2*dgees + dtrsyl on OpenBLAS)
+                {
+                    Array<f64> As(n * n), Bs(n * n), C(n * n), Xk(n * n), Co(n * n), Ta(n * n), Tb(n * n), Ua(n * n),
+                        Ub(n * n);
+                    mem_copy(As.data(), A.data(), n * n * sizeof(f64));
+                    mem_copy(Bs.data(), B.data(), n * n * sizeof(f64));
+                    for (usize j = 0; j < n; ++j) {
+                        As[j + j * n] += 5.0;
+                        Bs[j + j * n] += 6.0;
+                    }
+                    fill_rand_f64(C.data(), n * n, 245 + si);
+                    const f64 kt_sy = measure_sec(
+                        [&]() { (void)keel::linalg::sylvester(As.data(), n, Bs.data(), n, C.data(), Xk.data()); },
+                        reps);
+                    f64 ot_sy = 0.0;
+                    if (ob.dtrsyl && ob.dgees) {
+                        i32 sdim = 0, info = 0, q = -1, bw = 0;
+                        const i32 isgn = 1;
+                        f64 wopt = 0.0, scl = 1.0;
+                        Array<f64> wr(n), wi(n);
+                        ob.dgees("V", "N", nullptr, &ni, Ta.data(), &ni, &sdim, wr.data(), wi.data(), Ua.data(), &ni,
+                                 &wopt, &q, &bw, &info, 1, 1);
+                        Array<f64> work(as<usize>(wopt) > 0 ? as<usize>(wopt) : n * 64);
+                        const i32 lw = as<i32>(work.size());
+                        ot_sy = measure_sec(
+                            [&]() {
+                                mem_copy(Ta.data(), As.data(), n * n * sizeof(f64));
+                                mem_copy(Tb.data(), Bs.data(), n * n * sizeof(f64));
+                                mem_copy(Co.data(), C.data(), n * n * sizeof(f64));
+                                ob.dgees("V", "N", nullptr, &ni, Ta.data(), &ni, &sdim, wr.data(), wi.data(),
+                                         Ua.data(), &ni, work.data(), &lw, &bw, &info, 1, 1);
+                                ob.dgees("V", "N", nullptr, &ni, Tb.data(), &ni, &sdim, wr.data(), wi.data(),
+                                         Ub.data(), &ni, work.data(), &lw, &bw, &info, 1, 1);
+                                ob.dtrsyl("N", "N", &isgn, &ni, &ni, Ta.data(), &ni, Tb.data(), &ni, Co.data(), &ni,
+                                          &scl, &info, 1, 1);
+                            },
+                            reps);
+                    }
+                    print_row("sylvester", n, kt_sy * 1e3, 0.0, ob.dtrsyl && ob.dgees, ot_sy * 1e3, 0.0, 0.0);
+                }
+                {
+                    Array<f64> Ae(n * n), Xe(n * n);
+                    fill_rand_f64(Ae.data(), n * n, 246 + si);
+                    for (usize i = 0; i < n * n; ++i) Ae[i] *= 0.1;
+                    const f64 kt_ex = measure_sec([&]() { (void)keel::linalg::expm(Ae.data(), n, Xe.data()); }, reps);
+                    print_row("expm_f64", n, kt_ex * 1e3, 0.0, false, 0.0, 0.0, 0.0);
+                }
+            }
         }
     }
 }

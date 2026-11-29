@@ -866,14 +866,19 @@ bool lstsq_svd_inplace_impl(usize m, usize n, usize nrhs, T* A, usize lda, T* B,
             for (usize j = 0; j < n; ++j) {
                 for (usize i = 0; i <= j; ++i) R_mat[i + j * n] = A[i + j * lda];
             }
+            Array<T> U_r(n * n, zero_val<T>(), scratch.allocator());
             Array<T> V(n * n, zero_val<T>(), scratch.allocator());
-            svd_jacobi_inplace(R_mat.data(), n, n, V.data(), S_vec.data(), scratch.allocator());
-            finish_svd_solve(n, n, R_mat.data(), n, V.data(), n, S_vec.data(), B, ldb, n);
+            if (!svd(SvdJob::Thin, n, n, R_mat.data(), n, S_vec.data(), U_r.data(), n, V.data(), n,
+                     scratch.allocator())) {
+                return false;
+            }
+            finish_svd_solve(n, n, U_r.data(), n, V.data(), n, S_vec.data(), B, ldb, n);
         } else {
             Array<T> U(m * n, zero_val<T>(), scratch.allocator());
-            copy_rect(m, n, A, lda, U.data(), m);
             Array<T> V(n * n, zero_val<T>(), scratch.allocator());
-            svd_jacobi_inplace(U.data(), m, n, V.data(), S_vec.data(), scratch.allocator());
+            if (!svd(SvdJob::Thin, m, n, A, lda, S_vec.data(), U.data(), m, V.data(), n, scratch.allocator())) {
+                return false;
+            }
             finish_svd_solve(m, n, U.data(), m, V.data(), n, S_vec.data(), B, ldb, n);
         }
     } else {
@@ -885,23 +890,26 @@ bool lstsq_svd_inplace_impl(usize m, usize n, usize nrhs, T* A, usize lda, T* B,
             for (usize j = 0; j < m; ++j) {
                 for (usize i = j; i < m; ++i) L_mat[i + j * m] = A[i + j * lda];
             }
+            Array<T> U_m(m * m, zero_val<T>(), scratch.allocator());
             Array<T> V_m(m * m, zero_val<T>(), scratch.allocator());
-            svd_jacobi_inplace(L_mat.data(), m, m, V_m.data(), S_vec.data(), scratch.allocator());
-            finish_svd_solve(m, m, L_mat.data(), m, V_m.data(), m, S_vec.data(), B, ldb, m);
+            if (!svd(SvdJob::Thin, m, m, L_mat.data(), m, S_vec.data(), U_m.data(), m, V_m.data(), m,
+                     scratch.allocator())) {
+                return false;
+            }
+            finish_svd_solve(m, m, U_m.data(), m, V_m.data(), m, S_vec.data(), B, ldb, m);
             for (usize j = 0; j < nrhs; ++j) {
                 for (usize i = m; i < n; ++i) B[i + j * ldb] = zero_val<T>();
             }
             lq_multiply(MatrixSide::Left, MatrixTranspose::ConjTrans, n, nrhs, m, A, lda, tau.data(), B, ldb,
                         scratch.allocator());
         } else {
-            // Thin SVD of A^H (n x m) -> Ah becomes V_thin (n x m), U_m becomes U (m x m)
-            Array<T> Ah(n * m, zero_val<T>(), scratch.allocator());
-            for (usize j = 0; j < n; ++j) {
-                for (usize i = 0; i < m; ++i) Ah[j + i * n] = conj_val(A[i + j * lda]);
-            }
+            // Thin SVD of m x n -> U_m (m x m), V_thin (n x m)
             Array<T> U_m(m * m, zero_val<T>(), scratch.allocator());
-            svd_jacobi_inplace(Ah.data(), n, m, U_m.data(), S_vec.data(), scratch.allocator());
-            finish_svd_solve(m, n, U_m.data(), m, Ah.data(), n, S_vec.data(), B, ldb, n);
+            Array<T> V_thin(n * m, zero_val<T>(), scratch.allocator());
+            if (!svd(SvdJob::Thin, m, n, A, lda, S_vec.data(), U_m.data(), m, V_thin.data(), n, scratch.allocator())) {
+                return false;
+            }
+            finish_svd_solve(m, n, U_m.data(), m, V_thin.data(), n, S_vec.data(), B, ldb, n);
         }
     }
 
