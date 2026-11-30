@@ -64,9 +64,10 @@ namespace keel::linalg::blas {
     void svd_jacobi_inplace(T* A, usize m, usize n, T* V, R* S, Allocator* alloc = nullptr);                           \
     void svd_full(const T* A, usize m, usize n, T* U, R* S, T* V, Allocator* alloc = nullptr);                         \
                                                                                                                        \
-    void gsvd_values(const T* A, usize m, const T* B, usize p, usize n, R* sigmas, Allocator* alloc = nullptr);        \
-    void gsvd_full(const T* A, usize m, const T* B, usize p, usize n, T* U, T* V, T* X, R* C, R* S,                    \
-                   Allocator* alloc = nullptr);                                                                        \
+    [[nodiscard]] bool gsvd_values(const T* A, usize m, const T* B, usize p, usize n, R* sigmas,                       \
+                                   Allocator* alloc = nullptr);                                                        \
+    [[nodiscard]] bool gsvd_full(const T* A, usize m, const T* B, usize p, usize n, T* U, T* V, T* X, R* C, R* S,      \
+                                 Allocator* alloc = nullptr);                                                          \
                                                                                                                        \
     void qr_update(T* Q, T* R_mat, usize m, usize n, const T* u, const T* v, Allocator* alloc = nullptr);              \
     void qr_insert_col(const T* Q_in, const T* R_in, usize m, usize n, usize col, const T* x, T* Q_out, T* R_out,      \
@@ -530,7 +531,9 @@ template <LinalgScalar T>
     if (a.cols() != b.cols()) return Error{ErrorCode::InvalidArgument};
     const usize k = (a.rows() < a.cols()) ? a.rows() : a.cols();
     if (sigmas.size() < k) return Error{ErrorCode::InvalidArgument};
-    blas::gsvd_values(a.data(), a.rows(), b.data(), b.rows(), a.cols(), sigmas.data(), alloc);
+    if (!blas::gsvd_values(a.data(), a.rows(), b.data(), b.rows(), a.cols(), sigmas.data(), alloc)) {
+        return Error{ErrorCode::NoConvergence};
+    }
     return Error::ok();
 }
 
@@ -553,19 +556,20 @@ template <LinalgScalar T>
         s_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::gsvd_full(
-        a.data(),
-        m,
-        b.data(),
-        p,
-        n,
-        u_out.data(),
-        v_out.data(),
-        x_out.data(),
-        c_out.data(),
-        s_out.data(),
-        alloc
-    );
+    if (!blas::gsvd_full(
+            a.data(),
+            m,
+            b.data(),
+            p,
+            n,
+            u_out.data(),
+            v_out.data(),
+            x_out.data(),
+            c_out.data(),
+            s_out.data(),
+            alloc)) {
+        return Error{ErrorCode::NoConvergence};
+    }
     return Error::ok();
 }
 

@@ -89,9 +89,9 @@ usize rref_impl(T* B, usize m, usize n, RealOf<T> tol_in, usize* pivot_cols) noe
 }
 
 template <typename T>
-void gsvd_values_impl(const T* A, usize m, const T* B, usize p, usize n, RealOf<T>* sigmas, Allocator* alloc) noexcept {
+bool gsvd_values_impl(const T* A, usize m, const T* B, usize p, usize n, RealOf<T>* sigmas, Allocator* alloc) noexcept {
     using R = RealOf<T>;
-    if (m == 0 || n == 0 || p == 0) return;
+    if (m == 0 || n == 0 || p == 0) return true;
 
     ArenaTemp scratch = get_scratch(alloc);
     const usize mp = m + p;
@@ -114,8 +114,10 @@ void gsvd_values_impl(const T* A, usize m, const T* B, usize p, usize n, RealOf<
 
     const usize num_vals = linalg_detail::linalg_min(m, n);
     Array<R> c_vals(num_vals, R(0), scratch.allocator());
-    (void)svd(SvdJob::None, m, n, Q1.data(), m, c_vals.data(), static_cast<T*>(nullptr), m,
-              static_cast<T*>(nullptr), n, scratch.allocator());
+    if (!svd(SvdJob::None, m, n, Q1.data(), m, c_vals.data(), static_cast<T*>(nullptr), m,
+             static_cast<T*>(nullptr), n, scratch.allocator())) {
+        return false;
+    }
 
     const R s_zero = R(64) * Limits<R>::kEpsilon;
     for (usize i = 0; i < num_vals; ++i) {
@@ -133,13 +135,14 @@ void gsvd_values_impl(const T* A, usize m, const T* B, usize p, usize n, RealOf<
         }
         if (best != i) keel::swap(sigmas[i], sigmas[best]);
     }
+    return true;
 }
 
 template <typename T>
-void gsvd_full_impl(const T* A, usize m, const T* B, usize p, usize n, T* U, T* V, T* X, RealOf<T>* C, RealOf<T>* S,
+bool gsvd_full_impl(const T* A, usize m, const T* B, usize p, usize n, T* U, T* V, T* X, RealOf<T>* C, RealOf<T>* S,
                     Allocator* alloc) noexcept {
     using R = RealOf<T>;
-    if (m == 0 || n == 0 || p == 0) return;
+    if (m == 0 || n == 0 || p == 0) return true;
 
     ArenaTemp scratch = get_scratch(alloc);
     const usize mp = m + p;
@@ -168,7 +171,9 @@ void gsvd_full_impl(const T* A, usize m, const T* B, usize p, usize n, T* U, T* 
     const usize min_mn = linalg_detail::linalg_min(m, n);
     Array<R> c_diag(min_mn, R(0), scratch.allocator());
     Array<T> W(n * n, T(0), scratch.allocator());
-    (void)svd(SvdJob::All, Q1.data(), m, n, U, c_diag.data(), W.data(), scratch.allocator());
+    if (!svd(SvdJob::All, Q1.data(), m, n, U, c_diag.data(), W.data(), scratch.allocator())) {
+        return false;
+    }
 
     for (usize i = 0; i < m * n; ++i) C[i] = R(0);
     for (usize j = 0; j < min_mn; ++j) C[j + j * m] = c_diag[j];
@@ -190,6 +195,7 @@ void gsvd_full_impl(const T* A, usize m, const T* B, usize p, usize n, T* U, T* 
     }
 
     gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, n, n, n, T(1), Rk.data(), n, W.data(), n, T(0), X, n);
+    return true;
 }
 
 } // namespace
@@ -347,12 +353,12 @@ usize rref(c64* A, usize m, usize n, f64 tol, usize* pivot_cols) noexcept {
 }
 
 #define KEEL_LINALG_DEFINE_GSVD(T, R)                                                                                  \
-    void gsvd_values(const T* A, usize m, const T* B, usize p, usize n, R* sigmas, Allocator* alloc) {                 \
-        gsvd_values_impl(A, m, B, p, n, sigmas, alloc);                                                                \
+    bool gsvd_values(const T* A, usize m, const T* B, usize p, usize n, R* sigmas, Allocator* alloc) {                 \
+        return gsvd_values_impl(A, m, B, p, n, sigmas, alloc);                                                         \
     }                                                                                                                  \
-    void gsvd_full(const T* A, usize m, const T* B, usize p, usize n, T* U, T* V, T* X, R* C, R* S,                    \
+    bool gsvd_full(const T* A, usize m, const T* B, usize p, usize n, T* U, T* V, T* X, R* C, R* S,                    \
                    Allocator* alloc) {                                                                                 \
-        gsvd_full_impl(A, m, B, p, n, U, V, X, C, S, alloc);                                                           \
+        return gsvd_full_impl(A, m, B, p, n, U, V, X, C, S, alloc);                                                    \
     }
 
 KEEL_LINALG_DEFINE_GSVD(f32, f32)

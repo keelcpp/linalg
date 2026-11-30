@@ -1252,7 +1252,7 @@ void test_matrix_functions_and_solvers() {
         for (keel::usize i = 0; i < p * n; ++i) B[i] = det_val(i, 9, 560);
 
         keel::Array<keel::f64> U(m * m), V(p * n), X(n * n), C(m * n), S(p * n);
-        keel::linalg::blas::gsvd_full(A.data(), m, B.data(), p, n, U.data(), V.data(), X.data(), C.data(), S.data());
+        CHECK(keel::linalg::blas::gsvd_full(A.data(), m, B.data(), p, n, U.data(), V.data(), X.data(), C.data(), S.data()));
 
         // Check A = U * C * X^T and B = V * S * X^T
         keel::Array<keel::f64> UC(m * n, 0.0), recA(m * n, 0.0);
@@ -1271,7 +1271,7 @@ void test_matrix_functions_and_solvers() {
         CHECK(max_diff(recB.data(), B.data(), p * n) < 1e-10);
 
         keel::Array<keel::f64> sigmas(n);
-        keel::linalg::blas::gsvd_values(A.data(), m, B.data(), p, n, sigmas.data());
+        CHECK(keel::linalg::blas::gsvd_values(A.data(), m, B.data(), p, n, sigmas.data()));
         for (keel::usize i = 0; i + 1 < n; ++i) CHECK(sigmas[i] <= sigmas[i + 1]);
     }
 
@@ -2528,7 +2528,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
         keel::Array<keel::f64> GA(gm * gn), GB(gp * gn), gsig(gn);
         for (keel::usize i = 0; i < GA.size(); ++i) GA[i] = det_val(i, 9, 944);
         for (keel::usize i = 0; i < GB.size(); ++i) GB[i] = det_val(i, 10, 945);
-        keel::linalg::blas::gsvd_values(GA.data(), gm, GB.data(), gp, gn, gsig.data());
+        if (!keel::linalg::blas::gsvd_values(GA.data(), gm, GB.data(), gp, gn, gsig.data())) return 2;
         if (!write_bin(dir, "gsvd_A.bin", GA.data(), GA.size())) return 2;
         if (!write_bin(dir, "gsvd_B.bin", GB.data(), GB.size())) return 2;
         if (!write_bin(dir, "gsvd_sig.bin", gsig.data(), gsig.size())) return 2;
@@ -4927,8 +4927,8 @@ void test_stage7_common_type(keel::f64 tol) {
         keel::Array<R> GC(gm * gn), GS(gp * gn), Gsig(gn);
         for (keel::usize i = 0; i < GA.size(); ++i) GA[i] = make_scalar_val<T>(i, 1, 7010);
         for (keel::usize i = 0; i < GB.size(); ++i) GB[i] = make_scalar_val<T>(i, 2, 7011);
-        gsvd_values(GA.data(), gm, GB.data(), gp, gn, Gsig.data());
-        gsvd_full(GA.data(), gm, GB.data(), gp, gn, GU.data(), GV.data(), GX.data(), GC.data(), GS.data());
+        CHECK(gsvd_values(GA.data(), gm, GB.data(), gp, gn, Gsig.data()));
+        CHECK(gsvd_full(GA.data(), gm, GB.data(), gp, gn, GU.data(), GV.data(), GX.data(), GC.data(), GS.data()));
         for (keel::usize i = 0; i + 1 < gn; ++i) CHECK(Gsig[i] <= Gsig[i + 1] + tol * 100.0);
     }
 

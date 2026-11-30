@@ -553,13 +553,13 @@ String pad_right(StringRef s, usize width) {
 
 String fmt_fixed(f64 v, i32 prec) {
     char buf[64];
-    StringRef sv = format_f64_fixed_to(MutStringRef(buf, sizeof(buf)), v, prec);
+    StringRef sv = format_f64_fixed_to(v, prec, MutStringRef(buf, sizeof(buf)));
     return String(sv);
 }
 
 String fmt_sci(f64 v) {
     char buf[64];
-    StringRef sv = format_f64_scientific_to(MutStringRef(buf, sizeof(buf)), v, 1);
+    StringRef sv = format_f64_scientific_to(v, 1, MutStringRef(buf, sizeof(buf)));
     return String(sv);
 }
 
