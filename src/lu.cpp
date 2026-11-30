@@ -406,45 +406,105 @@ isize equilibrate_impl(usize m, usize n, const T* A, usize lda, RealOf<T>* r, Re
 
 } // namespace
 
-namespace blas {
+namespace lapack {
 
-#define KEEL_LINALG_DEFINE_LU_TYPE(T, R)                                                                               \
-    void row_permute(usize n, T* A, usize lda, usize k1, usize k2, const i32* piv, isize incx) noexcept {              \
-        row_permute_impl(n, A, lda, k1, k2, piv, incx);                                                                \
-    }                                                                                                                  \
-    bool lu_factor(usize m, usize n, T* A, usize lda, i32* piv) noexcept {                                             \
-        return lu_blocked_impl(A, lda, piv, m, n);                                                                     \
-    }                                                                                                                  \
-    bool lu_factor_general(usize m, usize n, T* A, i32* piv) noexcept {                                                \
-        return lu_factor_general_impl(A, m, m, n, piv);                                                                \
-    }                                                                                                                  \
-    bool lu_factor_general(usize m, usize n, T* A, usize lda, i32* piv) noexcept {                                     \
-        return lu_factor_general_impl(A, lda, m, n, piv);                                                              \
-    }                                                                                                                  \
-    bool lu_solve(MatrixTranspose trans, usize n, usize nrhs, const T* LU, usize ldlu, const i32* piv, T* B,           \
-                  usize ldb) noexcept {                                                                                \
-        return lu_solve_impl(trans, n, nrhs, LU, ldlu, piv, B, ldb);                                                   \
-    }                                                                                                                  \
-    bool lu_solve(usize n, usize nrhs, const T* LU, usize ldlu, const i32* piv, T* B, usize ldb) noexcept {            \
-        return lu_solve_impl(MatrixTranspose::NoTrans, n, nrhs, LU, ldlu, piv, B, ldb);                                \
-    }                                                                                                                  \
-    bool lu_inv(usize n, T* LU, usize ldlu, const i32* piv, Allocator* alloc) {                                        \
-        return lu_inv_impl(n, LU, ldlu, piv, alloc);                                                                   \
-    }                                                                                                                  \
-    bool lu_rcond(MatrixNorm norm, usize n, const T* LU, usize ldlu, R anorm, R* rcond, Allocator* alloc) {            \
-        return lu_rcond_impl(norm, n, LU, ldlu, anorm, rcond, alloc);                                                  \
-    }                                                                                                                  \
-    isize equilibrate(usize m, usize n, const T* A, usize lda, R* r, R* c, R* rowcnd, R* colcnd, R* amax) noexcept {   \
-        return equilibrate_impl(m, n, A, lda, r, c, rowcnd, colcnd, amax);                                             \
-    }
+template <LinalgScalar T>
+void row_permute(usize n, T* a, usize lda, usize k1, usize k2, const i32* piv, isize incx) noexcept {
+    row_permute_impl(n, a, lda, k1, k2, piv, incx);
+}
 
-KEEL_LINALG_DEFINE_LU_TYPE(f32, f32)
-KEEL_LINALG_DEFINE_LU_TYPE(f64, f64)
-KEEL_LINALG_DEFINE_LU_TYPE(c32, f32)
-KEEL_LINALG_DEFINE_LU_TYPE(c64, f64)
+template <LinalgScalar T>
+bool lu_factor(usize m, usize n, T* a, usize lda, i32* piv) noexcept {
+    return lu_blocked_impl(a, lda, piv, m, n);
+}
 
-#undef KEEL_LINALG_DEFINE_LU_TYPE
+template <LinalgScalar T>
+bool lu_factor_general(usize m, usize n, T* a, usize lda, i32* piv) noexcept {
+    return lu_factor_general_impl(a, lda, m, n, piv);
+}
 
-} // namespace blas
+template <LinalgScalar T>
+bool lu_solve(
+    MatrixTranspose trans,
+    usize n,
+    usize nrhs,
+    const T* lu,
+    usize ldlu,
+    const i32* piv,
+    T* b,
+    usize ldb
+) noexcept {
+    return lu_solve_impl(trans, n, nrhs, lu, ldlu, piv, b, ldb);
+}
+
+template <LinalgScalar T>
+bool lu_inv(usize n, T* lu, usize ldlu, const i32* piv, Allocator* alloc) {
+    return lu_inv_impl(n, lu, ldlu, piv, alloc);
+}
+
+template <LinalgScalar T>
+bool lu_rcond(
+    MatrixNorm norm,
+    usize n,
+    const T* lu,
+    usize ldlu,
+    RealOf<T> anorm,
+    RealOf<T>* rcond,
+    Allocator* alloc
+) {
+    return lu_rcond_impl(norm, n, lu, ldlu, anorm, rcond, alloc);
+}
+
+template <LinalgScalar T>
+isize equilibrate(
+    usize m,
+    usize n,
+    const T* a,
+    usize lda,
+    RealOf<T>* r,
+    RealOf<T>* c,
+    RealOf<T>* rowcnd,
+    RealOf<T>* colcnd,
+    RealOf<T>* amax
+) noexcept {
+    return equilibrate_impl(m, n, a, lda, r, c, rowcnd, colcnd, amax);
+}
+
+template void row_permute<f32>(usize, f32*, usize, usize, usize, const i32*, isize) noexcept;
+template void row_permute<f64>(usize, f64*, usize, usize, usize, const i32*, isize) noexcept;
+template void row_permute<c32>(usize, c32*, usize, usize, usize, const i32*, isize) noexcept;
+template void row_permute<c64>(usize, c64*, usize, usize, usize, const i32*, isize) noexcept;
+
+template bool lu_factor<f32>(usize, usize, f32*, usize, i32*) noexcept;
+template bool lu_factor<f64>(usize, usize, f64*, usize, i32*) noexcept;
+template bool lu_factor<c32>(usize, usize, c32*, usize, i32*) noexcept;
+template bool lu_factor<c64>(usize, usize, c64*, usize, i32*) noexcept;
+
+template bool lu_factor_general<f32>(usize, usize, f32*, usize, i32*) noexcept;
+template bool lu_factor_general<f64>(usize, usize, f64*, usize, i32*) noexcept;
+template bool lu_factor_general<c32>(usize, usize, c32*, usize, i32*) noexcept;
+template bool lu_factor_general<c64>(usize, usize, c64*, usize, i32*) noexcept;
+
+template bool lu_solve<f32>(MatrixTranspose, usize, usize, const f32*, usize, const i32*, f32*, usize) noexcept;
+template bool lu_solve<f64>(MatrixTranspose, usize, usize, const f64*, usize, const i32*, f64*, usize) noexcept;
+template bool lu_solve<c32>(MatrixTranspose, usize, usize, const c32*, usize, const i32*, c32*, usize) noexcept;
+template bool lu_solve<c64>(MatrixTranspose, usize, usize, const c64*, usize, const i32*, c64*, usize) noexcept;
+
+template bool lu_inv<f32>(usize, f32*, usize, const i32*, Allocator*);
+template bool lu_inv<f64>(usize, f64*, usize, const i32*, Allocator*);
+template bool lu_inv<c32>(usize, c32*, usize, const i32*, Allocator*);
+template bool lu_inv<c64>(usize, c64*, usize, const i32*, Allocator*);
+
+template bool lu_rcond<f32>(MatrixNorm, usize, const f32*, usize, f32, f32*, Allocator*);
+template bool lu_rcond<f64>(MatrixNorm, usize, const f64*, usize, f64, f64*, Allocator*);
+template bool lu_rcond<c32>(MatrixNorm, usize, const c32*, usize, f32, f32*, Allocator*);
+template bool lu_rcond<c64>(MatrixNorm, usize, const c64*, usize, f64, f64*, Allocator*);
+
+template isize equilibrate<f32>(usize, usize, const f32*, usize, f32*, f32*, f32*, f32*, f32*) noexcept;
+template isize equilibrate<f64>(usize, usize, const f64*, usize, f64*, f64*, f64*, f64*, f64*) noexcept;
+template isize equilibrate<c32>(usize, usize, const c32*, usize, f32*, f32*, f32*, f32*, f32*) noexcept;
+template isize equilibrate<c64>(usize, usize, const c64*, usize, f64*, f64*, f64*, f64*, f64*) noexcept;
+
+} // namespace lapack
 
 } // namespace keel::linalg

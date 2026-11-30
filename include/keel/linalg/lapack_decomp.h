@@ -7,108 +7,521 @@
 #include "keel/ref.h"
 #include "keel/result.h"
 
-namespace keel::linalg::blas {
+namespace keel::linalg::lapack {
 
 // ============================================================================
-// Low-Level Orthogonal Decompositions (QR/LQ/QL/RQ/RZ), QRCP, Least Squares,
-// SVD, Factorization Updates, NNLS, RREF, and GSVD (Column-Major)
+// Low-Level Column-Major LAPACK Orthogonal Decompositions, Least Squares & SVD
 // ============================================================================
 
-#define KEEL_LINALG_DECLARE_DECOMP_BLAS_API(T, R)                                                                      \
-    void householder_gen(usize n, T& alpha, T* x, isize incx, T& tau) noexcept;                                        \
-                                                                                                                       \
-    void qr_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc = nullptr);                             \
-    void qr_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc = nullptr);            \
-    void qr_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, const T* A, usize lda,         \
-                     const T* tau, T* C, usize ldc, Allocator* alloc = nullptr);                                       \
-                                                                                                                       \
-    void lq_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc = nullptr);                             \
-    void lq_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc = nullptr);            \
-    void lq_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, const T* A, usize lda,         \
-                     const T* tau, T* C, usize ldc, Allocator* alloc = nullptr);                                       \
-                                                                                                                       \
-    void ql_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc = nullptr);                             \
-    void ql_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc = nullptr);            \
-    void ql_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, const T* A, usize lda,         \
-                     const T* tau, T* C, usize ldc, Allocator* alloc = nullptr);                                       \
-                                                                                                                       \
-    void rq_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc = nullptr);                             \
-    void rq_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc = nullptr);            \
-    void rq_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, const T* A, usize lda,         \
-                     const T* tau, T* C, usize ldc, Allocator* alloc = nullptr);                                       \
-                                                                                                                       \
-    void rz_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc = nullptr);                             \
-    void rz_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, usize l, const T* A,           \
-                     usize lda, const T* tau, T* C, usize ldc, Allocator* alloc = nullptr);                            \
-                                                                                                                       \
-    void qr_householder(const T* A, usize m, usize n, T* Q, T* R_out, Allocator* alloc = nullptr);                     \
-    void qr_pivoted_factor(usize m, usize n, T* A, usize lda, usize* perm, T* tau, Allocator* alloc = nullptr);        \
-    void qr_pivoted(const T* A, usize m, usize n, T* Q, T* R_out, usize* perm, Allocator* alloc = nullptr);            \
-                                                                                                                       \
-    [[nodiscard]] bool lstsq(MatrixTranspose trans, usize m, usize n, usize nrhs, T* A, usize lda, T* B, usize ldb,    \
-                             Allocator* alloc = nullptr);                                                              \
-    [[nodiscard]] bool lstsq(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, Allocator* alloc = nullptr);  \
-    [[nodiscard]] bool lstsq_pivoted(usize m, usize n, usize nrhs, T* A, usize lda, T* B, usize ldb, R rcond,          \
-                                     usize* rank_out, Allocator* alloc = nullptr);                                     \
-    [[nodiscard]] bool lstsq_pivoted(const T* A, usize m, usize n, const T* B, usize nrhs, T* X,                       \
-                                     R rcond = as<R>(-1), usize* rank_out = nullptr, Allocator* alloc = nullptr);      \
-    [[nodiscard]] bool lstsq_svd(usize m, usize n, usize nrhs, T* A, usize lda, T* B, usize ldb, R rcond,              \
-                                 R* singular_values, usize* rank_out, Allocator* alloc = nullptr);                     \
-    [[nodiscard]] bool lstsq_svd(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, R rcond = as<R>(-1),      \
-                                 usize* rank_out = nullptr, R* singular_values = nullptr, Allocator* alloc = nullptr); \
-                                                                                                                       \
-    void bidiag_factor(usize m, usize n, T* A, usize lda, R* d, R* e, T* tauq, T* taup, Allocator* alloc = nullptr);   \
-    [[nodiscard]] bool svd(SvdJob job, usize m, usize n, T* A, usize lda, R* S, T* U, usize ldu, T* V, usize ldv,      \
-                           Allocator* alloc = nullptr);                                                                \
-    [[nodiscard]] bool svd(SvdJob job, const T* A, usize m, usize n, T* U, R* S, T* V, Allocator* alloc = nullptr);    \
-    void svd_jacobi_inplace(T* A, usize m, usize n, T* V, R* S, Allocator* alloc = nullptr);                           \
-    void svd_full(const T* A, usize m, usize n, T* U, R* S, T* V, Allocator* alloc = nullptr);                         \
-                                                                                                                       \
-    [[nodiscard]] bool gsvd_values(const T* A, usize m, const T* B, usize p, usize n, R* sigmas,                       \
-                                   Allocator* alloc = nullptr);                                                        \
-    [[nodiscard]] bool gsvd_full(const T* A, usize m, const T* B, usize p, usize n, T* U, T* V, T* X, R* C, R* S,      \
-                                 Allocator* alloc = nullptr);                                                          \
-                                                                                                                       \
-    void qr_update(T* Q, T* R_mat, usize m, usize n, const T* u, const T* v, Allocator* alloc = nullptr);              \
-    void qr_insert_col(const T* Q_in, const T* R_in, usize m, usize n, usize col, const T* x, T* Q_out, T* R_out,      \
-                       Allocator* alloc = nullptr);                                                                    \
-    void qr_delete_col(const T* Q_in, const T* R_in, usize m, usize n, usize col, T* Q_out, T* R_out) noexcept;        \
-    void qr_insert_row(const T* Q_in, const T* R_in, usize m, usize n, usize row, const T* x, T* Q_out,                \
-                       T* R_out) noexcept;                                                                             \
-    void qr_delete_row(const T* Q_in, const T* R_in, usize m, usize n, usize row, T* Q_out, T* R_out,                  \
-                       Allocator* alloc = nullptr);                                                                    \
-    [[nodiscard]] bool cholesky_update(T* R_mat, usize n, const T* x, bool downdate, Allocator* alloc = nullptr);      \
-                                                                                                                       \
-    [[nodiscard]] usize rref(T* A, usize m, usize n, R tol = as<R>(-1), usize* pivot_cols = nullptr) noexcept;
+template <LinalgScalar T>
+void householder_gen(usize n, T& alpha, T* x, isize incx, T& tau) noexcept;
 
-KEEL_LINALG_DECLARE_DECOMP_BLAS_API(f32, f32)
-KEEL_LINALG_DECLARE_DECOMP_BLAS_API(f64, f64)
-KEEL_LINALG_DECLARE_DECOMP_BLAS_API(c32, f32)
-KEEL_LINALG_DECLARE_DECOMP_BLAS_API(c64, f64)
+template <LinalgScalar T>
+void qr_factor(usize m, usize n, T* a, usize lda, T* tau, Allocator* alloc = nullptr);
 
-#undef KEEL_LINALG_DECLARE_DECOMP_BLAS_API
+template <LinalgScalar T>
+void qr_generate(usize m, usize n, usize k, T* a, usize lda, const T* tau, Allocator* alloc = nullptr);
 
-[[nodiscard]] NnlsStats lsqnonneg(
-    const f32* C,
+template <LinalgScalar T>
+void qr_multiply(
+    MatrixSide side,
+    MatrixTranspose trans,
     usize m,
     usize n,
-    const f32* d,
-    f32* x,
-    f32* residual = nullptr,
+    usize k,
+    const T* a,
+    usize lda,
+    const T* tau,
+    T* c,
+    usize ldc,
     Allocator* alloc = nullptr
 );
 
-[[nodiscard]] NnlsStats lsqnonneg(
-    const f64* C,
+template <LinalgScalar T>
+void lq_factor(usize m, usize n, T* a, usize lda, T* tau, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+void lq_generate(usize m, usize n, usize k, T* a, usize lda, const T* tau, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+void lq_multiply(
+    MatrixSide side,
+    MatrixTranspose trans,
     usize m,
     usize n,
-    const f64* d,
-    f64* x,
-    f64* residual = nullptr,
+    usize k,
+    const T* a,
+    usize lda,
+    const T* tau,
+    T* c,
+    usize ldc,
     Allocator* alloc = nullptr
 );
 
-} // namespace keel::linalg::blas
+template <LinalgScalar T>
+void ql_factor(usize m, usize n, T* a, usize lda, T* tau, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+void ql_generate(usize m, usize n, usize k, T* a, usize lda, const T* tau, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+void ql_multiply(
+    MatrixSide side,
+    MatrixTranspose trans,
+    usize m,
+    usize n,
+    usize k,
+    const T* a,
+    usize lda,
+    const T* tau,
+    T* c,
+    usize ldc,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+void rq_factor(usize m, usize n, T* a, usize lda, T* tau, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+void rq_generate(usize m, usize n, usize k, T* a, usize lda, const T* tau, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+void rq_multiply(
+    MatrixSide side,
+    MatrixTranspose trans,
+    usize m,
+    usize n,
+    usize k,
+    const T* a,
+    usize lda,
+    const T* tau,
+    T* c,
+    usize ldc,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+void rz_factor(usize m, usize n, T* a, usize lda, T* tau, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+void rz_multiply(
+    MatrixSide side,
+    MatrixTranspose trans,
+    usize m,
+    usize n,
+    usize k,
+    usize l,
+    const T* a,
+    usize lda,
+    const T* tau,
+    T* c,
+    usize ldc,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+void qr_pivoted_factor(usize m, usize n, T* a, usize lda, usize* perm, T* tau, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+[[nodiscard]] bool lstsq(
+    MatrixTranspose trans,
+    usize m,
+    usize n,
+    usize nrhs,
+    T* a,
+    usize lda,
+    T* b,
+    usize ldb,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+[[nodiscard]] bool lstsq_pivoted(
+    usize m,
+    usize n,
+    usize nrhs,
+    T* a,
+    usize lda,
+    T* b,
+    usize ldb,
+    RealOf<T> rcond,
+    usize* rank_out,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+[[nodiscard]] bool lstsq_svd(
+    usize m,
+    usize n,
+    usize nrhs,
+    T* a,
+    usize lda,
+    T* b,
+    usize ldb,
+    RealOf<T> rcond,
+    RealOf<T>* singular_values,
+    usize* rank_out,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+void bidiag_factor(
+    usize m,
+    usize n,
+    T* a,
+    usize lda,
+    RealOf<T>* d,
+    RealOf<T>* e,
+    T* tauq,
+    T* taup,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+[[nodiscard]] bool svd(
+    SvdJob job,
+    usize m,
+    usize n,
+    T* a,
+    usize lda,
+    RealOf<T>* s,
+    T* u,
+    usize ldu,
+    T* v,
+    usize ldv,
+    Allocator* alloc = nullptr
+);
+
+extern template void householder_gen<f32>(usize, f32&, f32*, isize, f32&) noexcept;
+extern template void householder_gen<f64>(usize, f64&, f64*, isize, f64&) noexcept;
+extern template void householder_gen<c32>(usize, c32&, c32*, isize, c32&) noexcept;
+extern template void householder_gen<c64>(usize, c64&, c64*, isize, c64&) noexcept;
+
+extern template void qr_factor<f32>(usize, usize, f32*, usize, f32*, Allocator*);
+extern template void qr_factor<f64>(usize, usize, f64*, usize, f64*, Allocator*);
+extern template void qr_factor<c32>(usize, usize, c32*, usize, c32*, Allocator*);
+extern template void qr_factor<c64>(usize, usize, c64*, usize, c64*, Allocator*);
+
+extern template void qr_generate<f32>(usize, usize, usize, f32*, usize, const f32*, Allocator*);
+extern template void qr_generate<f64>(usize, usize, usize, f64*, usize, const f64*, Allocator*);
+extern template void qr_generate<c32>(usize, usize, usize, c32*, usize, const c32*, Allocator*);
+extern template void qr_generate<c64>(usize, usize, usize, c64*, usize, const c64*, Allocator*);
+
+extern template void qr_multiply<f32>(MatrixSide, MatrixTranspose, usize, usize, usize, const f32*, usize, const f32*, f32*, usize, Allocator*);
+extern template void qr_multiply<f64>(MatrixSide, MatrixTranspose, usize, usize, usize, const f64*, usize, const f64*, f64*, usize, Allocator*);
+extern template void qr_multiply<c32>(MatrixSide, MatrixTranspose, usize, usize, usize, const c32*, usize, const c32*, c32*, usize, Allocator*);
+extern template void qr_multiply<c64>(MatrixSide, MatrixTranspose, usize, usize, usize, const c64*, usize, const c64*, c64*, usize, Allocator*);
+
+extern template void lq_factor<f32>(usize, usize, f32*, usize, f32*, Allocator*);
+extern template void lq_factor<f64>(usize, usize, f64*, usize, f64*, Allocator*);
+extern template void lq_factor<c32>(usize, usize, c32*, usize, c32*, Allocator*);
+extern template void lq_factor<c64>(usize, usize, c64*, usize, c64*, Allocator*);
+
+extern template void lq_generate<f32>(usize, usize, usize, f32*, usize, const f32*, Allocator*);
+extern template void lq_generate<f64>(usize, usize, usize, f64*, usize, const f64*, Allocator*);
+extern template void lq_generate<c32>(usize, usize, usize, c32*, usize, const c32*, Allocator*);
+extern template void lq_generate<c64>(usize, usize, usize, c64*, usize, const c64*, Allocator*);
+
+extern template void lq_multiply<f32>(MatrixSide, MatrixTranspose, usize, usize, usize, const f32*, usize, const f32*, f32*, usize, Allocator*);
+extern template void lq_multiply<f64>(MatrixSide, MatrixTranspose, usize, usize, usize, const f64*, usize, const f64*, f64*, usize, Allocator*);
+extern template void lq_multiply<c32>(MatrixSide, MatrixTranspose, usize, usize, usize, const c32*, usize, const c32*, c32*, usize, Allocator*);
+extern template void lq_multiply<c64>(MatrixSide, MatrixTranspose, usize, usize, usize, const c64*, usize, const c64*, c64*, usize, Allocator*);
+
+extern template void ql_factor<f32>(usize, usize, f32*, usize, f32*, Allocator*);
+extern template void ql_factor<f64>(usize, usize, f64*, usize, f64*, Allocator*);
+extern template void ql_factor<c32>(usize, usize, c32*, usize, c32*, Allocator*);
+extern template void ql_factor<c64>(usize, usize, c64*, usize, c64*, Allocator*);
+
+extern template void ql_generate<f32>(usize, usize, usize, f32*, usize, const f32*, Allocator*);
+extern template void ql_generate<f64>(usize, usize, usize, f64*, usize, const f64*, Allocator*);
+extern template void ql_generate<c32>(usize, usize, usize, c32*, usize, const c32*, Allocator*);
+extern template void ql_generate<c64>(usize, usize, usize, c64*, usize, const c64*, Allocator*);
+
+extern template void ql_multiply<f32>(MatrixSide, MatrixTranspose, usize, usize, usize, const f32*, usize, const f32*, f32*, usize, Allocator*);
+extern template void ql_multiply<f64>(MatrixSide, MatrixTranspose, usize, usize, usize, const f64*, usize, const f64*, f64*, usize, Allocator*);
+extern template void ql_multiply<c32>(MatrixSide, MatrixTranspose, usize, usize, usize, const c32*, usize, const c32*, c32*, usize, Allocator*);
+extern template void ql_multiply<c64>(MatrixSide, MatrixTranspose, usize, usize, usize, const c64*, usize, const c64*, c64*, usize, Allocator*);
+
+extern template void rq_factor<f32>(usize, usize, f32*, usize, f32*, Allocator*);
+extern template void rq_factor<f64>(usize, usize, f64*, usize, f64*, Allocator*);
+extern template void rq_factor<c32>(usize, usize, c32*, usize, c32*, Allocator*);
+extern template void rq_factor<c64>(usize, usize, c64*, usize, c64*, Allocator*);
+
+extern template void rq_generate<f32>(usize, usize, usize, f32*, usize, const f32*, Allocator*);
+extern template void rq_generate<f64>(usize, usize, usize, f64*, usize, const f64*, Allocator*);
+extern template void rq_generate<c32>(usize, usize, usize, c32*, usize, const c32*, Allocator*);
+extern template void rq_generate<c64>(usize, usize, usize, c64*, usize, const c64*, Allocator*);
+
+extern template void rq_multiply<f32>(MatrixSide, MatrixTranspose, usize, usize, usize, const f32*, usize, const f32*, f32*, usize, Allocator*);
+extern template void rq_multiply<f64>(MatrixSide, MatrixTranspose, usize, usize, usize, const f64*, usize, const f64*, f64*, usize, Allocator*);
+extern template void rq_multiply<c32>(MatrixSide, MatrixTranspose, usize, usize, usize, const c32*, usize, const c32*, c32*, usize, Allocator*);
+extern template void rq_multiply<c64>(MatrixSide, MatrixTranspose, usize, usize, usize, const c64*, usize, const c64*, c64*, usize, Allocator*);
+
+extern template void rz_factor<f32>(usize, usize, f32*, usize, f32*, Allocator*);
+extern template void rz_factor<f64>(usize, usize, f64*, usize, f64*, Allocator*);
+extern template void rz_factor<c32>(usize, usize, c32*, usize, c32*, Allocator*);
+extern template void rz_factor<c64>(usize, usize, c64*, usize, c64*, Allocator*);
+
+extern template void rz_multiply<f32>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const f32*, usize, const f32*, f32*, usize, Allocator*);
+extern template void rz_multiply<f64>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const f64*, usize, const f64*, f64*, usize, Allocator*);
+extern template void rz_multiply<c32>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const c32*, usize, const c32*, c32*, usize, Allocator*);
+extern template void rz_multiply<c64>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const c64*, usize, const c64*, c64*, usize, Allocator*);
+
+extern template void qr_pivoted_factor<f32>(usize, usize, f32*, usize, usize*, f32*, Allocator*);
+extern template void qr_pivoted_factor<f64>(usize, usize, f64*, usize, usize*, f64*, Allocator*);
+extern template void qr_pivoted_factor<c32>(usize, usize, c32*, usize, usize*, c32*, Allocator*);
+extern template void qr_pivoted_factor<c64>(usize, usize, c64*, usize, usize*, c64*, Allocator*);
+
+extern template bool lstsq<f32>(MatrixTranspose, usize, usize, usize, f32*, usize, f32*, usize, Allocator*);
+extern template bool lstsq<f64>(MatrixTranspose, usize, usize, usize, f64*, usize, f64*, usize, Allocator*);
+extern template bool lstsq<c32>(MatrixTranspose, usize, usize, usize, c32*, usize, c32*, usize, Allocator*);
+extern template bool lstsq<c64>(MatrixTranspose, usize, usize, usize, c64*, usize, c64*, usize, Allocator*);
+
+extern template bool lstsq_pivoted<f32>(usize, usize, usize, f32*, usize, f32*, usize, f32, usize*, Allocator*);
+extern template bool lstsq_pivoted<f64>(usize, usize, usize, f64*, usize, f64*, usize, f64, usize*, Allocator*);
+extern template bool lstsq_pivoted<c32>(usize, usize, usize, c32*, usize, c32*, usize, f32, usize*, Allocator*);
+extern template bool lstsq_pivoted<c64>(usize, usize, usize, c64*, usize, c64*, usize, f64, usize*, Allocator*);
+
+extern template bool lstsq_svd<f32>(usize, usize, usize, f32*, usize, f32*, usize, f32, f32*, usize*, Allocator*);
+extern template bool lstsq_svd<f64>(usize, usize, usize, f64*, usize, f64*, usize, f64, f64*, usize*, Allocator*);
+extern template bool lstsq_svd<c32>(usize, usize, usize, c32*, usize, c32*, usize, f32, f32*, usize*, Allocator*);
+extern template bool lstsq_svd<c64>(usize, usize, usize, c64*, usize, c64*, usize, f64, f64*, usize*, Allocator*);
+
+extern template void bidiag_factor<f32>(usize, usize, f32*, usize, f32*, f32*, f32*, f32*, Allocator*);
+extern template void bidiag_factor<f64>(usize, usize, f64*, usize, f64*, f64*, f64*, f64*, Allocator*);
+extern template void bidiag_factor<c32>(usize, usize, c32*, usize, f32*, f32*, c32*, c32*, Allocator*);
+extern template void bidiag_factor<c64>(usize, usize, c64*, usize, f64*, f64*, c64*, c64*, Allocator*);
+
+extern template bool svd<f32>(SvdJob, usize, usize, f32*, usize, f32*, f32*, usize, f32*, usize, Allocator*);
+extern template bool svd<f64>(SvdJob, usize, usize, f64*, usize, f64*, f64*, usize, f64*, usize, Allocator*);
+extern template bool svd<c32>(SvdJob, usize, usize, c32*, usize, f32*, c32*, usize, c32*, usize, Allocator*);
+extern template bool svd<c64>(SvdJob, usize, usize, c64*, usize, f64*, c64*, usize, c64*, usize, Allocator*);
+
+} // namespace keel::linalg::lapack
+
+namespace keel::linalg::detail {
+
+template <LinalgScalar T>
+void qr_householder(const T* a, usize m, usize n, T* q, T* r_out, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+void qr_pivoted(const T* a, usize m, usize n, T* q, T* r_out, usize* perm, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+[[nodiscard]] bool lstsq_packed(const T* a, usize m, usize n, const T* b, usize nrhs, T* x, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+[[nodiscard]] bool lstsq_pivoted_packed(
+    const T* a,
+    usize m,
+    usize n,
+    const T* b,
+    usize nrhs,
+    T* x,
+    RealOf<T> rcond = as<RealOf<T>>(-1),
+    usize* rank_out = nullptr,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+[[nodiscard]] bool lstsq_svd_packed(
+    const T* a,
+    usize m,
+    usize n,
+    const T* b,
+    usize nrhs,
+    T* x,
+    RealOf<T> rcond = as<RealOf<T>>(-1),
+    usize* rank_out = nullptr,
+    RealOf<T>* singular_values = nullptr,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+[[nodiscard]] bool svd_packed(
+    SvdJob job,
+    const T* a,
+    usize m,
+    usize n,
+    T* u,
+    RealOf<T>* s,
+    T* v,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+void svd_jacobi_inplace(T* a, usize m, usize n, T* v, RealOf<T>* s, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+[[nodiscard]] bool gsvd_values(
+    const T* a,
+    usize m,
+    const T* b,
+    usize p,
+    usize n,
+    RealOf<T>* sigmas,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+[[nodiscard]] bool gsvd_full(
+    const T* a,
+    usize m,
+    const T* b,
+    usize p,
+    usize n,
+    T* u,
+    T* v,
+    T* x,
+    RealOf<T>* c,
+    RealOf<T>* s,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+void qr_update(usize m, usize n, const T* u, const T* v, T* q, T* r_mat, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+void qr_insert_col(
+    const T* q_in,
+    const T* r_in,
+    usize m,
+    usize n,
+    usize col,
+    const T* x,
+    T* q_out,
+    T* r_out,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+void qr_delete_col(const T* q_in, const T* r_in, usize m, usize n, usize col, T* q_out, T* r_out) noexcept;
+
+template <LinalgScalar T>
+void qr_insert_row(
+    const T* q_in,
+    const T* r_in,
+    usize m,
+    usize n,
+    usize row,
+    const T* x,
+    T* q_out,
+    T* r_out
+) noexcept;
+
+template <LinalgScalar T>
+void qr_delete_row(
+    const T* q_in,
+    const T* r_in,
+    usize m,
+    usize n,
+    usize row,
+    T* q_out,
+    T* r_out,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+[[nodiscard]] bool cholesky_update(T* r_mat, usize n, const T* x, bool downdate, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+[[nodiscard]] usize rref(T* a, usize m, usize n, RealOf<T> tol = as<RealOf<T>>(-1), usize* pivot_cols = nullptr) noexcept;
+
+template <RealScalar R>
+[[nodiscard]] NnlsStats lsqnonneg(
+    const R* c,
+    usize m,
+    usize n,
+    const R* d,
+    R* x,
+    R* residual = nullptr,
+    Allocator* alloc = nullptr
+);
+
+extern template void qr_householder<f32>(const f32*, usize, usize, f32*, f32*, Allocator*);
+extern template void qr_householder<f64>(const f64*, usize, usize, f64*, f64*, Allocator*);
+extern template void qr_householder<c32>(const c32*, usize, usize, c32*, c32*, Allocator*);
+extern template void qr_householder<c64>(const c64*, usize, usize, c64*, c64*, Allocator*);
+
+extern template void qr_pivoted<f32>(const f32*, usize, usize, f32*, f32*, usize*, Allocator*);
+extern template void qr_pivoted<f64>(const f64*, usize, usize, f64*, f64*, usize*, Allocator*);
+extern template void qr_pivoted<c32>(const c32*, usize, usize, c32*, c32*, usize*, Allocator*);
+extern template void qr_pivoted<c64>(const c64*, usize, usize, c64*, c64*, usize*, Allocator*);
+
+extern template bool lstsq_packed<f32>(const f32*, usize, usize, const f32*, usize, f32*, Allocator*);
+extern template bool lstsq_packed<f64>(const f64*, usize, usize, const f64*, usize, f64*, Allocator*);
+extern template bool lstsq_packed<c32>(const c32*, usize, usize, const c32*, usize, c32*, Allocator*);
+extern template bool lstsq_packed<c64>(const c64*, usize, usize, const c64*, usize, c64*, Allocator*);
+
+extern template bool lstsq_pivoted_packed<f32>(const f32*, usize, usize, const f32*, usize, f32*, f32, usize*, Allocator*);
+extern template bool lstsq_pivoted_packed<f64>(const f64*, usize, usize, const f64*, usize, f64*, f64, usize*, Allocator*);
+extern template bool lstsq_pivoted_packed<c32>(const c32*, usize, usize, const c32*, usize, c32*, f32, usize*, Allocator*);
+extern template bool lstsq_pivoted_packed<c64>(const c64*, usize, usize, const c64*, usize, c64*, f64, usize*, Allocator*);
+
+extern template bool lstsq_svd_packed<f32>(const f32*, usize, usize, const f32*, usize, f32*, f32, usize*, f32*, Allocator*);
+extern template bool lstsq_svd_packed<f64>(const f64*, usize, usize, const f64*, usize, f64*, f64, usize*, f64*, Allocator*);
+extern template bool lstsq_svd_packed<c32>(const c32*, usize, usize, const c32*, usize, c32*, f32, usize*, f32*, Allocator*);
+extern template bool lstsq_svd_packed<c64>(const c64*, usize, usize, const c64*, usize, c64*, f64, usize*, f64*, Allocator*);
+
+extern template bool svd_packed<f32>(SvdJob, const f32*, usize, usize, f32*, f32*, f32*, Allocator*);
+extern template bool svd_packed<f64>(SvdJob, const f64*, usize, usize, f64*, f64*, f64*, Allocator*);
+extern template bool svd_packed<c32>(SvdJob, const c32*, usize, usize, c32*, f32*, c32*, Allocator*);
+extern template bool svd_packed<c64>(SvdJob, const c64*, usize, usize, c64*, f64*, c64*, Allocator*);
+
+extern template void svd_jacobi_inplace<f32>(f32*, usize, usize, f32*, f32*, Allocator*);
+extern template void svd_jacobi_inplace<f64>(f64*, usize, usize, f64*, f64*, Allocator*);
+extern template void svd_jacobi_inplace<c32>(c32*, usize, usize, c32*, f32*, Allocator*);
+extern template void svd_jacobi_inplace<c64>(c64*, usize, usize, c64*, f64*, Allocator*);
+
+extern template bool gsvd_values<f32>(const f32*, usize, const f32*, usize, usize, f32*, Allocator*);
+extern template bool gsvd_values<f64>(const f64*, usize, const f64*, usize, usize, f64*, Allocator*);
+extern template bool gsvd_values<c32>(const c32*, usize, const c32*, usize, usize, f32*, Allocator*);
+extern template bool gsvd_values<c64>(const c64*, usize, const c64*, usize, usize, f64*, Allocator*);
+
+extern template bool gsvd_full<f32>(const f32*, usize, const f32*, usize, usize, f32*, f32*, f32*, f32*, f32*, Allocator*);
+extern template bool gsvd_full<f64>(const f64*, usize, const f64*, usize, usize, f64*, f64*, f64*, f64*, f64*, Allocator*);
+extern template bool gsvd_full<c32>(const c32*, usize, const c32*, usize, usize, c32*, c32*, c32*, f32*, f32*, Allocator*);
+extern template bool gsvd_full<c64>(const c64*, usize, const c64*, usize, usize, c64*, c64*, c64*, f64*, f64*, Allocator*);
+
+extern template void qr_update<f32>(usize, usize, const f32*, const f32*, f32*, f32*, Allocator*);
+extern template void qr_update<f64>(usize, usize, const f64*, const f64*, f64*, f64*, Allocator*);
+extern template void qr_update<c32>(usize, usize, const c32*, const c32*, c32*, c32*, Allocator*);
+extern template void qr_update<c64>(usize, usize, const c64*, const c64*, c64*, c64*, Allocator*);
+
+extern template void qr_insert_col<f32>(const f32*, const f32*, usize, usize, usize, const f32*, f32*, f32*, Allocator*);
+extern template void qr_insert_col<f64>(const f64*, const f64*, usize, usize, usize, const f64*, f64*, f64*, Allocator*);
+extern template void qr_insert_col<c32>(const c32*, const c32*, usize, usize, usize, const c32*, c32*, c32*, Allocator*);
+extern template void qr_insert_col<c64>(const c64*, const c64*, usize, usize, usize, const c64*, c64*, c64*, Allocator*);
+
+extern template void qr_delete_col<f32>(const f32*, const f32*, usize, usize, usize, f32*, f32*) noexcept;
+extern template void qr_delete_col<f64>(const f64*, const f64*, usize, usize, usize, f64*, f64*) noexcept;
+extern template void qr_delete_col<c32>(const c32*, const c32*, usize, usize, usize, c32*, c32*) noexcept;
+extern template void qr_delete_col<c64>(const c64*, const c64*, usize, usize, usize, c64*, c64*) noexcept;
+
+extern template void qr_insert_row<f32>(const f32*, const f32*, usize, usize, usize, const f32*, f32*, f32*) noexcept;
+extern template void qr_insert_row<f64>(const f64*, const f64*, usize, usize, usize, const f64*, f64*, f64*) noexcept;
+extern template void qr_insert_row<c32>(const c32*, const c32*, usize, usize, usize, const c32*, c32*, c32*) noexcept;
+extern template void qr_insert_row<c64>(const c64*, const c64*, usize, usize, usize, const c64*, c64*, c64*) noexcept;
+
+extern template void qr_delete_row<f32>(const f32*, const f32*, usize, usize, usize, f32*, f32*, Allocator*);
+extern template void qr_delete_row<f64>(const f64*, const f64*, usize, usize, usize, f64*, f64*, Allocator*);
+extern template void qr_delete_row<c32>(const c32*, const c32*, usize, usize, usize, c32*, c32*, Allocator*);
+extern template void qr_delete_row<c64>(const c64*, const c64*, usize, usize, usize, c64*, c64*, Allocator*);
+
+extern template bool cholesky_update<f32>(f32*, usize, const f32*, bool, Allocator*);
+extern template bool cholesky_update<f64>(f64*, usize, const f64*, bool, Allocator*);
+extern template bool cholesky_update<c32>(c32*, usize, const c32*, bool, Allocator*);
+extern template bool cholesky_update<c64>(c64*, usize, const c64*, bool, Allocator*);
+
+extern template usize rref<f32>(f32*, usize, usize, f32, usize*) noexcept;
+extern template usize rref<f64>(f64*, usize, usize, f64, usize*) noexcept;
+extern template usize rref<c32>(c32*, usize, usize, f32, usize*) noexcept;
+extern template usize rref<c64>(c64*, usize, usize, f64, usize*) noexcept;
+
+extern template NnlsStats lsqnonneg<f32>(const f32*, usize, usize, const f32*, f32*, f32*, Allocator*);
+extern template NnlsStats lsqnonneg<f64>(const f64*, usize, usize, const f64*, f64*, f64*, Allocator*);
+
+} // namespace keel::linalg::detail
 
 namespace keel::linalg {
 
@@ -119,7 +532,7 @@ namespace keel::linalg {
 template <LinalgScalar T>
 [[nodiscard]] inline HouseholderReflector<T> householder_gen(T alpha, MutArrayRef<T> x) noexcept {
     HouseholderReflector<T> out{alpha, T{}};
-    blas::householder_gen(x.size() + 1, out.beta, x.data(), 1, out.tau);
+    lapack::householder_gen(x.size() + 1, out.beta, x.data(), 1, out.tau);
     return out;
 }
 
@@ -128,7 +541,7 @@ template <LinalgScalar T>
     if (a.empty()) return Error::ok();
     const usize k = (a.rows() < a.cols()) ? a.rows() : a.cols();
     if (tau.size() < k) return Error{ErrorCode::InvalidArgument};
-    blas::qr_factor(a.rows(), a.cols(), a.data(), a.rows(), tau.data(), alloc);
+    lapack::qr_factor(a.rows(), a.cols(), a.data(), a.rows(), tau.data(), alloc);
     return Error::ok();
 }
 
@@ -143,7 +556,7 @@ template <LinalgScalar T>
     if (k > a.cols() || a.cols() > a.rows() || tau.size() < k) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::qr_generate(a.rows(), a.cols(), k, a.data(), a.rows(), tau.data(), alloc);
+    lapack::qr_generate(a.rows(), a.cols(), k, a.data(), a.rows(), tau.data(), alloc);
     return Error::ok();
 }
 
@@ -160,7 +573,7 @@ template <LinalgScalar T>
     const usize q_dim = (side == MatrixSide::Left) ? c.rows() : c.cols();
     const usize k = tau.size();
     if (a.rows() != q_dim || a.cols() < k || k > q_dim) return Error{ErrorCode::InvalidArgument};
-    blas::qr_multiply(side, trans, c.rows(), c.cols(), k, a.data(), a.rows(), tau.data(), c.data(), c.rows(), alloc);
+    lapack::qr_multiply(side, trans, c.rows(), c.cols(), k, a.data(), a.rows(), tau.data(), c.data(), c.rows(), alloc);
     return Error::ok();
 }
 
@@ -169,7 +582,7 @@ template <LinalgScalar T>
     if (a.empty()) return Error::ok();
     const usize k = (a.rows() < a.cols()) ? a.rows() : a.cols();
     if (tau.size() < k) return Error{ErrorCode::InvalidArgument};
-    blas::lq_factor(a.rows(), a.cols(), a.data(), a.rows(), tau.data(), alloc);
+    lapack::lq_factor(a.rows(), a.cols(), a.data(), a.rows(), tau.data(), alloc);
     return Error::ok();
 }
 
@@ -184,7 +597,7 @@ template <LinalgScalar T>
     if (k > a.rows() || a.rows() > a.cols() || tau.size() < k) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::lq_generate(a.rows(), a.cols(), k, a.data(), a.rows(), tau.data(), alloc);
+    lapack::lq_generate(a.rows(), a.cols(), k, a.data(), a.rows(), tau.data(), alloc);
     return Error::ok();
 }
 
@@ -201,7 +614,7 @@ template <LinalgScalar T>
     const usize q_dim = (side == MatrixSide::Left) ? c.rows() : c.cols();
     const usize k = tau.size();
     if (a.cols() != q_dim || a.rows() < k || k > q_dim) return Error{ErrorCode::InvalidArgument};
-    blas::lq_multiply(side, trans, c.rows(), c.cols(), k, a.data(), a.rows(), tau.data(), c.data(), c.rows(), alloc);
+    lapack::lq_multiply(side, trans, c.rows(), c.cols(), k, a.data(), a.rows(), tau.data(), c.data(), c.rows(), alloc);
     return Error::ok();
 }
 
@@ -210,7 +623,7 @@ template <LinalgScalar T>
     if (a.empty()) return Error::ok();
     const usize k = (a.rows() < a.cols()) ? a.rows() : a.cols();
     if (tau.size() < k) return Error{ErrorCode::InvalidArgument};
-    blas::ql_factor(a.rows(), a.cols(), a.data(), a.rows(), tau.data(), alloc);
+    lapack::ql_factor(a.rows(), a.cols(), a.data(), a.rows(), tau.data(), alloc);
     return Error::ok();
 }
 
@@ -219,7 +632,7 @@ template <LinalgScalar T>
     if (a.empty()) return Error::ok();
     const usize k = (a.rows() < a.cols()) ? a.rows() : a.cols();
     if (tau.size() < k) return Error{ErrorCode::InvalidArgument};
-    blas::rq_factor(a.rows(), a.cols(), a.data(), a.rows(), tau.data(), alloc);
+    lapack::rq_factor(a.rows(), a.cols(), a.data(), a.rows(), tau.data(), alloc);
     return Error::ok();
 }
 
@@ -227,7 +640,7 @@ template <LinalgScalar T>
 [[nodiscard]] inline Error rz_factor(MutMatRef<T> a, MutArrayRef<T> tau, Allocator* alloc = nullptr) {
     if (a.empty()) return Error::ok();
     if (a.rows() > a.cols() || tau.size() < a.rows()) return Error{ErrorCode::InvalidArgument};
-    blas::rz_factor(a.rows(), a.cols(), a.data(), a.rows(), tau.data(), alloc);
+    lapack::rz_factor(a.rows(), a.cols(), a.data(), a.rows(), tau.data(), alloc);
     return Error::ok();
 }
 
@@ -246,7 +659,7 @@ template <LinalgScalar T>
         return Error{ErrorCode::InvalidArgument};
     }
     if (m == 0) return Error::ok();
-    blas::qr_householder(a.data(), m, n, q_out.empty() ? nullptr : q_out.data(), r_out.data(), alloc);
+    detail::qr_householder(a.data(), m, n, q_out.empty() ? nullptr : q_out.data(), r_out.data(), alloc);
     return Error::ok();
 }
 
@@ -260,7 +673,7 @@ template <LinalgScalar T>
     if (a.empty()) return Error::ok();
     const usize k = (a.rows() < a.cols()) ? a.rows() : a.cols();
     if (perm.size() < a.cols() || tau.size() < k) return Error{ErrorCode::InvalidArgument};
-    blas::qr_pivoted_factor(a.rows(), a.cols(), a.data(), a.rows(), perm.data(), tau.data(), alloc);
+    lapack::qr_pivoted_factor(a.rows(), a.cols(), a.data(), a.rows(), perm.data(), tau.data(), alloc);
     return Error::ok();
 }
 
@@ -278,7 +691,7 @@ template <LinalgScalar T>
         return Error{ErrorCode::InvalidArgument};
     }
     if (m == 0) return Error::ok();
-    blas::qr_pivoted(a.data(), m, n, q_out.data(), r_out.data(), perm.data(), alloc);
+    detail::qr_pivoted(a.data(), m, n, q_out.data(), r_out.data(), perm.data(), alloc);
     return Error::ok();
 }
 
@@ -294,7 +707,7 @@ template <LinalgScalar T>
     if (b.rows() != a.rows() || x.rows() != a.cols() || x.cols() != b.cols()) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::lstsq(a.data(), a.rows(), a.cols(), b.data(), b.cols(), x.data(), alloc)) {
+    if (!detail::lstsq_packed(a.data(), a.rows(), a.cols(), b.data(), b.cols(), x.data(), alloc)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -310,7 +723,7 @@ template <LinalgScalar T>
     if (a.empty() || b.size() != a.rows() || x.size() != a.cols()) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::lstsq(a.data(), a.rows(), a.cols(), b.data(), 1, x.data(), alloc)) {
+    if (!detail::lstsq_packed(a.data(), a.rows(), a.cols(), b.data(), 1, x.data(), alloc)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -330,7 +743,7 @@ template <LinalgScalar T>
         return Error{ErrorCode::InvalidArgument};
     }
     usize rank = 0;
-    if (!blas::lstsq_pivoted(a.data(), a.rows(), a.cols(), b.data(), b.cols(), x.data(), rcond, &rank, alloc)) {
+    if (!detail::lstsq_pivoted_packed(a.data(), a.rows(), a.cols(), b.data(), b.cols(), x.data(), rcond, &rank, alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return rank;
@@ -358,7 +771,7 @@ template <LinalgScalar T>
         return Error{ErrorCode::InvalidArgument};
     }
     usize rank = 0;
-    if (!blas::lstsq_pivoted(a.data(), a.rows(), a.cols(), b.data(), 1, x.data(), rcond, &rank, alloc)) {
+    if (!detail::lstsq_pivoted_packed(a.data(), a.rows(), a.cols(), b.data(), 1, x.data(), rcond, &rank, alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return rank;
@@ -394,7 +807,9 @@ template <LinalgScalar T>
     }
     usize rank = 0;
     RealOf<T>* s_ptr = singular_values.empty() ? nullptr : singular_values.data();
-    if (!blas::lstsq_svd(a.data(), a.rows(), a.cols(), b.data(), b.cols(), x.data(), rcond, &rank, s_ptr, alloc)) {
+    if (!detail::lstsq_svd_packed(
+            a.data(), a.rows(), a.cols(), b.data(), b.cols(), x.data(), rcond, &rank, s_ptr, alloc
+        )) {
         return Error{ErrorCode::NotConverged};
     }
     return rank;
@@ -429,7 +844,7 @@ template <LinalgScalar T>
     }
     usize rank = 0;
     RealOf<T>* s_ptr = singular_values.empty() ? nullptr : singular_values.data();
-    if (!blas::lstsq_svd(a.data(), a.rows(), a.cols(), b.data(), 1, x.data(), rcond, &rank, s_ptr, alloc)) {
+    if (!detail::lstsq_svd_packed(a.data(), a.rows(), a.cols(), b.data(), 1, x.data(), rcond, &rank, s_ptr, alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return rank;
@@ -471,7 +886,7 @@ template <LinalgScalar T>
     }
     T* u_ptr = (job == SvdJob::None) ? nullptr : u_out.data();
     T* v_ptr = (job == SvdJob::None) ? nullptr : v_out.data();
-    if (!blas::svd(job, a.data(), m, n, u_ptr, s_out.data(), v_ptr, alloc)) {
+    if (!detail::svd_packed(job, a.data(), m, n, u_ptr, s_out.data(), v_ptr, alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -486,7 +901,9 @@ template <LinalgScalar T>
 ) {
     const usize k = (a.rows() < a.cols()) ? a.rows() : a.cols();
     if (s_out.size() < k) return Error{ErrorCode::InvalidArgument};
-    if (!blas::svd(SvdJob::None, a.data(), a.rows(), a.cols(), nullptr, s_out.data(), nullptr, alloc)) {
+    if (!detail::svd_packed(
+            SvdJob::None, a.data(), a.rows(), a.cols(), static_cast<T*>(nullptr), s_out.data(), static_cast<T*>(nullptr), alloc
+        )) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -517,7 +934,7 @@ template <LinalgScalar T>
     if (v_out.rows() != n || v_out.cols() != n || s_out.size() < k) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::svd_jacobi_inplace(a.data(), m, n, v_out.data(), s_out.data(), alloc);
+    detail::svd_jacobi_inplace(a.data(), m, n, v_out.data(), s_out.data(), alloc);
     return Error::ok();
 }
 
@@ -531,7 +948,7 @@ template <LinalgScalar T>
     if (a.cols() != b.cols()) return Error{ErrorCode::InvalidArgument};
     const usize k = (a.rows() < a.cols()) ? a.rows() : a.cols();
     if (sigmas.size() < k) return Error{ErrorCode::InvalidArgument};
-    if (!blas::gsvd_values(a.data(), a.rows(), b.data(), b.rows(), a.cols(), sigmas.data(), alloc)) {
+    if (!detail::gsvd_values(a.data(), a.rows(), b.data(), b.rows(), a.cols(), sigmas.data(), alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -556,7 +973,7 @@ template <LinalgScalar T>
         s_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::gsvd_full(
+    if (!detail::gsvd_full(
             a.data(),
             m,
             b.data(),
@@ -586,7 +1003,7 @@ template <LinalgScalar T>
     if (q.rows() != m || q.cols() != m || u.size() != m || v.size() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::qr_update(q.data(), r_mat.data(), m, n, u.data(), v.data(), alloc);
+    detail::qr_update(m, n, u.data(), v.data(), q.data(), r_mat.data(), alloc);
     return Error::ok();
 }
 
@@ -606,7 +1023,7 @@ template <LinalgScalar T>
         q_out.cols() != m || r_out.rows() != m || r_out.cols() != (n + 1)) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::qr_insert_col(q_in.data(), r_in.data(), m, n, col, x.data(), q_out.data(), r_out.data(), alloc);
+    detail::qr_insert_col(q_in.data(), r_in.data(), m, n, col, x.data(), q_out.data(), r_out.data(), alloc);
     return Error::ok();
 }
 
@@ -624,7 +1041,7 @@ template <LinalgScalar T>
         r_out.rows() != m || r_out.cols() != (n - 1)) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::qr_delete_col(q_in.data(), r_in.data(), m, n, col, q_out.data(), r_out.data());
+    detail::qr_delete_col(q_in.data(), r_in.data(), m, n, col, q_out.data(), r_out.data());
     return Error::ok();
 }
 
@@ -643,7 +1060,7 @@ template <LinalgScalar T>
         q_out.cols() != (m + 1) || r_out.rows() != (m + 1) || r_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::qr_insert_row(q_in.data(), r_in.data(), m, n, row, x.data(), q_out.data(), r_out.data());
+    detail::qr_insert_row(q_in.data(), r_in.data(), m, n, row, x.data(), q_out.data(), r_out.data());
     return Error::ok();
 }
 
@@ -662,7 +1079,7 @@ template <LinalgScalar T>
         q_out.cols() != (m - 1) || r_out.rows() != (m - 1) || r_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::qr_delete_row(q_in.data(), r_in.data(), m, n, row, q_out.data(), r_out.data(), alloc);
+    detail::qr_delete_row(q_in.data(), r_in.data(), m, n, row, q_out.data(), r_out.data(), alloc);
     return Error::ok();
 }
 
@@ -675,7 +1092,7 @@ template <LinalgScalar T>
 ) {
     const usize n = r_mat.rows();
     if (r_mat.cols() != n || x.size() != n) return Error{ErrorCode::InvalidArgument};
-    if (!blas::cholesky_update(r_mat.data(), n, x.data(), downdate, alloc)) {
+    if (!detail::cholesky_update(r_mat.data(), n, x.data(), downdate, alloc)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -693,7 +1110,7 @@ template <LinalgScalar T>
         return Error{ErrorCode::InvalidArgument};
     }
     usize* piv_ptr = pivot_cols.empty() ? nullptr : pivot_cols.data();
-    return blas::rref(a.data(), a.rows(), a.cols(), tol, piv_ptr);
+    return detail::rref(a.data(), a.rows(), a.cols(), tol, piv_ptr);
 }
 
 /// Lawson-Hanson non-negative least squares `min_{x >= 0} ||C * x - d||_2^2`.
@@ -708,7 +1125,7 @@ template <RealScalar R>
     if (d.size() != c.rows() || x.size() != c.cols()) return Error{ErrorCode::InvalidArgument};
     if (!residual.empty() && residual.size() < c.rows()) return Error{ErrorCode::InvalidArgument};
     R* res_ptr = residual.empty() ? nullptr : residual.data();
-    return blas::lsqnonneg(c.data(), c.rows(), c.cols(), d.data(), x.data(), res_ptr, alloc);
+    return detail::lsqnonneg(c.data(), c.rows(), c.cols(), d.data(), x.data(), res_ptr, alloc);
 }
 
 } // namespace keel::linalg

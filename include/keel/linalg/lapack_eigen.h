@@ -7,97 +7,393 @@
 #include "keel/ref.h"
 #include "keel/result.h"
 
-namespace keel::linalg::blas {
+namespace keel::linalg::lapack {
 
 // ============================================================================
-// Low-Level Balancing, Symmetric/Hermitian & General Eigenvalue Problems,
-// Hessenberg, Schur, and Generalized Schur (QZ) across f32/f64/c32/c64
+// Low-Level Column-Major LAPACK Symmetric/Hermitian, Hessenberg & Schur
 // ============================================================================
 
-#define KEEL_LINALG_DECLARE_EIGEN_COMMON_BLAS_API(T, R)                                                                \
-    void balance_matrix(T* B, usize n, bool permute, R* scale, usize* perm = nullptr, usize* low_out = nullptr,        \
-                        usize* high_out = nullptr) noexcept;                                                           \
-                                                                                                                       \
-    void tridiag_factor(MatrixUplo uplo, usize n, T* A, usize lda, R* d, R* e, T* tau, Allocator* alloc = nullptr);    \
-    [[nodiscard]] bool eig_herm(EigJob job, MatrixUplo uplo, usize n, T* A, usize lda, R* D,                           \
-                                Allocator* alloc = nullptr);                                                           \
-    void eig_herm(const T* A, usize n, T* V, R* D, Allocator* alloc = nullptr);                                        \
-    [[nodiscard]] bool eig_herm_select(EigJob job, EigRange range, MatrixUplo uplo, usize n, const T* A, usize lda,    \
-                                       R vl, R vu, usize il, usize iu, R abstol, usize* m_out, R* D, T* V, usize ldv,  \
-                                       Allocator* alloc = nullptr);                                                    \
-    [[nodiscard]] bool eig_herm_generalized(GenEigType itype, EigJob job, MatrixUplo uplo, usize n, T* A, usize lda,   \
-                                            T* B, usize ldb, R* D, Allocator* alloc = nullptr);                        \
-                                                                                                                       \
-    void hess_factor(usize n, usize ilo, usize ihi, T* A, usize lda, T* tau, Allocator* alloc = nullptr);              \
-    void hess_generate(usize n, usize ilo, usize ihi, T* A, usize lda, const T* tau, Allocator* alloc = nullptr);      \
-    void hess_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize ilo, usize ihi, const T* A,     \
-                       usize lda, const T* tau, T* C, usize ldc, Allocator* alloc = nullptr);                          \
-    void hess_reduce(T* H, usize n, T* P, Allocator* alloc = nullptr);
+template <LinalgScalar T>
+void tridiag_factor(
+    MatrixUplo uplo,
+    usize n,
+    T* a,
+    usize lda,
+    RealOf<T>* d,
+    RealOf<T>* e,
+    T* tau,
+    Allocator* alloc = nullptr
+);
 
-KEEL_LINALG_DECLARE_EIGEN_COMMON_BLAS_API(f32, f32)
-KEEL_LINALG_DECLARE_EIGEN_COMMON_BLAS_API(f64, f64)
-KEEL_LINALG_DECLARE_EIGEN_COMMON_BLAS_API(c32, f32)
-KEEL_LINALG_DECLARE_EIGEN_COMMON_BLAS_API(c64, f64)
+template <RealScalar R>
+[[nodiscard]] bool tridiag_eig(
+    EigJob job,
+    usize n,
+    R* d,
+    R* e,
+    R* z,
+    usize ldz,
+    Allocator* alloc = nullptr
+);
 
-#undef KEEL_LINALG_DECLARE_EIGEN_COMMON_BLAS_API
+template <LinalgScalar T>
+[[nodiscard]] bool eig_herm(
+    EigJob job,
+    MatrixUplo uplo,
+    usize n,
+    T* a,
+    usize lda,
+    RealOf<T>* d,
+    Allocator* alloc = nullptr
+);
 
-#define KEEL_LINALG_DECLARE_EIGEN_REAL_BLAS_API(R, C)                                                                  \
-    [[nodiscard]] bool tridiag_eig(EigJob job, usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc = nullptr);      \
-    [[nodiscard]] bool eig_sym(EigJob job, MatrixUplo uplo, usize n, R* A, usize lda, R* D,                            \
-                               Allocator* alloc = nullptr);                                                            \
-    void eig_sym(const R* A, usize n, R* V, R* D, Allocator* alloc = nullptr);                                         \
-    [[nodiscard]] bool eig_sym_select(EigJob job, EigRange range, MatrixUplo uplo, usize n, const R* A, usize lda,     \
-                                      R vl, R vu, usize il, usize iu, R abstol, usize* m_out, R* D, R* V, usize ldv,   \
-                                      Allocator* alloc = nullptr);                                                     \
-    [[nodiscard]] bool eig_sym_generalized(const R* A, const R* B, usize n, R* V, R* D, Allocator* alloc = nullptr);   \
-    [[nodiscard]] bool eigs_sym_generalized_smallest_abs(const R* A, const R* B, usize n, usize k, R* V, R* D,         \
-                                                         Allocator* alloc = nullptr);                                  \
-                                                                                                                       \
-    void schur_real(const R* A, usize n, R* U, R* T, Allocator* alloc = nullptr);                                      \
-    [[nodiscard]] bool schur_real(EigJob job, usize n, R* T, usize ldt, R* U, usize ldu, C* evals = nullptr,           \
-                                  Allocator* alloc = nullptr);                                                         \
-    void ordschur_real(R* U, R* T, usize n, const u8* select, Allocator* alloc = nullptr);                             \
-    void schur_eigenvectors_real(const R* U, const R* T, usize n, C* VL, C* VR, C* evals,                              \
-                                 Allocator* alloc = nullptr);                                                          \
-    void rsf2csf(const R* UR, const R* TR, usize n, C* UC, C* TC) noexcept;                                            \
-    [[nodiscard]] bool cdf2rdf(const C* V, const C* D, usize n, R* VR, R* DR) noexcept;                                \
-    [[nodiscard]] bool eig_general(const R* A, usize n, C* evals, C* VL = nullptr, C* VR = nullptr,                    \
-                                   Allocator* alloc = nullptr);                                                        \
-                                                                                                                       \
-    [[nodiscard]] bool qz_real(const R* A, const R* B, usize n, R* AA, R* BB, R* Q, R* Z,                              \
-                               Allocator* alloc = nullptr);                                                            \
-    void ordqz_real(R* AA, R* BB, R* Q, R* Z, usize n, const u8* select, Allocator* alloc = nullptr);                  \
-    void qz_real_eigenvectors(const R* AA, const R* BB, const R* Z, usize n, C* V, C* evals,                           \
-                              Allocator* alloc = nullptr);
+template <LinalgScalar T>
+[[nodiscard]] bool eig_herm_select(
+    EigJob job,
+    EigRange range,
+    MatrixUplo uplo,
+    usize n,
+    const T* a,
+    usize lda,
+    RealOf<T> vl,
+    RealOf<T> vu,
+    usize il,
+    usize iu,
+    RealOf<T> abstol,
+    usize* m_out,
+    RealOf<T>* d,
+    T* v,
+    usize ldv,
+    Allocator* alloc = nullptr
+);
 
-KEEL_LINALG_DECLARE_EIGEN_REAL_BLAS_API(f32, c32)
-KEEL_LINALG_DECLARE_EIGEN_REAL_BLAS_API(f64, c64)
+template <LinalgScalar T>
+[[nodiscard]] bool eig_herm_generalized(
+    GenEigType itype,
+    EigJob job,
+    MatrixUplo uplo,
+    usize n,
+    T* a,
+    usize lda,
+    T* b,
+    usize ldb,
+    RealOf<T>* d,
+    Allocator* alloc = nullptr
+);
 
-#undef KEEL_LINALG_DECLARE_EIGEN_REAL_BLAS_API
+template <RealScalar R>
+[[nodiscard]] bool eig_sym(
+    EigJob job,
+    MatrixUplo uplo,
+    usize n,
+    R* a,
+    usize lda,
+    R* d,
+    Allocator* alloc = nullptr
+);
 
-#define KEEL_LINALG_DECLARE_EIGEN_COMPLEX_BLAS_API(C)                                                                  \
-    [[nodiscard]] bool schur_complex(const C* A, usize n, C* U, C* T, Allocator* alloc = nullptr);                     \
-    [[nodiscard]] bool schur_complex(EigJob job, usize n, C* T, usize ldt, C* U, usize ldu, C* evals = nullptr,        \
-                                     Allocator* alloc = nullptr);                                                      \
-    void ordschur_complex(C* U, C* T, usize n, const u8* select, Allocator* alloc = nullptr);                          \
-    void schur_eigenvectors_complex(const C* U, const C* T, usize n, C* V, C* evals, Allocator* alloc = nullptr);      \
-    void schur_eigenvectors_complex(const C* U, const C* T, usize n, C* VL, C* VR, C* evals,                           \
-                                    Allocator* alloc = nullptr);                                                       \
-    [[nodiscard]] bool eig_general(const C* A, usize n, C* evals, C* VL = nullptr, C* VR = nullptr,                    \
-                                   Allocator* alloc = nullptr);                                                        \
-                                                                                                                       \
-    [[nodiscard]] bool qz_complex(const C* A, const C* B, usize n, C* AA, C* BB, C* Q, C* Z,                           \
-                                  Allocator* alloc = nullptr);                                                         \
-    void ordqz_complex(C* AA, C* BB, C* Q, C* Z, usize n, const u8* select, Allocator* alloc = nullptr);               \
-    void qz_complex_eigenvectors(const C* AA, const C* BB, const C* Z, usize n, C* V, C* evals,                        \
-                                 Allocator* alloc = nullptr);
+template <RealScalar R>
+[[nodiscard]] bool eig_sym_select(
+    EigJob job,
+    EigRange range,
+    MatrixUplo uplo,
+    usize n,
+    const R* a,
+    usize lda,
+    R vl,
+    R vu,
+    usize il,
+    usize iu,
+    R abstol,
+    usize* m_out,
+    R* d,
+    R* v,
+    usize ldv,
+    Allocator* alloc = nullptr
+);
 
-KEEL_LINALG_DECLARE_EIGEN_COMPLEX_BLAS_API(c32)
-KEEL_LINALG_DECLARE_EIGEN_COMPLEX_BLAS_API(c64)
+template <LinalgScalar T>
+void hess_factor(usize n, usize ilo, usize ihi, T* a, usize lda, T* tau, Allocator* alloc = nullptr);
 
-#undef KEEL_LINALG_DECLARE_EIGEN_COMPLEX_BLAS_API
+template <LinalgScalar T>
+void hess_generate(usize n, usize ilo, usize ihi, T* a, usize lda, const T* tau, Allocator* alloc = nullptr);
 
-} // namespace keel::linalg::blas
+template <LinalgScalar T>
+void hess_multiply(
+    MatrixSide side,
+    MatrixTranspose trans,
+    usize m,
+    usize n,
+    usize ilo,
+    usize ihi,
+    const T* a,
+    usize lda,
+    const T* tau,
+    T* c,
+    usize ldc,
+    Allocator* alloc = nullptr
+);
+
+template <RealScalar R>
+[[nodiscard]] bool schur_real(
+    EigJob job,
+    usize n,
+    R* t,
+    usize ldt,
+    R* u,
+    usize ldu,
+    ComplexOf<R>* evals = nullptr,
+    Allocator* alloc = nullptr
+);
+
+template <ComplexScalar C>
+[[nodiscard]] bool schur_complex(
+    EigJob job,
+    usize n,
+    C* t,
+    usize ldt,
+    C* u,
+    usize ldu,
+    C* evals = nullptr,
+    Allocator* alloc = nullptr
+);
+
+extern template void tridiag_factor<f32>(MatrixUplo, usize, f32*, usize, f32*, f32*, f32*, Allocator*);
+extern template void tridiag_factor<f64>(MatrixUplo, usize, f64*, usize, f64*, f64*, f64*, Allocator*);
+extern template void tridiag_factor<c32>(MatrixUplo, usize, c32*, usize, f32*, f32*, c32*, Allocator*);
+extern template void tridiag_factor<c64>(MatrixUplo, usize, c64*, usize, f64*, f64*, c64*, Allocator*);
+
+extern template bool tridiag_eig<f32>(EigJob, usize, f32*, f32*, f32*, usize, Allocator*);
+extern template bool tridiag_eig<f64>(EigJob, usize, f64*, f64*, f64*, usize, Allocator*);
+
+extern template bool eig_herm<f32>(EigJob, MatrixUplo, usize, f32*, usize, f32*, Allocator*);
+extern template bool eig_herm<f64>(EigJob, MatrixUplo, usize, f64*, usize, f64*, Allocator*);
+extern template bool eig_herm<c32>(EigJob, MatrixUplo, usize, c32*, usize, f32*, Allocator*);
+extern template bool eig_herm<c64>(EigJob, MatrixUplo, usize, c64*, usize, f64*, Allocator*);
+
+extern template bool eig_herm_select<f32>(EigJob, EigRange, MatrixUplo, usize, const f32*, usize, f32, f32, usize, usize, f32, usize*, f32*, f32*, usize, Allocator*);
+extern template bool eig_herm_select<f64>(EigJob, EigRange, MatrixUplo, usize, const f64*, usize, f64, f64, usize, usize, f64, usize*, f64*, f64*, usize, Allocator*);
+extern template bool eig_herm_select<c32>(EigJob, EigRange, MatrixUplo, usize, const c32*, usize, f32, f32, usize, usize, f32, usize*, f32*, c32*, usize, Allocator*);
+extern template bool eig_herm_select<c64>(EigJob, EigRange, MatrixUplo, usize, const c64*, usize, f64, f64, usize, usize, f64, usize*, f64*, c64*, usize, Allocator*);
+
+extern template bool eig_herm_generalized<f32>(GenEigType, EigJob, MatrixUplo, usize, f32*, usize, f32*, usize, f32*, Allocator*);
+extern template bool eig_herm_generalized<f64>(GenEigType, EigJob, MatrixUplo, usize, f64*, usize, f64*, usize, f64*, Allocator*);
+extern template bool eig_herm_generalized<c32>(GenEigType, EigJob, MatrixUplo, usize, c32*, usize, c32*, usize, f32*, Allocator*);
+extern template bool eig_herm_generalized<c64>(GenEigType, EigJob, MatrixUplo, usize, c64*, usize, c64*, usize, f64*, Allocator*);
+
+extern template bool eig_sym<f32>(EigJob, MatrixUplo, usize, f32*, usize, f32*, Allocator*);
+extern template bool eig_sym<f64>(EigJob, MatrixUplo, usize, f64*, usize, f64*, Allocator*);
+
+extern template bool eig_sym_select<f32>(EigJob, EigRange, MatrixUplo, usize, const f32*, usize, f32, f32, usize, usize, f32, usize*, f32*, f32*, usize, Allocator*);
+extern template bool eig_sym_select<f64>(EigJob, EigRange, MatrixUplo, usize, const f64*, usize, f64, f64, usize, usize, f64, usize*, f64*, f64*, usize, Allocator*);
+
+extern template void hess_factor<f32>(usize, usize, usize, f32*, usize, f32*, Allocator*);
+extern template void hess_factor<f64>(usize, usize, usize, f64*, usize, f64*, Allocator*);
+extern template void hess_factor<c32>(usize, usize, usize, c32*, usize, c32*, Allocator*);
+extern template void hess_factor<c64>(usize, usize, usize, c64*, usize, c64*, Allocator*);
+
+extern template void hess_generate<f32>(usize, usize, usize, f32*, usize, const f32*, Allocator*);
+extern template void hess_generate<f64>(usize, usize, usize, f64*, usize, const f64*, Allocator*);
+extern template void hess_generate<c32>(usize, usize, usize, c32*, usize, const c32*, Allocator*);
+extern template void hess_generate<c64>(usize, usize, usize, c64*, usize, const c64*, Allocator*);
+
+extern template void hess_multiply<f32>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const f32*, usize, const f32*, f32*, usize, Allocator*);
+extern template void hess_multiply<f64>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const f64*, usize, const f64*, f64*, usize, Allocator*);
+extern template void hess_multiply<c32>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const c32*, usize, const c32*, c32*, usize, Allocator*);
+extern template void hess_multiply<c64>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const c64*, usize, const c64*, c64*, usize, Allocator*);
+
+extern template bool schur_real<f32>(EigJob, usize, f32*, usize, f32*, usize, c32*, Allocator*);
+extern template bool schur_real<f64>(EigJob, usize, f64*, usize, f64*, usize, c64*, Allocator*);
+
+extern template bool schur_complex<c32>(EigJob, usize, c32*, usize, c32*, usize, c32*, Allocator*);
+extern template bool schur_complex<c64>(EigJob, usize, c64*, usize, c64*, usize, c64*, Allocator*);
+
+} // namespace keel::linalg::lapack
+
+namespace keel::linalg::detail {
+
+template <LinalgScalar T>
+void balance_matrix(
+    T* b,
+    usize n,
+    bool permute,
+    RealOf<T>* scale,
+    usize* perm = nullptr,
+    usize* low_out = nullptr,
+    usize* high_out = nullptr
+) noexcept;
+
+template <LinalgScalar T>
+void hess_reduce(T* h, usize n, T* p, Allocator* alloc = nullptr);
+
+template <RealScalar R>
+[[nodiscard]] bool eig_sym_generalized(const R* a, const R* b, usize n, R* v, R* d, Allocator* alloc = nullptr);
+
+template <RealScalar R>
+[[nodiscard]] bool eigs_sym_generalized_smallest_abs(
+    const R* a,
+    const R* b,
+    usize n,
+    usize k,
+    R* v,
+    R* d,
+    Allocator* alloc = nullptr
+);
+
+template <RealScalar R>
+void ordschur_real(R* u, R* t, usize n, const u8* select, Allocator* alloc = nullptr);
+
+template <RealScalar R>
+void schur_eigenvectors_real(
+    const R* u,
+    const R* t,
+    usize n,
+    ComplexOf<R>* vl,
+    ComplexOf<R>* vr,
+    ComplexOf<R>* evals,
+    Allocator* alloc = nullptr
+);
+
+template <RealScalar R>
+void rsf2csf(const R* ur, const R* tr, usize n, ComplexOf<R>* uc, ComplexOf<R>* tc) noexcept;
+
+template <RealScalar R>
+[[nodiscard]] bool cdf2rdf(const ComplexOf<R>* v, const ComplexOf<R>* d, usize n, R* vr, R* dr) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool eig_general(
+    const T* a,
+    usize n,
+    ComplexOf<T>* evals,
+    ComplexOf<T>* vl = nullptr,
+    ComplexOf<T>* vr = nullptr,
+    Allocator* alloc = nullptr
+);
+
+template <RealScalar R>
+[[nodiscard]] bool qz_real(
+    const R* a,
+    const R* b,
+    usize n,
+    R* aa,
+    R* bb,
+    R* q,
+    R* z,
+    Allocator* alloc = nullptr
+);
+
+template <RealScalar R>
+void ordqz_real(R* aa, R* bb, R* q, R* z, usize n, const u8* select, Allocator* alloc = nullptr);
+
+template <RealScalar R>
+void qz_real_eigenvectors(
+    const R* aa,
+    const R* bb,
+    const R* z,
+    usize n,
+    ComplexOf<R>* v,
+    ComplexOf<R>* evals,
+    Allocator* alloc = nullptr
+);
+
+template <ComplexScalar C>
+void ordschur_complex(C* u, C* t, usize n, const u8* select, Allocator* alloc = nullptr);
+
+template <ComplexScalar C>
+void schur_eigenvectors_complex(
+    const C* u,
+    const C* t,
+    usize n,
+    C* vl,
+    C* vr,
+    C* evals,
+    Allocator* alloc = nullptr
+);
+
+template <ComplexScalar C>
+[[nodiscard]] bool qz_complex(
+    const C* a,
+    const C* b,
+    usize n,
+    C* aa,
+    C* bb,
+    C* q,
+    C* z,
+    Allocator* alloc = nullptr
+);
+
+template <ComplexScalar C>
+void ordqz_complex(C* aa, C* bb, C* q, C* z, usize n, const u8* select, Allocator* alloc = nullptr);
+
+template <ComplexScalar C>
+void qz_complex_eigenvectors(
+    const C* aa,
+    const C* bb,
+    const C* z,
+    usize n,
+    C* v,
+    C* evals,
+    Allocator* alloc = nullptr
+);
+
+extern template void balance_matrix<f32>(f32*, usize, bool, f32*, usize*, usize*, usize*) noexcept;
+extern template void balance_matrix<f64>(f64*, usize, bool, f64*, usize*, usize*, usize*) noexcept;
+extern template void balance_matrix<c32>(c32*, usize, bool, f32*, usize*, usize*, usize*) noexcept;
+extern template void balance_matrix<c64>(c64*, usize, bool, f64*, usize*, usize*, usize*) noexcept;
+
+extern template void hess_reduce<f32>(f32*, usize, f32*, Allocator*);
+extern template void hess_reduce<f64>(f64*, usize, f64*, Allocator*);
+extern template void hess_reduce<c32>(c32*, usize, c32*, Allocator*);
+extern template void hess_reduce<c64>(c64*, usize, c64*, Allocator*);
+
+extern template bool eig_sym_generalized<f32>(const f32*, const f32*, usize, f32*, f32*, Allocator*);
+extern template bool eig_sym_generalized<f64>(const f64*, const f64*, usize, f64*, f64*, Allocator*);
+
+extern template bool eigs_sym_generalized_smallest_abs<f32>(const f32*, const f32*, usize, usize, f32*, f32*, Allocator*);
+extern template bool eigs_sym_generalized_smallest_abs<f64>(const f64*, const f64*, usize, usize, f64*, f64*, Allocator*);
+
+extern template void ordschur_real<f32>(f32*, f32*, usize, const u8*, Allocator*);
+extern template void ordschur_real<f64>(f64*, f64*, usize, const u8*, Allocator*);
+
+extern template void schur_eigenvectors_real<f32>(const f32*, const f32*, usize, c32*, c32*, c32*, Allocator*);
+extern template void schur_eigenvectors_real<f64>(const f64*, const f64*, usize, c64*, c64*, c64*, Allocator*);
+
+extern template void rsf2csf<f32>(const f32*, const f32*, usize, c32*, c32*) noexcept;
+extern template void rsf2csf<f64>(const f64*, const f64*, usize, c64*, c64*) noexcept;
+
+extern template bool cdf2rdf<f32>(const c32*, const c32*, usize, f32*, f32*) noexcept;
+extern template bool cdf2rdf<f64>(const c64*, const c64*, usize, f64*, f64*) noexcept;
+
+extern template bool eig_general<f32>(const f32*, usize, c32*, c32*, c32*, Allocator*);
+extern template bool eig_general<f64>(const f64*, usize, c64*, c64*, c64*, Allocator*);
+extern template bool eig_general<c32>(const c32*, usize, c32*, c32*, c32*, Allocator*);
+extern template bool eig_general<c64>(const c64*, usize, c64*, c64*, c64*, Allocator*);
+
+extern template bool qz_real<f32>(const f32*, const f32*, usize, f32*, f32*, f32*, f32*, Allocator*);
+extern template bool qz_real<f64>(const f64*, const f64*, usize, f64*, f64*, f64*, f64*, Allocator*);
+
+extern template void ordqz_real<f32>(f32*, f32*, f32*, f32*, usize, const u8*, Allocator*);
+extern template void ordqz_real<f64>(f64*, f64*, f64*, f64*, usize, const u8*, Allocator*);
+
+extern template void qz_real_eigenvectors<f32>(const f32*, const f32*, const f32*, usize, c32*, c32*, Allocator*);
+extern template void qz_real_eigenvectors<f64>(const f64*, const f64*, const f64*, usize, c64*, c64*, Allocator*);
+
+extern template void ordschur_complex<c32>(c32*, c32*, usize, const u8*, Allocator*);
+extern template void ordschur_complex<c64>(c64*, c64*, usize, const u8*, Allocator*);
+
+extern template void schur_eigenvectors_complex<c32>(const c32*, const c32*, usize, c32*, c32*, c32*, Allocator*);
+extern template void schur_eigenvectors_complex<c64>(const c64*, const c64*, usize, c64*, c64*, c64*, Allocator*);
+
+extern template bool qz_complex<c32>(const c32*, const c32*, usize, c32*, c32*, c32*, c32*, Allocator*);
+extern template bool qz_complex<c64>(const c64*, const c64*, usize, c64*, c64*, c64*, c64*, Allocator*);
+
+extern template void ordqz_complex<c32>(c32*, c32*, c32*, c32*, usize, const u8*, Allocator*);
+extern template void ordqz_complex<c64>(c64*, c64*, c64*, c64*, usize, const u8*, Allocator*);
+
+extern template void qz_complex_eigenvectors<c32>(const c32*, const c32*, const c32*, usize, c32*, c32*, Allocator*);
+extern template void qz_complex_eigenvectors<c64>(const c64*, const c64*, const c64*, usize, c64*, c64*, Allocator*);
+
+} // namespace keel::linalg::detail
 
 namespace keel::linalg {
 
@@ -117,7 +413,7 @@ template <LinalgScalar T>
     if (!perm.empty() && perm.size() < n) return Error{ErrorCode::InvalidArgument};
     BalanceBounds bounds{};
     usize* perm_ptr = perm.empty() ? nullptr : perm.data();
-    blas::balance_matrix(b.data(), n, permute, scale.data(), perm_ptr, &bounds.low, &bounds.high);
+    detail::balance_matrix(b.data(), n, permute, scale.data(), perm_ptr, &bounds.low, &bounds.high);
     return bounds;
 }
 
@@ -135,7 +431,7 @@ template <LinalgScalar T>
     if (n == 0) return Error::ok();
     const usize sub = (n > 1) ? (n - 1) : 0;
     if (d.size() < n || e.size() < sub || tau.size() < sub) return Error{ErrorCode::InvalidArgument};
-    blas::tridiag_factor(uplo, n, a.data(), n, d.data(), e.data(), tau.data(), alloc);
+    lapack::tridiag_factor(uplo, n, a.data(), n, d.data(), e.data(), tau.data(), alloc);
     return Error::ok();
 }
 
@@ -152,7 +448,7 @@ template <RealScalar R>
     if (e.size() < (n - 1)) return Error{ErrorCode::InvalidArgument};
     if (job == EigJob::Vec && (z.rows() != n || z.cols() != n)) return Error{ErrorCode::InvalidArgument};
     R* z_ptr = (job == EigJob::Vec) ? z.data() : nullptr;
-    if (!blas::tridiag_eig(job, n, d.data(), e.data(), z_ptr, (n > 0) ? n : 1, alloc)) {
+    if (!lapack::tridiag_eig(job, n, d.data(), e.data(), z_ptr, (n > 0) ? n : 1, alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -172,7 +468,7 @@ template <RealScalar R>
     }
     if (n == 0) return Error::ok();
     for (usize i = 0; i < n * n; ++i) v_out.data()[i] = a.data()[i];
-    if (!blas::eig_sym(EigJob::Vec, MatrixUplo::Lower, n, v_out.data(), n, d_out.data(), alloc)) {
+    if (!lapack::eig_sym(EigJob::Vec, MatrixUplo::Lower, n, v_out.data(), n, d_out.data(), alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -190,7 +486,7 @@ template <RealScalar R>
     const usize n = a.rows();
     if (a.cols() != n || d_out.size() < n) return Error{ErrorCode::InvalidArgument};
     if (n == 0) return Error::ok();
-    if (!blas::eig_sym(job, uplo, n, a.data(), n, d_out.data(), alloc)) {
+    if (!lapack::eig_sym(job, uplo, n, a.data(), n, d_out.data(), alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -223,7 +519,7 @@ template <RealScalar R>
     }
     usize m_found = 0;
     R* v_ptr = (job == EigJob::Vec) ? v_out.data() : nullptr;
-    if (!blas::eig_sym_select(
+    if (!lapack::eig_sym_select(
             job, range, uplo, n, a.data(), n, vl, vu, il, iu, abstol, &m_found, d_out.data(), v_ptr, n, alloc
         )) {
         return Error{ErrorCode::NotConverged};
@@ -245,7 +541,7 @@ template <LinalgScalar T>
     }
     if (n == 0) return Error::ok();
     for (usize i = 0; i < n * n; ++i) v_out.data()[i] = a.data()[i];
-    if (!blas::eig_herm(EigJob::Vec, MatrixUplo::Lower, n, v_out.data(), n, d_out.data(), alloc)) {
+    if (!lapack::eig_herm(EigJob::Vec, MatrixUplo::Lower, n, v_out.data(), n, d_out.data(), alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -262,7 +558,7 @@ template <LinalgScalar T>
     const usize n = a.rows();
     if (a.cols() != n || d_out.size() < n) return Error{ErrorCode::InvalidArgument};
     if (n == 0) return Error::ok();
-    if (!blas::eig_herm(job, uplo, n, a.data(), n, d_out.data(), alloc)) {
+    if (!lapack::eig_herm(job, uplo, n, a.data(), n, d_out.data(), alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -294,7 +590,7 @@ template <LinalgScalar T>
     }
     usize m_found = 0;
     T* v_ptr = (job == EigJob::Vec) ? v_out.data() : nullptr;
-    if (!blas::eig_herm_select(
+    if (!lapack::eig_herm_select(
             job, range, uplo, n, a.data(), n, vl, vu, il, iu, abstol, &m_found, d_out.data(), v_ptr, n, alloc
         )) {
         return Error{ErrorCode::NotConverged};
@@ -315,7 +611,7 @@ template <RealScalar R>
         return Error{ErrorCode::InvalidArgument};
     }
     if (n == 0) return Error::ok();
-    if (!blas::eig_sym_generalized(a.data(), b.data(), n, v_out.data(), d_out.data(), alloc)) {
+    if (!detail::eig_sym_generalized(a.data(), b.data(), n, v_out.data(), d_out.data(), alloc)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -336,7 +632,7 @@ template <LinalgScalar T>
         return Error{ErrorCode::InvalidArgument};
     }
     if (n == 0) return Error::ok();
-    if (!blas::eig_herm_generalized(itype, job, uplo, n, a.data(), n, b.data(), n, d_out.data(), alloc)) {
+    if (!lapack::eig_herm_generalized(itype, job, uplo, n, a.data(), n, b.data(), n, d_out.data(), alloc)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -356,7 +652,7 @@ template <RealScalar R>
         d_out.size() < k) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::eigs_sym_generalized_smallest_abs(a.data(), b.data(), n, k, v_out.data(), d_out.data(), alloc)) {
+    if (!detail::eigs_sym_generalized_smallest_abs(a.data(), b.data(), n, k, v_out.data(), d_out.data(), alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -368,7 +664,7 @@ template <LinalgScalar T>
     if (h.cols() != n || p_out.rows() != n || p_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::hess_reduce(h.data(), n, p_out.data(), alloc);
+    detail::hess_reduce(h.data(), n, p_out.data(), alloc);
     return Error::ok();
 }
 
@@ -384,7 +680,13 @@ template <RealScalar R>
     if (a.cols() != n || u_out.rows() != n || u_out.cols() != n || t_out.rows() != n || t_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::schur_real(a.data(), n, u_out.data(), t_out.data(), alloc);
+    if (n == 0) return Error::ok();
+    for (usize i = 0; i < n * n; ++i) t_out.data()[i] = a.data()[i];
+    if (!lapack::schur_real(
+            EigJob::Vec, n, t_out.data(), n, u_out.data(), n, static_cast<ComplexOf<R>*>(nullptr), alloc
+        )) {
+        return Error{ErrorCode::NotConverged};
+    }
     return Error::ok();
 }
 
@@ -399,7 +701,7 @@ template <RealScalar R>
     if (u.cols() != n || t.rows() != n || t.cols() != n || select.size() < n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::ordschur_real(u.data(), t.data(), n, select.data(), alloc);
+    detail::ordschur_real(u.data(), t.data(), n, select.data(), alloc);
     return Error::ok();
 }
 
@@ -418,7 +720,7 @@ template <RealScalar R>
     }
     if (!vl_out.empty() && (vl_out.rows() != n || vl_out.cols() != n)) return Error{ErrorCode::InvalidArgument};
     if (!vr_out.empty() && (vr_out.rows() != n || vr_out.cols() != n)) return Error{ErrorCode::InvalidArgument};
-    blas::schur_eigenvectors_real(
+    detail::schur_eigenvectors_real(
         u.data(),
         t.data(),
         n,
@@ -442,7 +744,7 @@ template <RealScalar R>
         tc.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::rsf2csf(ur.data(), tr.data(), n, uc.data(), tc.data());
+    detail::rsf2csf(ur.data(), tr.data(), n, uc.data(), tc.data());
     return Error::ok();
 }
 
@@ -458,7 +760,7 @@ template <RealScalar R>
         dr.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::cdf2rdf(v.data(), d.data(), n, vr.data(), dr.data())) {
+    if (!detail::cdf2rdf(v.data(), d.data(), n, vr.data(), dr.data())) {
         return Error{ErrorCode::InvalidData};
     }
     return Error::ok();
@@ -476,7 +778,9 @@ template <ComplexScalar C>
     if (a.cols() != n || u_out.rows() != n || u_out.cols() != n || t_out.rows() != n || t_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::schur_complex(a.data(), n, u_out.data(), t_out.data(), alloc)) {
+    if (n == 0) return Error::ok();
+    for (usize i = 0; i < n * n; ++i) t_out.data()[i] = a.data()[i];
+    if (!lapack::schur_complex(EigJob::Vec, n, t_out.data(), n, u_out.data(), n, static_cast<C*>(nullptr), alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -493,7 +797,7 @@ template <ComplexScalar C>
     if (u.cols() != n || t.rows() != n || t.cols() != n || select.size() < n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::ordschur_complex(u.data(), t.data(), n, select.data(), alloc);
+    detail::ordschur_complex(u.data(), t.data(), n, select.data(), alloc);
     return Error::ok();
 }
 
@@ -512,7 +816,7 @@ template <ComplexScalar C>
     }
     if (!vl_out.empty() && (vl_out.rows() != n || vl_out.cols() != n)) return Error{ErrorCode::InvalidArgument};
     if (!vr_out.empty() && (vr_out.rows() != n || vr_out.cols() != n)) return Error{ErrorCode::InvalidArgument};
-    blas::schur_eigenvectors_complex(
+    detail::schur_eigenvectors_complex(
         u.data(),
         t.data(),
         n,
@@ -540,7 +844,7 @@ template <LinalgScalar T>
     if (n == 0) return Error::ok();
     ComplexOf<T>* vl_ptr = vl_out.empty() ? nullptr : vl_out.data();
     ComplexOf<T>* vr_ptr = vr_out.empty() ? nullptr : vr_out.data();
-    if (!blas::eig_general(a.data(), n, evals.data(), vl_ptr, vr_ptr, alloc)) {
+    if (!detail::eig_general(a.data(), n, evals.data(), vl_ptr, vr_ptr, alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -562,7 +866,7 @@ template <RealScalar R>
         z_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::qz_real(a.data(), b.data(), n, aa_out.data(), bb_out.data(), q_out.data(), z_out.data(), alloc)) {
+    if (!detail::qz_real(a.data(), b.data(), n, aa_out.data(), bb_out.data(), q_out.data(), z_out.data(), alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -582,7 +886,7 @@ template <RealScalar R>
         z.cols() != n || select.size() < n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::ordqz_real(aa.data(), bb.data(), q.data(), z.data(), n, select.data(), alloc);
+    detail::ordqz_real(aa.data(), bb.data(), q.data(), z.data(), n, select.data(), alloc);
     return Error::ok();
 }
 
@@ -600,7 +904,7 @@ template <RealScalar R>
         v_out.cols() != n || evals_out.size() < n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::qz_real_eigenvectors(aa.data(), bb.data(), z.data(), n, v_out.data(), evals_out.data(), alloc);
+    detail::qz_real_eigenvectors(aa.data(), bb.data(), z.data(), n, v_out.data(), evals_out.data(), alloc);
     return Error::ok();
 }
 
@@ -620,7 +924,7 @@ template <ComplexScalar C>
         z_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::qz_complex(a.data(), b.data(), n, aa_out.data(), bb_out.data(), q_out.data(), z_out.data(), alloc)) {
+    if (!detail::qz_complex(a.data(), b.data(), n, aa_out.data(), bb_out.data(), q_out.data(), z_out.data(), alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -640,7 +944,7 @@ template <ComplexScalar C>
         z.cols() != n || select.size() < n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::ordqz_complex(aa.data(), bb.data(), q.data(), z.data(), n, select.data(), alloc);
+    detail::ordqz_complex(aa.data(), bb.data(), q.data(), z.data(), n, select.data(), alloc);
     return Error::ok();
 }
 
@@ -658,7 +962,7 @@ template <ComplexScalar C>
         v_out.cols() != n || evals_out.size() < n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::qz_complex_eigenvectors(aa.data(), bb.data(), z.data(), n, v_out.data(), evals_out.data(), alloc);
+    detail::qz_complex_eigenvectors(aa.data(), bb.data(), z.data(), n, v_out.data(), evals_out.data(), alloc);
     return Error::ok();
 }
 

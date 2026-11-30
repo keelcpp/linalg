@@ -154,7 +154,7 @@ bool gsvd_full_impl(const T* A, usize m, const T* B, usize p, usize n, T* U, T* 
 
     Array<T> Qk(mp * mp, T(0), scratch.allocator());
     Array<T> Rk_full(mp * n, T(0), scratch.allocator());
-    qr_householder(K.data(), mp, n, Qk.data(), Rk_full.data(), scratch.allocator());
+    detail::qr_householder(K.data(), mp, n, Qk.data(), Rk_full.data(), scratch.allocator());
 
     Array<T> Rk(n * n, T(0), scratch.allocator());
     for (usize j = 0; j < n; ++j) {
@@ -171,7 +171,7 @@ bool gsvd_full_impl(const T* A, usize m, const T* B, usize p, usize n, T* U, T* 
     const usize min_mn = linalg_detail::linalg_min(m, n);
     Array<R> c_diag(min_mn, R(0), scratch.allocator());
     Array<T> W(n * n, T(0), scratch.allocator());
-    if (!svd(SvdJob::All, Q1.data(), m, n, U, c_diag.data(), W.data(), scratch.allocator())) {
+    if (!lapack::svd(SvdJob::All, m, n, Q1.data(), m, c_diag.data(), U, m, W.data(), n, scratch.allocator())) {
         return false;
     }
 
@@ -278,7 +278,7 @@ NnlsStats lsqnonneg_impl(const R* C, usize m, usize n, const R* d, R* x, R* resi
                  R(0), ctc.data(), p);
             gemv(MatrixTranspose::Trans, m, p, R(1), cp_buf.data(), m, d, 1, R(0), ctd.data(), 1);
 
-            if (!la_solve(ctc.data(), p, p, ctd.data(), 1, sp.data(), scratch.allocator())) {
+            if (!lapack::la_solve(p, p, 1, ctc.data(), p, ctd.data(), p, sp.data(), p, scratch.allocator())) {
                 break;
             }
 
@@ -326,48 +326,58 @@ NnlsStats lsqnonneg_impl(const R* C, usize m, usize n, const R* d, R* x, R* resi
     return stats;
 }
 
-namespace blas {
+namespace detail {
 
-NnlsStats lsqnonneg(const f32* C, usize m, usize n, const f32* d, f32* x, f32* residual_out, Allocator* alloc) {
-    return lsqnonneg_impl(C, m, n, d, x, residual_out, alloc);
+template <RealScalar R>
+NnlsStats lsqnonneg(const R* c, usize m, usize n, const R* d, R* x, R* residual, Allocator* alloc) {
+    return lsqnonneg_impl(c, m, n, d, x, residual, alloc);
 }
 
-NnlsStats lsqnonneg(const f64* C, usize m, usize n, const f64* d, f64* x, f64* residual_out, Allocator* alloc) {
-    return lsqnonneg_impl(C, m, n, d, x, residual_out, alloc);
+template <LinalgScalar T>
+usize rref(T* a, usize m, usize n, RealOf<T> tol, usize* pivot_cols) noexcept {
+    return rref_impl(a, m, n, tol, pivot_cols);
 }
 
-usize rref(f32* A, usize m, usize n, f32 tol, usize* pivot_cols) noexcept {
-    return rref_impl(A, m, n, tol, pivot_cols);
+template <LinalgScalar T>
+bool gsvd_values(const T* a, usize m, const T* b, usize p, usize n, RealOf<T>* sigmas, Allocator* alloc) {
+    return gsvd_values_impl(a, m, b, p, n, sigmas, alloc);
 }
 
-usize rref(f64* A, usize m, usize n, f64 tol, usize* pivot_cols) noexcept {
-    return rref_impl(A, m, n, tol, pivot_cols);
+template <LinalgScalar T>
+bool gsvd_full(
+    const T* a,
+    usize m,
+    const T* b,
+    usize p,
+    usize n,
+    T* u,
+    T* v,
+    T* x,
+    RealOf<T>* c,
+    RealOf<T>* s,
+    Allocator* alloc
+) {
+    return gsvd_full_impl(a, m, b, p, n, u, v, x, c, s, alloc);
 }
 
-usize rref(c32* A, usize m, usize n, f32 tol, usize* pivot_cols) noexcept {
-    return rref_impl(A, m, n, tol, pivot_cols);
-}
+template NnlsStats lsqnonneg<f32>(const f32*, usize, usize, const f32*, f32*, f32*, Allocator*);
+template NnlsStats lsqnonneg<f64>(const f64*, usize, usize, const f64*, f64*, f64*, Allocator*);
 
-usize rref(c64* A, usize m, usize n, f64 tol, usize* pivot_cols) noexcept {
-    return rref_impl(A, m, n, tol, pivot_cols);
-}
+template usize rref<f32>(f32*, usize, usize, f32, usize*) noexcept;
+template usize rref<f64>(f64*, usize, usize, f64, usize*) noexcept;
+template usize rref<c32>(c32*, usize, usize, f32, usize*) noexcept;
+template usize rref<c64>(c64*, usize, usize, f64, usize*) noexcept;
 
-#define KEEL_LINALG_DEFINE_GSVD(T, R)                                                                                  \
-    bool gsvd_values(const T* A, usize m, const T* B, usize p, usize n, R* sigmas, Allocator* alloc) {                 \
-        return gsvd_values_impl(A, m, B, p, n, sigmas, alloc);                                                         \
-    }                                                                                                                  \
-    bool gsvd_full(const T* A, usize m, const T* B, usize p, usize n, T* U, T* V, T* X, R* C, R* S,                    \
-                   Allocator* alloc) {                                                                                 \
-        return gsvd_full_impl(A, m, B, p, n, U, V, X, C, S, alloc);                                                    \
-    }
+template bool gsvd_values<f32>(const f32*, usize, const f32*, usize, usize, f32*, Allocator*);
+template bool gsvd_values<f64>(const f64*, usize, const f64*, usize, usize, f64*, Allocator*);
+template bool gsvd_values<c32>(const c32*, usize, const c32*, usize, usize, f32*, Allocator*);
+template bool gsvd_values<c64>(const c64*, usize, const c64*, usize, usize, f64*, Allocator*);
 
-KEEL_LINALG_DEFINE_GSVD(f32, f32)
-KEEL_LINALG_DEFINE_GSVD(f64, f64)
-KEEL_LINALG_DEFINE_GSVD(c32, f32)
-KEEL_LINALG_DEFINE_GSVD(c64, f64)
+template bool gsvd_full<f32>(const f32*, usize, const f32*, usize, usize, f32*, f32*, f32*, f32*, f32*, Allocator*);
+template bool gsvd_full<f64>(const f64*, usize, const f64*, usize, usize, f64*, f64*, f64*, f64*, f64*, Allocator*);
+template bool gsvd_full<c32>(const c32*, usize, const c32*, usize, usize, c32*, c32*, c32*, f32*, f32*, Allocator*);
+template bool gsvd_full<c64>(const c64*, usize, const c64*, usize, usize, c64*, c64*, c64*, f64*, f64*, Allocator*);
 
-#undef KEEL_LINALG_DEFINE_GSVD
-
-} // namespace blas
+} // namespace detail
 
 } // namespace keel::linalg

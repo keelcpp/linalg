@@ -209,7 +209,7 @@ bool expm_impl(const T* A, usize n, T* X, Allocator* alloc) noexcept {
         Q[i] = V[i] - U[i];
     }
 
-    if (!la_solve(Q.data(), n, n, P.data(), n, X, scratch.allocator())) return false;
+    if (!lapack::la_solve(n, n, n, Q.data(), n, P.data(), n, X, n, scratch.allocator())) return false;
 
     if (s > 0) {
         Array<T> tmp(nn, zero_val<T>(), scratch.allocator());
@@ -286,7 +286,10 @@ bool sqrtm_complex_impl(const C* A, usize n, C* X, Allocator* alloc) noexcept {
     ArenaTemp scratch = get_scratch(alloc);
     Array<C> U(n * n, zero_val<C>(), scratch.allocator());
     Array<C> T(n * n, zero_val<C>(), scratch.allocator());
-    if (!schur_complex(A, n, U.data(), T.data(), scratch.allocator())) return false;
+    copy_rect(n, n, A, n, T.data(), n);
+    if (!lapack::schur_complex(EigJob::Vec, n, T.data(), n, U.data(), n, static_cast<C*>(nullptr), scratch.allocator())) {
+        return false;
+    }
 
     Array<C> R_mat(n * n, zero_val<C>(), scratch.allocator());
     upper_tri_sqrt_c(T.data(), n, R_mat.data());
@@ -302,7 +305,10 @@ bool logm_complex_impl(const C* A, usize n, C* X, Allocator* alloc) noexcept {
     ArenaTemp scratch = get_scratch(alloc);
     Array<C> U(n * n, zero_val<C>(), scratch.allocator());
     Array<C> T(n * n, zero_val<C>(), scratch.allocator());
-    if (!schur_complex(A, n, U.data(), T.data(), scratch.allocator())) return false;
+    copy_rect(n, n, A, n, T.data(), n);
+    if (!lapack::schur_complex(EigJob::Vec, n, T.data(), n, U.data(), n, static_cast<C*>(nullptr), scratch.allocator())) {
+        return false;
+    }
 
     Array<C> diag_orig(n, zero_val<C>(), scratch.allocator());
     for (usize i = 0; i < n; ++i) {
@@ -445,7 +451,10 @@ bool funm_complex_impl(const C* A, usize n, FunctionRef<C(C)> f, C* X, Allocator
     ArenaTemp scratch = get_scratch(alloc);
     Array<C> U(n * n, zero_val<C>(), scratch.allocator());
     Array<C> T(n * n, zero_val<C>(), scratch.allocator());
-    if (!schur_complex(A, n, U.data(), T.data(), scratch.allocator())) return false;
+    copy_rect(n, n, A, n, T.data(), n);
+    if (!lapack::schur_complex(EigJob::Vec, n, T.data(), n, U.data(), n, static_cast<C*>(nullptr), scratch.allocator())) {
+        return false;
+    }
 
     constexpr R kDelta = R(0.05);
     Array<usize> cluster_id(n, usize{0}, scratch.allocator());
@@ -489,7 +498,7 @@ bool funm_complex_impl(const C* A, usize n, FunctionRef<C(C)> f, C* X, Allocator
         for (isize c = as<isize>(num_blocks) - 1; c >= 0; --c) {
             const usize uc = as<usize>(c);
             for (usize i = 0; i < n; ++i) sel[i] = (cur_cid[i] == uc) ? u8{1} : u8{0};
-            ordschur_complex(U.data(), T.data(), n, sel.data(), scratch.allocator());
+            detail::ordschur_complex(U.data(), T.data(), n, sel.data(), scratch.allocator());
             for (usize i = 0; i < n; ++i) {
                 for (isize j = as<isize>(n) - 2; j >= as<isize>(i); --j) {
                     const usize uj = as<usize>(j);
@@ -612,8 +621,18 @@ bool sylvester_real_impl(const R* A, usize m, const R* B, usize n, const R* C_ma
     ArenaTemp scratch = get_scratch(alloc);
     Array<R> Ua(m * m, R(0), scratch.allocator()), Ta(m * m, R(0), scratch.allocator());
     Array<R> Ub(n * n, R(0), scratch.allocator()), Tb(n * n, R(0), scratch.allocator());
-    schur_real(A, m, Ua.data(), Ta.data(), scratch.allocator());
-    schur_real(B, n, Ub.data(), Tb.data(), scratch.allocator());
+    copy_rect(m, m, A, m, Ta.data(), m);
+    copy_rect(n, n, B, n, Tb.data(), n);
+    if (!lapack::schur_real(
+            EigJob::Vec, m, Ta.data(), m, Ua.data(), m, static_cast<Complex<R>*>(nullptr), scratch.allocator()
+        )) {
+        return false;
+    }
+    if (!lapack::schur_real(
+            EigJob::Vec, n, Tb.data(), n, Ub.data(), n, static_cast<Complex<R>*>(nullptr), scratch.allocator()
+        )) {
+        return false;
+    }
 
     R norm_a = mat_1norm(Ta.data(), m), norm_b = mat_1norm(Tb.data(), n);
     const R smin = R(16) * Limits<R>::kEpsilon * linalg_detail::linalg_max(R(1), linalg_detail::linalg_max(norm_a, norm_b));
@@ -751,8 +770,14 @@ bool sylvester_complex_impl(const C* A, usize m, const C* B, usize n, const C* C
     Array<C> Ua(m * m, zero_val<C>(), scratch.allocator()), Ta(m * m, zero_val<C>(), scratch.allocator());
     Array<C> Ub(n * n, zero_val<C>(), scratch.allocator()), Tb(n * n, zero_val<C>(), scratch.allocator());
 
-    if (!schur_complex(A, m, Ua.data(), Ta.data(), scratch.allocator())) return false;
-    if (!schur_complex(B, n, Ub.data(), Tb.data(), scratch.allocator())) return false;
+    copy_rect(m, m, A, m, Ta.data(), m);
+    copy_rect(n, n, B, n, Tb.data(), n);
+    if (!lapack::schur_complex(EigJob::Vec, m, Ta.data(), m, Ua.data(), m, static_cast<C*>(nullptr), scratch.allocator())) {
+        return false;
+    }
+    if (!lapack::schur_complex(EigJob::Vec, n, Tb.data(), n, Ub.data(), n, static_cast<C*>(nullptr), scratch.allocator())) {
+        return false;
+    }
 
     R scale = R(1);
     for (usize i = 0; i < m; ++i) scale = linalg_detail::linalg_max(scale, keel::abs(Ta[i + i * m]));
@@ -885,46 +910,84 @@ bool expmv_impl(RealOf<T> t, const T* A, usize n, const T* v, T* out, Allocator*
 
 } // namespace
 
-namespace blas {
+namespace detail {
 
-#define KEEL_LINALG_DEFINE_MATFUN_REAL(R, C)                                                                           \
-    bool expm(const R* A, usize n, R* X, Allocator* alloc) { return expm_impl(A, n, X, alloc); }                       \
-    bool sqrtm(const R* A, usize n, R* X, Allocator* alloc) { return sqrtm_real_impl(A, n, X, alloc); }                \
-    bool logm(const R* A, usize n, R* X, Allocator* alloc) { return logm_real_impl(A, n, X, alloc); }                  \
-    bool funm(const R* A, usize n, FunctionRef<C(C)> f, R* X, Allocator* alloc) {                                      \
-        return funm_real_impl(A, n, f, X, alloc);                                                                      \
-    }                                                                                                                  \
-    bool sylvester(const R* A, usize m, const R* B, usize n, const R* C_mat, R* X, Allocator* alloc) {                 \
-        return sylvester_real_impl(A, m, B, n, C_mat, X, alloc);                                                       \
-    }                                                                                                                  \
-    bool expmv(R t, const R* A, usize n, const R* v, R* out, Allocator* alloc) {                                       \
-        return expmv_impl(t, A, n, v, out, alloc);                                                                     \
+template <LinalgScalar T>
+bool expm(const T* a, usize n, T* x, Allocator* alloc) {
+    return expm_impl(a, n, x, alloc);
+}
+
+template <LinalgScalar T>
+bool sqrtm(const T* a, usize n, T* x, Allocator* alloc) {
+    if constexpr (kIsComplex<T>) {
+        return sqrtm_complex_impl(a, n, x, alloc);
+    } else {
+        return sqrtm_real_impl(a, n, x, alloc);
     }
+}
 
-KEEL_LINALG_DEFINE_MATFUN_REAL(f32, c32)
-KEEL_LINALG_DEFINE_MATFUN_REAL(f64, c64)
-
-#undef KEEL_LINALG_DEFINE_MATFUN_REAL
-
-#define KEEL_LINALG_DEFINE_MATFUN_COMPLEX(C, R)                                                                        \
-    bool expm(const C* A, usize n, C* X, Allocator* alloc) { return expm_impl(A, n, X, alloc); }                       \
-    bool sqrtm(const C* A, usize n, C* X, Allocator* alloc) { return sqrtm_complex_impl(A, n, X, alloc); }             \
-    bool logm(const C* A, usize n, C* X, Allocator* alloc) { return logm_complex_impl(A, n, X, alloc); }               \
-    bool funm(const C* A, usize n, FunctionRef<C(C)> f, C* X, Allocator* alloc) {                                      \
-        return funm_complex_impl(A, n, f, X, alloc);                                                                   \
-    }                                                                                                                  \
-    bool sylvester(const C* A, usize m, const C* B, usize n, const C* C_mat, C* X, Allocator* alloc) {                 \
-        return sylvester_complex_impl(A, m, B, n, C_mat, X, alloc);                                                    \
-    }                                                                                                                  \
-    bool expmv(R t, const C* A, usize n, const C* v, C* out, Allocator* alloc) {                                       \
-        return expmv_impl(t, A, n, v, out, alloc);                                                                     \
+template <LinalgScalar T>
+bool logm(const T* a, usize n, T* x, Allocator* alloc) {
+    if constexpr (kIsComplex<T>) {
+        return logm_complex_impl(a, n, x, alloc);
+    } else {
+        return logm_real_impl(a, n, x, alloc);
     }
+}
 
-KEEL_LINALG_DEFINE_MATFUN_COMPLEX(c32, f32)
-KEEL_LINALG_DEFINE_MATFUN_COMPLEX(c64, f64)
+template <LinalgScalar T>
+bool funm(const T* a, usize n, FunctionRef<ComplexOf<T>(ComplexOf<T>)> f, T* x, Allocator* alloc) {
+    if constexpr (kIsComplex<T>) {
+        return funm_complex_impl(a, n, f, x, alloc);
+    } else {
+        return funm_real_impl(a, n, f, x, alloc);
+    }
+}
 
-#undef KEEL_LINALG_DEFINE_MATFUN_COMPLEX
+template <LinalgScalar T>
+bool sylvester(const T* a, usize m, const T* b, usize n, const T* c_mat, T* x, Allocator* alloc) {
+    if constexpr (kIsComplex<T>) {
+        return sylvester_complex_impl(a, m, b, n, c_mat, x, alloc);
+    } else {
+        return sylvester_real_impl(a, m, b, n, c_mat, x, alloc);
+    }
+}
 
-} // namespace blas
+template <LinalgScalar T>
+bool expmv(RealOf<T> t, const T* a, usize n, const T* v, T* out, Allocator* alloc) {
+    return expmv_impl(t, a, n, v, out, alloc);
+}
+
+template bool expm<f32>(const f32*, usize, f32*, Allocator*);
+template bool expm<f64>(const f64*, usize, f64*, Allocator*);
+template bool expm<c32>(const c32*, usize, c32*, Allocator*);
+template bool expm<c64>(const c64*, usize, c64*, Allocator*);
+
+template bool sqrtm<f32>(const f32*, usize, f32*, Allocator*);
+template bool sqrtm<f64>(const f64*, usize, f64*, Allocator*);
+template bool sqrtm<c32>(const c32*, usize, c32*, Allocator*);
+template bool sqrtm<c64>(const c64*, usize, c64*, Allocator*);
+
+template bool logm<f32>(const f32*, usize, f32*, Allocator*);
+template bool logm<f64>(const f64*, usize, f64*, Allocator*);
+template bool logm<c32>(const c32*, usize, c32*, Allocator*);
+template bool logm<c64>(const c64*, usize, c64*, Allocator*);
+
+template bool funm<f32>(const f32*, usize, FunctionRef<c32(c32)>, f32*, Allocator*);
+template bool funm<f64>(const f64*, usize, FunctionRef<c64(c64)>, f64*, Allocator*);
+template bool funm<c32>(const c32*, usize, FunctionRef<c32(c32)>, c32*, Allocator*);
+template bool funm<c64>(const c64*, usize, FunctionRef<c64(c64)>, c64*, Allocator*);
+
+template bool sylvester<f32>(const f32*, usize, const f32*, usize, const f32*, f32*, Allocator*);
+template bool sylvester<f64>(const f64*, usize, const f64*, usize, const f64*, f64*, Allocator*);
+template bool sylvester<c32>(const c32*, usize, const c32*, usize, const c32*, c32*, Allocator*);
+template bool sylvester<c64>(const c64*, usize, const c64*, usize, const c64*, c64*, Allocator*);
+
+template bool expmv<f32>(f32, const f32*, usize, const f32*, f32*, Allocator*);
+template bool expmv<f64>(f64, const f64*, usize, const f64*, f64*, Allocator*);
+template bool expmv<c32>(f32, const c32*, usize, const c32*, c32*, Allocator*);
+template bool expmv<c64>(f64, const c64*, usize, const c64*, c64*, Allocator*);
+
+} // namespace detail
 
 } // namespace keel::linalg

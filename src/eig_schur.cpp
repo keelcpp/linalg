@@ -238,7 +238,7 @@ void hess_reduce_impl(T* H, usize n, T* P, Allocator* alloc) noexcept {
 // ============================================================================
 
 template <typename R>
-void lahqr_real_sub(bool want_t, bool want_z, usize n, usize ilo, usize ihi, R* H, usize ldh, R* Z, usize ldz,
+bool lahqr_real_sub(bool want_t, bool want_z, usize n, usize ilo, usize ihi, R* H, usize ldh, R* Z, usize ldz,
                     usize iloz, usize ihiz) noexcept {
     auto h = [&](isize i, isize j) noexcept -> R& { return H[as<usize>(i) + as<usize>(j) * ldh]; };
     auto z = [&](isize i, isize j) noexcept -> R& { return Z[as<usize>(i) + as<usize>(j) * ldz]; };
@@ -254,13 +254,18 @@ void lahqr_real_sub(bool want_t, bool want_z, usize n, usize ilo, usize ihi, R* 
     for (usize j = ilo; j <= ihi; ++j) {
         R cs = R(0);
         const usize ie = linalg_detail::linalg_min(ihi + 1, j + 2);
-        for (usize i = ilo; i < ie; ++i) cs += keel::abs(H[i + j * ldh]);
+        for (usize i = ilo; i < ie; ++i) {
+            const R v = keel::abs(H[i + j * ldh]);
+            if (!keel::is_finite(v)) return false;
+            cs += v;
+        }
         if (cs > hnorm) hnorm = cs;
     }
     if (hnorm == R(0)) hnorm = R(1);
 
     isize p = as<isize>(ihi);
-    i32 iter = 0;
+    isize iter = 0;
+    const isize maxit = linalg_detail::linalg_max(isize{300}, 60 * as<isize>(n + 1));
     while (p >= as<isize>(ilo)) {
         isize l = p;
         while (l > as<isize>(ilo)) {
@@ -306,10 +311,8 @@ void lahqr_real_sub(bool want_t, bool want_z, usize n, usize ilo, usize ihi, R* 
             iter = 0;
             continue;
         }
-        if (++iter > 300) {
-            p -= 2;
-            iter = 0;
-            continue;
+        if (++iter > maxit) {
+            return false;
         }
 
         R s = h(p - 1, p - 1) + h(p, p);
@@ -404,6 +407,7 @@ void lahqr_real_sub(bool want_t, bool want_z, usize n, usize ilo, usize ihi, R* 
             w = (k + 3 <= p) ? h(k + 3, k) : R(0);
         }
     }
+    return true;
 }
 
 // Reorder adjacent 1x1 or 2x2 real Schur blocks at indices (j1, n1, n2) via *laexc
@@ -606,13 +610,12 @@ void ordschur_real_impl(R* U, R* T, usize ldt, usize ldu, usize n, const u8* sel
 
 // Aggressive Early Deflation (*laqr2/*laqr3) + Windowed Multi-Shift Sweep (*laqr0/*laqr5)
 template <typename R>
-void laqr0_real_impl(bool want_t, bool want_z, usize n, usize ilo, usize ihi, R* H, usize ldh, R* Z, usize ldz,
+bool laqr0_real_impl(bool want_t, bool want_z, usize n, usize ilo, usize ihi, R* H, usize ldh, R* Z, usize ldz,
                      Allocator* alloc) noexcept {
-    if (n == 0 || ihi <= ilo) return;
+    if (n == 0 || ihi <= ilo) return true;
     constexpr usize kLaqrMinSize = 96;
     if (ihi - ilo + 1 <= kLaqrMinSize) {
-        lahqr_real_sub(want_t, want_z, n, ilo, ihi, H, ldh, Z, ldz, 0, n - 1);
-        return;
+        return lahqr_real_sub(want_t, want_z, n, ilo, ihi, H, ldh, Z, ldz, 0, n - 1);
     }
 
     const R eps = Limits<R>::kEpsilon;
@@ -634,7 +637,7 @@ void laqr0_real_impl(bool want_t, bool want_z, usize n, usize ilo, usize ihi, R*
 
     while (p > ilo) {
         if (p - ilo + 1 <= kLaqrMinSize || ++iter > maxit) {
-            lahqr_real_sub(want_t, want_z, n, ilo, p, H, ldh, Z, ldz, 0, n - 1);
+            if (!lahqr_real_sub(want_t, want_z, n, ilo, p, H, ldh, Z, ldz, 0, n - 1)) return false;
             break;
         }
 
@@ -662,7 +665,7 @@ void laqr0_real_impl(bool want_t, bool want_z, usize n, usize ilo, usize ihi, R*
         }
         const usize act = p - l + 1;
         if (act <= kLaqrMinSize) {
-            lahqr_real_sub(want_t, want_z, n, l, p, H, ldh, Z, ldz, 0, n - 1);
+            if (!lahqr_real_sub(want_t, want_z, n, l, p, H, ldh, Z, ldz, 0, n - 1)) return false;
             if (l <= ilo + 1) break;
             p = l - 1;
             stagnant_sweeps = 0;
@@ -681,7 +684,7 @@ void laqr0_real_impl(bool want_t, bool want_z, usize n, usize ilo, usize ihi, R*
                 Tw[i + j * nw] = H[(kwtop + i) + (kwtop + j) * ldh];
             }
         }
-        lahqr_real_sub(true, true, nw, 0, nw - 1, Tw.data(), nw, Vw.data(), nw, 0, nw - 1);
+        (void)lahqr_real_sub(true, true, nw, 0, nw - 1, Tw.data(), nw, Vw.data(), nw, 0, nw - 1);
 
         // Deflate + swap undeflatable blocks upward to expose all deflatable tail blocks
         usize ilast = nw;
@@ -966,6 +969,7 @@ void laqr0_real_impl(bool want_t, bool want_z, usize n, usize ilo, usize ihi, R*
     for (usize j = ilo; j + 2 <= ihi; ++j) {
         for (usize i = j + 2; i <= ihi; ++i) H[i + j * ldh] = R(0);
     }
+    return true;
 }
 
 // ============================================================================
@@ -1796,7 +1800,7 @@ bool eig_general_real_impl(const R* A, usize n, Complex<R>* evals, Complex<R>* V
     Array<R> scale(n, R(1), scratch.allocator());
     Array<usize> perm(n, usize{0}, scratch.allocator());
     usize low = 0, high = n - 1;
-    balance_matrix(B.data(), n, true, scale.data(), perm.data(), &low, &high);
+    detail::balance_matrix(B.data(), n, true, scale.data(), perm.data(), &low, &high);
 
     Array<R> tau(n > 1 ? n - 1 : 1, R(0), scratch.allocator());
     hess_factor_impl(n, low, high, B.data(), n, tau.data(), scratch.allocator());
@@ -1811,8 +1815,10 @@ bool eig_general_real_impl(const R* A, usize n, Complex<R>* evals, Complex<R>* V
         for (usize i = j + 2; i < n; ++i) B[i + j * n] = R(0);
     }
 
-    laqr0_real_impl(want_vec, want_vec, n, low, high, B.data(), n, want_vec ? U.data() : static_cast<R*>(nullptr), n,
-                    scratch.allocator());
+    if (!laqr0_real_impl(want_vec, want_vec, n, low, high, B.data(), n, want_vec ? U.data() : static_cast<R*>(nullptr),
+                         n, scratch.allocator())) {
+        return false;
+    }
     extract_real_schur_evals(n, B.data(), n, evals);
 
     if (want_vec) {
@@ -1839,7 +1845,7 @@ bool eig_general_complex_impl(const C* A, usize n, C* evals, C* VL, C* VR, Alloc
     Array<R> scale(n, R(1), scratch.allocator());
     Array<usize> perm(n, usize{0}, scratch.allocator());
     usize low = 0, high = n - 1;
-    balance_matrix(B.data(), n, true, scale.data(), perm.data(), &low, &high);
+    detail::balance_matrix(B.data(), n, true, scale.data(), perm.data(), &low, &high);
 
     Array<C> tau(n > 1 ? n - 1 : 1, zero_val<C>(), scratch.allocator());
     hess_factor_impl(n, low, high, B.data(), n, tau.data(), scratch.allocator());
@@ -1978,111 +1984,190 @@ bool cdf2rdf_impl(const Complex<R>* V, const Complex<R>* D, usize n, R* VR, R* D
 // Public API Instantiations
 // ============================================================================
 
-namespace blas {
+namespace lapack {
 
-#define KEEL_LINALG_DEFINE_HESS_COMMON(T)                                                                              \
-    void hess_factor(usize n, usize ilo, usize ihi, T* A, usize lda, T* tau, Allocator* alloc) {                       \
-        hess_factor_impl(n, ilo, ihi, A, lda, tau, alloc);                                                             \
-    }                                                                                                                  \
-    void hess_generate(usize n, usize ilo, usize ihi, T* A, usize lda, const T* tau, Allocator* alloc) {               \
-        hess_generate_impl(n, ilo, ihi, A, lda, tau, alloc);                                                           \
-    }                                                                                                                  \
-    void hess_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize ilo, usize ihi, const T* A,     \
-                       usize lda, const T* tau, T* C, usize ldc, Allocator* alloc) {                                   \
-        hess_multiply_impl(side, trans, m, n, ilo, ihi, A, lda, tau, C, ldc, alloc);                                   \
-    }                                                                                                                  \
-    void hess_reduce(T* H, usize n, T* P, Allocator* alloc) { hess_reduce_impl(H, n, P, alloc); }
+template <LinalgScalar T>
+void hess_factor(usize n, usize ilo, usize ihi, T* a, usize lda, T* tau, Allocator* alloc) {
+    hess_factor_impl(n, ilo, ihi, a, lda, tau, alloc);
+}
 
-KEEL_LINALG_DEFINE_HESS_COMMON(f32)
-KEEL_LINALG_DEFINE_HESS_COMMON(f64)
-KEEL_LINALG_DEFINE_HESS_COMMON(c32)
-KEEL_LINALG_DEFINE_HESS_COMMON(c64)
+template <LinalgScalar T>
+void hess_generate(usize n, usize ilo, usize ihi, T* a, usize lda, const T* tau, Allocator* alloc) {
+    hess_generate_impl(n, ilo, ihi, a, lda, tau, alloc);
+}
 
-#undef KEEL_LINALG_DEFINE_HESS_COMMON
+template <LinalgScalar T>
+void hess_multiply(
+    MatrixSide side,
+    MatrixTranspose trans,
+    usize m,
+    usize n,
+    usize ilo,
+    usize ihi,
+    const T* a,
+    usize lda,
+    const T* tau,
+    T* c,
+    usize ldc,
+    Allocator* alloc
+) {
+    hess_multiply_impl(side, trans, m, n, ilo, ihi, a, lda, tau, c, ldc, alloc);
+}
 
-#define KEEL_LINALG_DEFINE_SCHUR_REAL(R, C)                                                                            \
-    void schur_real(const R* A, usize n, R* U, R* T, Allocator* alloc) {                                               \
-        if (n == 0) return;                                                                                            \
-        copy_rect(n, n, A, n, T, n);                                                                                   \
-        hess_reduce_impl(T, n, U, alloc);                                                                              \
-        laqr0_real_impl(true, true, n, 0, n - 1, T, n, U, n, alloc);                                                   \
-    }                                                                                                                  \
-    bool schur_real(EigJob job, usize n, R* T, usize ldt, R* U, usize ldu, C* evals, Allocator* alloc) {               \
-        if (n == 0) return true;                                                                                       \
-        const bool want_z = (job == EigJob::Vec);                                                                      \
-        ArenaTemp scratch = get_scratch(alloc);                                                                        \
-        Array<R> tau(n > 1 ? n - 1 : 1, R(0), scratch.allocator());                                                    \
-        hess_factor_impl(n, 0, n - 1, T, ldt, tau.data(), scratch.allocator());                                        \
-        if (want_z) {                                                                                                  \
-            copy_rect(n, n, T, ldt, U, ldu);                                                                           \
-            hess_generate_impl(n, 0, n - 1, U, ldu, tau.data(), scratch.allocator());                                  \
-        }                                                                                                              \
-        for (usize j = 0; j + 2 < n; ++j) {                                                                            \
-            for (usize i = j + 2; i < n; ++i) T[i + j * ldt] = R(0);                                                  \
-        }                                                                                                              \
-        laqr0_real_impl(true, want_z, n, 0, n - 1, T, ldt, want_z ? U : static_cast<R*>(nullptr), ldu,                 \
-                        scratch.allocator());                                                                          \
-        if (evals != nullptr) extract_real_schur_evals(n, T, ldt, evals);                                              \
-        return true;                                                                                                   \
-    }                                                                                                                  \
-    void ordschur_real(R* U, R* T, usize n, const u8* select, Allocator* alloc) {                                      \
-        ordschur_real_impl(U, T, n, n, n, select, alloc);                                                              \
-    }                                                                                                                  \
-    void schur_eigenvectors_real(const R* U, const R* T, usize n, C* VL, C* VR, C* evals, Allocator* alloc) {          \
-        schur_eigenvectors_real_impl(U, T, n, VL, VR, evals, alloc);                                                   \
-    }                                                                                                                  \
-    void rsf2csf(const R* UR, const R* TR, usize n, C* UC, C* TC) noexcept { rsf2csf_impl(UR, TR, n, UC, TC); }        \
-    bool cdf2rdf(const C* V, const C* D, usize n, R* VR, R* DR) noexcept { return cdf2rdf_impl(V, D, n, VR, DR); }     \
-    bool eig_general(const R* A, usize n, C* evals, C* VL, C* VR, Allocator* alloc) {                                  \
-        return eig_general_real_impl(A, n, evals, VL, VR, alloc);                                                      \
+template <RealScalar R>
+bool schur_real(
+    EigJob job,
+    usize n,
+    R* t,
+    usize ldt,
+    R* u,
+    usize ldu,
+    ComplexOf<R>* evals,
+    Allocator* alloc
+) {
+    if (n == 0) return true;
+    const bool want_z = (job == EigJob::Vec);
+    ArenaTemp scratch = get_scratch(alloc);
+    Array<R> tau(n > 1 ? n - 1 : 1, R(0), scratch.allocator());
+    hess_factor_impl(n, 0, n - 1, t, ldt, tau.data(), scratch.allocator());
+    if (want_z) {
+        copy_rect(n, n, t, ldt, u, ldu);
+        hess_generate_impl(n, 0, n - 1, u, ldu, tau.data(), scratch.allocator());
     }
-
-KEEL_LINALG_DEFINE_SCHUR_REAL(f32, c32)
-KEEL_LINALG_DEFINE_SCHUR_REAL(f64, c64)
-
-#undef KEEL_LINALG_DEFINE_SCHUR_REAL
-
-#define KEEL_LINALG_DEFINE_SCHUR_COMPLEX(C)                                                                            \
-    bool schur_complex(const C* A, usize n, C* U, C* T, Allocator* alloc) {                                            \
-        if (n == 0) return true;                                                                                       \
-        copy_rect(n, n, A, n, T, n);                                                                                   \
-        hess_reduce_impl(T, n, U, alloc);                                                                              \
-        return complex_schur_aed_impl(true, true, n, 0, n - 1, T, n, U, n, static_cast<C*>(nullptr), alloc);           \
-    }                                                                                                                  \
-    bool schur_complex(EigJob job, usize n, C* T, usize ldt, C* U, usize ldu, C* evals, Allocator* alloc) {            \
-        if (n == 0) return true;                                                                                       \
-        const bool want_z = (job == EigJob::Vec);                                                                      \
-        ArenaTemp scratch = get_scratch(alloc);                                                                        \
-        Array<C> tau(n > 1 ? n - 1 : 1, zero_val<C>(), scratch.allocator());                                           \
-        hess_factor_impl(n, 0, n - 1, T, ldt, tau.data(), scratch.allocator());                                        \
-        if (want_z) {                                                                                                  \
-            copy_rect(n, n, T, ldt, U, ldu);                                                                           \
-            hess_generate_impl(n, 0, n - 1, U, ldu, tau.data(), scratch.allocator());                                  \
-        }                                                                                                              \
-        for (usize j = 0; j + 2 < n; ++j) {                                                                            \
-            for (usize i = j + 2; i < n; ++i) T[i + j * ldt] = zero_val<C>();                                          \
-        }                                                                                                              \
-        return complex_schur_aed_impl(true, want_z, n, 0, n - 1, T, ldt, want_z ? U : static_cast<C*>(nullptr), ldu,   \
-                                      evals, scratch.allocator());                                                     \
-    }                                                                                                                  \
-    void ordschur_complex(C* U, C* T, usize n, const u8* select, Allocator* alloc) {                                   \
-        ordschur_complex_impl(U, T, n, select, alloc);                                                                 \
-    }                                                                                                                  \
-    void schur_eigenvectors_complex(const C* U, const C* T, usize n, C* V, C* evals, Allocator* alloc) {               \
-        schur_eigenvectors_c_impl(U, T, n, static_cast<C*>(nullptr), V, evals, alloc);                                 \
-    }                                                                                                                  \
-    void schur_eigenvectors_complex(const C* U, const C* T, usize n, C* VL, C* VR, C* evals, Allocator* alloc) {       \
-        schur_eigenvectors_c_impl(U, T, n, VL, VR, evals, alloc);                                                      \
-    }                                                                                                                  \
-    bool eig_general(const C* A, usize n, C* evals, C* VL, C* VR, Allocator* alloc) {                                  \
-        return eig_general_complex_impl(A, n, evals, VL, VR, alloc);                                                   \
+    for (usize j = 0; j + 2 < n; ++j) {
+        for (usize i = j + 2; i < n; ++i) t[i + j * ldt] = R(0);
     }
+    if (!laqr0_real_impl(true, want_z, n, 0, n - 1, t, ldt, want_z ? u : static_cast<R*>(nullptr), ldu,
+                         scratch.allocator())) {
+        return false;
+    }
+    if (evals != nullptr) extract_real_schur_evals(n, t, ldt, evals);
+    return true;
+}
 
-KEEL_LINALG_DEFINE_SCHUR_COMPLEX(c32)
-KEEL_LINALG_DEFINE_SCHUR_COMPLEX(c64)
+template <ComplexScalar C>
+bool schur_complex(EigJob job, usize n, C* t, usize ldt, C* u, usize ldu, C* evals, Allocator* alloc) {
+    if (n == 0) return true;
+    const bool want_z = (job == EigJob::Vec);
+    ArenaTemp scratch = get_scratch(alloc);
+    Array<C> tau(n > 1 ? n - 1 : 1, zero_val<C>(), scratch.allocator());
+    hess_factor_impl(n, 0, n - 1, t, ldt, tau.data(), scratch.allocator());
+    if (want_z) {
+        copy_rect(n, n, t, ldt, u, ldu);
+        hess_generate_impl(n, 0, n - 1, u, ldu, tau.data(), scratch.allocator());
+    }
+    for (usize j = 0; j + 2 < n; ++j) {
+        for (usize i = j + 2; i < n; ++i) t[i + j * ldt] = zero_val<C>();
+    }
+    return complex_schur_aed_impl(true, want_z, n, 0, n - 1, t, ldt, want_z ? u : static_cast<C*>(nullptr), ldu,
+                                  evals, scratch.allocator());
+}
 
-#undef KEEL_LINALG_DEFINE_SCHUR_COMPLEX
+template void hess_factor<f32>(usize, usize, usize, f32*, usize, f32*, Allocator*);
+template void hess_factor<f64>(usize, usize, usize, f64*, usize, f64*, Allocator*);
+template void hess_factor<c32>(usize, usize, usize, c32*, usize, c32*, Allocator*);
+template void hess_factor<c64>(usize, usize, usize, c64*, usize, c64*, Allocator*);
 
-} // namespace blas
+template void hess_generate<f32>(usize, usize, usize, f32*, usize, const f32*, Allocator*);
+template void hess_generate<f64>(usize, usize, usize, f64*, usize, const f64*, Allocator*);
+template void hess_generate<c32>(usize, usize, usize, c32*, usize, const c32*, Allocator*);
+template void hess_generate<c64>(usize, usize, usize, c64*, usize, const c64*, Allocator*);
+
+template void hess_multiply<f32>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const f32*, usize, const f32*, f32*, usize, Allocator*);
+template void hess_multiply<f64>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const f64*, usize, const f64*, f64*, usize, Allocator*);
+template void hess_multiply<c32>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const c32*, usize, const c32*, c32*, usize, Allocator*);
+template void hess_multiply<c64>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const c64*, usize, const c64*, c64*, usize, Allocator*);
+
+template bool schur_real<f32>(EigJob, usize, f32*, usize, f32*, usize, c32*, Allocator*);
+template bool schur_real<f64>(EigJob, usize, f64*, usize, f64*, usize, c64*, Allocator*);
+
+template bool schur_complex<c32>(EigJob, usize, c32*, usize, c32*, usize, c32*, Allocator*);
+template bool schur_complex<c64>(EigJob, usize, c64*, usize, c64*, usize, c64*, Allocator*);
+
+} // namespace lapack
+
+namespace detail {
+
+template <LinalgScalar T>
+void hess_reduce(T* h, usize n, T* p, Allocator* alloc) {
+    hess_reduce_impl(h, n, p, alloc);
+}
+
+template <RealScalar R>
+void ordschur_real(R* u, R* t, usize n, const u8* select, Allocator* alloc) {
+    ordschur_real_impl(u, t, n, n, n, select, alloc);
+}
+
+template <RealScalar R>
+void schur_eigenvectors_real(
+    const R* u,
+    const R* t,
+    usize n,
+    ComplexOf<R>* vl,
+    ComplexOf<R>* vr,
+    ComplexOf<R>* evals,
+    Allocator* alloc
+) {
+    schur_eigenvectors_real_impl(u, t, n, vl, vr, evals, alloc);
+}
+
+template <RealScalar R>
+void rsf2csf(const R* ur, const R* tr, usize n, ComplexOf<R>* uc, ComplexOf<R>* tc) noexcept {
+    rsf2csf_impl(ur, tr, n, uc, tc);
+}
+
+template <RealScalar R>
+bool cdf2rdf(const ComplexOf<R>* v, const ComplexOf<R>* d, usize n, R* vr, R* dr) noexcept {
+    return cdf2rdf_impl(v, d, n, vr, dr);
+}
+
+template <LinalgScalar T>
+bool eig_general(const T* a, usize n, ComplexOf<T>* evals, ComplexOf<T>* vl, ComplexOf<T>* vr, Allocator* alloc) {
+    if constexpr (kIsComplex<T>) {
+        return eig_general_complex_impl(a, n, evals, vl, vr, alloc);
+    } else {
+        return eig_general_real_impl(a, n, evals, vl, vr, alloc);
+    }
+}
+
+template <ComplexScalar C>
+void ordschur_complex(C* u, C* t, usize n, const u8* select, Allocator* alloc) {
+    ordschur_complex_impl(u, t, n, select, alloc);
+}
+
+template <ComplexScalar C>
+void schur_eigenvectors_complex(const C* u, const C* t, usize n, C* vl, C* vr, C* evals, Allocator* alloc) {
+    schur_eigenvectors_c_impl(u, t, n, vl, vr, evals, alloc);
+}
+
+template void hess_reduce<f32>(f32*, usize, f32*, Allocator*);
+template void hess_reduce<f64>(f64*, usize, f64*, Allocator*);
+template void hess_reduce<c32>(c32*, usize, c32*, Allocator*);
+template void hess_reduce<c64>(c64*, usize, c64*, Allocator*);
+
+template void ordschur_real<f32>(f32*, f32*, usize, const u8*, Allocator*);
+template void ordschur_real<f64>(f64*, f64*, usize, const u8*, Allocator*);
+
+template void schur_eigenvectors_real<f32>(const f32*, const f32*, usize, c32*, c32*, c32*, Allocator*);
+template void schur_eigenvectors_real<f64>(const f64*, const f64*, usize, c64*, c64*, c64*, Allocator*);
+
+template void rsf2csf<f32>(const f32*, const f32*, usize, c32*, c32*) noexcept;
+template void rsf2csf<f64>(const f64*, const f64*, usize, c64*, c64*) noexcept;
+
+template bool cdf2rdf<f32>(const c32*, const c32*, usize, f32*, f32*) noexcept;
+template bool cdf2rdf<f64>(const c64*, const c64*, usize, f64*, f64*) noexcept;
+
+template bool eig_general<f32>(const f32*, usize, c32*, c32*, c32*, Allocator*);
+template bool eig_general<f64>(const f64*, usize, c64*, c64*, c64*, Allocator*);
+template bool eig_general<c32>(const c32*, usize, c32*, c32*, c32*, Allocator*);
+template bool eig_general<c64>(const c64*, usize, c64*, c64*, c64*, Allocator*);
+
+template void ordschur_complex<c32>(c32*, c32*, usize, const u8*, Allocator*);
+template void ordschur_complex<c64>(c64*, c64*, usize, const u8*, Allocator*);
+
+template void schur_eigenvectors_complex<c32>(const c32*, const c32*, usize, c32*, c32*, c32*, Allocator*);
+template void schur_eigenvectors_complex<c64>(const c64*, const c64*, usize, c64*, c64*, c64*, Allocator*);
+
+} // namespace detail
 
 } // namespace keel::linalg

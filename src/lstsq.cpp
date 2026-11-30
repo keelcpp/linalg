@@ -956,46 +956,146 @@ bool lstsq_svd_copy_impl(const T* A, usize m, usize n, const T* B, usize nrhs, T
 
 } // namespace
 
-namespace blas {
+namespace lapack {
 
-#define KEEL_LINALG_DEFINE_LSTSQ(T, R)                                                                                 \
-    void qr_pivoted_factor(usize m, usize n, T* A, usize lda, usize* perm, T* tau, Allocator* alloc) {                 \
-        qr_pivoted_factor_impl(m, n, A, lda, perm, tau, alloc);                                                        \
-    }                                                                                                                  \
-    void qr_pivoted(const T* A, usize m, usize n, T* Q, T* R_out, usize* perm, Allocator* alloc) {                     \
-        qr_pivoted_impl(A, m, n, Q, R_out, perm, alloc);                                                               \
-    }                                                                                                                  \
-    bool lstsq(MatrixTranspose trans, usize m, usize n, usize nrhs, T* A, usize lda, T* B, usize ldb,                  \
-               Allocator* alloc) {                                                                                     \
-        return lstsq_inplace_impl(trans, m, n, nrhs, A, lda, B, ldb, alloc);                                           \
-    }                                                                                                                  \
-    bool lstsq(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, Allocator* alloc) {                         \
-        return lstsq_copy_impl(A, m, n, B, nrhs, X, alloc);                                                            \
-    }                                                                                                                  \
-    bool lstsq_pivoted(usize m, usize n, usize nrhs, T* A, usize lda, T* B, usize ldb, R rcond, usize* rank_out,       \
-                       Allocator* alloc) {                                                                             \
-        return lstsq_pivoted_inplace_impl(m, n, nrhs, A, lda, B, ldb, rcond, rank_out, alloc);                         \
-    }                                                                                                                  \
-    bool lstsq_pivoted(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, R rcond, usize* rank_out,           \
-                       Allocator* alloc) {                                                                             \
-        return lstsq_pivoted_copy_impl(A, m, n, B, nrhs, X, rcond, rank_out, alloc);                                   \
-    }                                                                                                                  \
-    bool lstsq_svd(usize m, usize n, usize nrhs, T* A, usize lda, T* B, usize ldb, R rcond, R* singular_values,        \
-                   usize* rank_out, Allocator* alloc) {                                                                \
-        return lstsq_svd_inplace_impl(m, n, nrhs, A, lda, B, ldb, rcond, singular_values, rank_out, alloc);            \
-    }                                                                                                                  \
-    bool lstsq_svd(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, R rcond, usize* rank_out,               \
-                   R* singular_values, Allocator* alloc) {                                                             \
-        return lstsq_svd_copy_impl(A, m, n, B, nrhs, X, rcond, rank_out, singular_values, alloc);                      \
-    }
+template <LinalgScalar T>
+void qr_pivoted_factor(usize m, usize n, T* a, usize lda, usize* perm, T* tau, Allocator* alloc) {
+    qr_pivoted_factor_impl(m, n, a, lda, perm, tau, alloc);
+}
 
-KEEL_LINALG_DEFINE_LSTSQ(f32, f32)
-KEEL_LINALG_DEFINE_LSTSQ(f64, f64)
-KEEL_LINALG_DEFINE_LSTSQ(c32, f32)
-KEEL_LINALG_DEFINE_LSTSQ(c64, f64)
+template <LinalgScalar T>
+bool lstsq(
+    MatrixTranspose trans,
+    usize m,
+    usize n,
+    usize nrhs,
+    T* a,
+    usize lda,
+    T* b,
+    usize ldb,
+    Allocator* alloc
+) {
+    return lstsq_inplace_impl(trans, m, n, nrhs, a, lda, b, ldb, alloc);
+}
 
-#undef KEEL_LINALG_DEFINE_LSTSQ
+template <LinalgScalar T>
+bool lstsq_pivoted(
+    usize m,
+    usize n,
+    usize nrhs,
+    T* a,
+    usize lda,
+    T* b,
+    usize ldb,
+    RealOf<T> rcond,
+    usize* rank_out,
+    Allocator* alloc
+) {
+    return lstsq_pivoted_inplace_impl(m, n, nrhs, a, lda, b, ldb, rcond, rank_out, alloc);
+}
 
-} // namespace blas
+template <LinalgScalar T>
+bool lstsq_svd(
+    usize m,
+    usize n,
+    usize nrhs,
+    T* a,
+    usize lda,
+    T* b,
+    usize ldb,
+    RealOf<T> rcond,
+    RealOf<T>* singular_values,
+    usize* rank_out,
+    Allocator* alloc
+) {
+    return lstsq_svd_inplace_impl(m, n, nrhs, a, lda, b, ldb, rcond, singular_values, rank_out, alloc);
+}
+
+template void qr_pivoted_factor<f32>(usize, usize, f32*, usize, usize*, f32*, Allocator*);
+template void qr_pivoted_factor<f64>(usize, usize, f64*, usize, usize*, f64*, Allocator*);
+template void qr_pivoted_factor<c32>(usize, usize, c32*, usize, usize*, c32*, Allocator*);
+template void qr_pivoted_factor<c64>(usize, usize, c64*, usize, usize*, c64*, Allocator*);
+
+template bool lstsq<f32>(MatrixTranspose, usize, usize, usize, f32*, usize, f32*, usize, Allocator*);
+template bool lstsq<f64>(MatrixTranspose, usize, usize, usize, f64*, usize, f64*, usize, Allocator*);
+template bool lstsq<c32>(MatrixTranspose, usize, usize, usize, c32*, usize, c32*, usize, Allocator*);
+template bool lstsq<c64>(MatrixTranspose, usize, usize, usize, c64*, usize, c64*, usize, Allocator*);
+
+template bool lstsq_pivoted<f32>(usize, usize, usize, f32*, usize, f32*, usize, f32, usize*, Allocator*);
+template bool lstsq_pivoted<f64>(usize, usize, usize, f64*, usize, f64*, usize, f64, usize*, Allocator*);
+template bool lstsq_pivoted<c32>(usize, usize, usize, c32*, usize, c32*, usize, f32, usize*, Allocator*);
+template bool lstsq_pivoted<c64>(usize, usize, usize, c64*, usize, c64*, usize, f64, usize*, Allocator*);
+
+template bool lstsq_svd<f32>(usize, usize, usize, f32*, usize, f32*, usize, f32, f32*, usize*, Allocator*);
+template bool lstsq_svd<f64>(usize, usize, usize, f64*, usize, f64*, usize, f64, f64*, usize*, Allocator*);
+template bool lstsq_svd<c32>(usize, usize, usize, c32*, usize, c32*, usize, f32, f32*, usize*, Allocator*);
+template bool lstsq_svd<c64>(usize, usize, usize, c64*, usize, c64*, usize, f64, f64*, usize*, Allocator*);
+
+} // namespace lapack
+
+namespace detail {
+
+template <LinalgScalar T>
+void qr_pivoted(const T* a, usize m, usize n, T* q, T* r_out, usize* perm, Allocator* alloc) {
+    qr_pivoted_impl(a, m, n, q, r_out, perm, alloc);
+}
+
+template <LinalgScalar T>
+bool lstsq_packed(const T* a, usize m, usize n, const T* b, usize nrhs, T* x, Allocator* alloc) {
+    return lstsq_copy_impl(a, m, n, b, nrhs, x, alloc);
+}
+
+template <LinalgScalar T>
+bool lstsq_pivoted_packed(
+    const T* a,
+    usize m,
+    usize n,
+    const T* b,
+    usize nrhs,
+    T* x,
+    RealOf<T> rcond,
+    usize* rank_out,
+    Allocator* alloc
+) {
+    return lstsq_pivoted_copy_impl(a, m, n, b, nrhs, x, rcond, rank_out, alloc);
+}
+
+template <LinalgScalar T>
+bool lstsq_svd_packed(
+    const T* a,
+    usize m,
+    usize n,
+    const T* b,
+    usize nrhs,
+    T* x,
+    RealOf<T> rcond,
+    usize* rank_out,
+    RealOf<T>* singular_values,
+    Allocator* alloc
+) {
+    return lstsq_svd_copy_impl(a, m, n, b, nrhs, x, rcond, rank_out, singular_values, alloc);
+}
+
+template void qr_pivoted<f32>(const f32*, usize, usize, f32*, f32*, usize*, Allocator*);
+template void qr_pivoted<f64>(const f64*, usize, usize, f64*, f64*, usize*, Allocator*);
+template void qr_pivoted<c32>(const c32*, usize, usize, c32*, c32*, usize*, Allocator*);
+template void qr_pivoted<c64>(const c64*, usize, usize, c64*, c64*, usize*, Allocator*);
+
+template bool lstsq_packed<f32>(const f32*, usize, usize, const f32*, usize, f32*, Allocator*);
+template bool lstsq_packed<f64>(const f64*, usize, usize, const f64*, usize, f64*, Allocator*);
+template bool lstsq_packed<c32>(const c32*, usize, usize, const c32*, usize, c32*, Allocator*);
+template bool lstsq_packed<c64>(const c64*, usize, usize, const c64*, usize, c64*, Allocator*);
+
+template bool lstsq_pivoted_packed<f32>(const f32*, usize, usize, const f32*, usize, f32*, f32, usize*, Allocator*);
+template bool lstsq_pivoted_packed<f64>(const f64*, usize, usize, const f64*, usize, f64*, f64, usize*, Allocator*);
+template bool lstsq_pivoted_packed<c32>(const c32*, usize, usize, const c32*, usize, c32*, f32, usize*, Allocator*);
+template bool lstsq_pivoted_packed<c64>(const c64*, usize, usize, const c64*, usize, c64*, f64, usize*, Allocator*);
+
+template bool lstsq_svd_packed<f32>(const f32*, usize, usize, const f32*, usize, f32*, f32, usize*, f32*, Allocator*);
+template bool lstsq_svd_packed<f64>(const f64*, usize, usize, const f64*, usize, f64*, f64, usize*, f64*, Allocator*);
+template bool lstsq_svd_packed<c32>(const c32*, usize, usize, const c32*, usize, c32*, f32, usize*, f32*, Allocator*);
+template bool lstsq_svd_packed<c64>(const c64*, usize, usize, const c64*, usize, c64*, f64, usize*, f64*, Allocator*);
+
+} // namespace detail
 
 } // namespace keel::linalg

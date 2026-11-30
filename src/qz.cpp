@@ -1342,40 +1342,64 @@ void qz_real_eigenvectors_impl(const R* AA, const R* BB, const R* Z, usize n, Co
 
 } // namespace
 
-namespace blas {
+namespace detail {
 
-#define KEEL_LINALG_DEFINE_QZ_COMPLEX(C)                                                                               \
-    bool qz_complex(const C* A, const C* B, usize n, C* AA, C* BB, C* Q, C* Z, Allocator* alloc) {                     \
-        return qz_factor_c_impl(A, B, n, AA, BB, Q, Z, alloc);                                                         \
-    }                                                                                                                  \
-    void ordqz_complex(C* AA, C* BB, C* Q, C* Z, usize n, const u8* select, Allocator* alloc) {                        \
-        ordqz_complex_impl(AA, BB, Q, Z, n, select, alloc);                                                            \
-    }                                                                                                                  \
-    void qz_complex_eigenvectors(const C* AA, const C* BB, const C* Z, usize n, C* V, C* evals, Allocator* alloc) {    \
-        qz_eigenvectors_c_impl(AA, BB, Z, n, V, evals, alloc);                                                         \
-    }
+template <ComplexScalar C>
+bool qz_complex(const C* a, const C* b, usize n, C* aa, C* bb, C* q, C* z, Allocator* alloc) {
+    return qz_factor_c_impl(a, b, n, aa, bb, q, z, alloc);
+}
 
-KEEL_LINALG_DEFINE_QZ_COMPLEX(c32)
-KEEL_LINALG_DEFINE_QZ_COMPLEX(c64)
+template <ComplexScalar C>
+void ordqz_complex(C* aa, C* bb, C* q, C* z, usize n, const u8* select, Allocator* alloc) {
+    ordqz_complex_impl(aa, bb, q, z, n, select, alloc);
+}
 
-#undef KEEL_LINALG_DEFINE_QZ_COMPLEX
+template <ComplexScalar C>
+void qz_complex_eigenvectors(const C* aa, const C* bb, const C* z, usize n, C* v, C* evals, Allocator* alloc) {
+    qz_eigenvectors_c_impl(aa, bb, z, n, v, evals, alloc);
+}
 
-#define KEEL_LINALG_DEFINE_QZ_REAL(R, C)                                                                               \
-    bool qz_real(const R* A, const R* B, usize n, R* AA, R* BB, R* Q, R* Z, Allocator* alloc) {                        \
-        return qz_real_impl(A, B, n, AA, BB, Q, Z, alloc);                                                             \
-    }                                                                                                                  \
-    void ordqz_real(R* AA, R* BB, R* Q, R* Z, usize n, const u8* select, Allocator* alloc) {                           \
-        ordqz_real_impl(AA, BB, Q, Z, n, select, alloc);                                                               \
-    }                                                                                                                  \
-    void qz_real_eigenvectors(const R* AA, const R* BB, const R* Z, usize n, C* V, C* evals, Allocator* alloc) {       \
-        qz_real_eigenvectors_impl(AA, BB, Z, n, V, evals, alloc);                                                      \
-    }
+template <RealScalar R>
+bool qz_real(const R* a, const R* b, usize n, R* aa, R* bb, R* q, R* z, Allocator* alloc) {
+    return qz_real_impl(a, b, n, aa, bb, q, z, alloc);
+}
 
-KEEL_LINALG_DEFINE_QZ_REAL(f32, c32)
-KEEL_LINALG_DEFINE_QZ_REAL(f64, c64)
+template <RealScalar R>
+void ordqz_real(R* aa, R* bb, R* q, R* z, usize n, const u8* select, Allocator* alloc) {
+    ordqz_real_impl(aa, bb, q, z, n, select, alloc);
+}
 
-#undef KEEL_LINALG_DEFINE_QZ_REAL
+template <RealScalar R>
+void qz_real_eigenvectors(
+    const R* aa,
+    const R* bb,
+    const R* z,
+    usize n,
+    ComplexOf<R>* v,
+    ComplexOf<R>* evals,
+    Allocator* alloc
+) {
+    qz_real_eigenvectors_impl(aa, bb, z, n, v, evals, alloc);
+}
 
-} // namespace blas
+template bool qz_complex<c32>(const c32*, const c32*, usize, c32*, c32*, c32*, c32*, Allocator*);
+template bool qz_complex<c64>(const c64*, const c64*, usize, c64*, c64*, c64*, c64*, Allocator*);
+
+template void ordqz_complex<c32>(c32*, c32*, c32*, c32*, usize, const u8*, Allocator*);
+template void ordqz_complex<c64>(c64*, c64*, c64*, c64*, usize, const u8*, Allocator*);
+
+template void qz_complex_eigenvectors<c32>(const c32*, const c32*, const c32*, usize, c32*, c32*, Allocator*);
+template void qz_complex_eigenvectors<c64>(const c64*, const c64*, const c64*, usize, c64*, c64*, Allocator*);
+
+template bool qz_real<f32>(const f32*, const f32*, usize, f32*, f32*, f32*, f32*, Allocator*);
+template bool qz_real<f64>(const f64*, const f64*, usize, f64*, f64*, f64*, f64*, Allocator*);
+
+template void ordqz_real<f32>(f32*, f32*, f32*, f32*, usize, const u8*, Allocator*);
+template void ordqz_real<f64>(f64*, f64*, f64*, f64*, usize, const u8*, Allocator*);
+
+template void qz_real_eigenvectors<f32>(const f32*, const f32*, const f32*, usize, c32*, c32*, Allocator*);
+template void qz_real_eigenvectors<f64>(const f64*, const f64*, const f64*, usize, c64*, c64*, Allocator*);
+
+} // namespace detail
 
 } // namespace keel::linalg

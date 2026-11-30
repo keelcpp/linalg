@@ -31,6 +31,10 @@ inline void cpu_pause() noexcept {
 
 void team_yield() noexcept;
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
 struct alignas(64) TeamBarrier {
     keel::Atomic<u32> arrived{0u};
     alignas(64) keel::Atomic<u32> sense{0u};
@@ -57,6 +61,9 @@ struct alignas(64) TeamBarrier {
         }
     }
 };
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
 
 [[nodiscard]] bool in_parallel_team() noexcept;
 
@@ -251,5 +258,6 @@ void zlaqr5_slab_highway_c64(usize bdim, usize cur, usize win_end, usize l, usiz
 
 namespace keel::linalg {
 using namespace blas;
+using namespace lapack;
 } // namespace keel::linalg
 

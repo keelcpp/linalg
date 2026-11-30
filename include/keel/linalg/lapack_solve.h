@@ -7,90 +7,488 @@
 #include "keel/ref.h"
 #include "keel/result.h"
 
-namespace keel::linalg::blas {
+namespace keel::linalg::lapack {
 
 // ============================================================================
-// Low-Level Linear Solvers, Matrix Norms, LU, Cholesky, Bunch-Kaufman & Banded
-// (Column-Major across f32, f64, c32, c64)
+// Low-Level Column-Major LAPACK Solvers, Matrix Norms & Factorizations
 // ============================================================================
 
-#define KEEL_LINALG_DECLARE_SOLVE_BLAS_API(T, R)                                                                       \
-    [[nodiscard]] R matrix_norm(MatrixNorm norm, usize m, usize n, const T* A, usize lda,                              \
-                                Allocator* alloc = nullptr);                                                           \
-    [[nodiscard]] R sym_norm(MatrixNorm norm, MatrixUplo uplo, usize n, const T* A, usize lda,                         \
-                             Allocator* alloc = nullptr);                                                              \
-    [[nodiscard]] R herm_norm(MatrixNorm norm, MatrixUplo uplo, usize n, const T* A, usize lda,                        \
-                              Allocator* alloc = nullptr);                                                             \
-    [[nodiscard]] R tri_norm(MatrixNorm norm, MatrixUplo uplo, MatrixDiag diag, usize n, const T* A, usize lda,        \
-                             Allocator* alloc = nullptr);                                                              \
-                                                                                                                       \
-    void row_permute(usize n, T* A, usize lda, usize k1, usize k2, const i32* piv, isize incx = 1) noexcept;           \
-    [[nodiscard]] bool lu_factor(usize m, usize n, T* A, usize lda, i32* piv) noexcept;                                \
-    [[nodiscard]] bool lu_factor_general(usize m, usize n, T* A, i32* piv) noexcept;                                   \
-    [[nodiscard]] bool lu_factor_general(usize m, usize n, T* A, usize lda, i32* piv) noexcept;                        \
-    [[nodiscard]] bool lu_solve(MatrixTranspose trans, usize n, usize nrhs, const T* LU, usize ldlu, const i32* piv,   \
-                                T* B, usize ldb) noexcept;                                                             \
-    [[nodiscard]] bool lu_solve(usize n, usize nrhs, const T* LU, usize ldlu, const i32* piv, T* B,                    \
-                                usize ldb) noexcept;                                                                   \
-    [[nodiscard]] bool lu_inv(usize n, T* LU, usize ldlu, const i32* piv, Allocator* alloc = nullptr);                 \
-    [[nodiscard]] bool lu_rcond(MatrixNorm norm, usize n, const T* LU, usize ldlu, R anorm, R* rcond,                  \
-                                Allocator* alloc = nullptr);                                                           \
-    [[nodiscard]] isize equilibrate(usize m, usize n, const T* A, usize lda, R* r, R* c, R* rowcnd, R* colcnd,         \
-                                    R* amax) noexcept;                                                                 \
-    [[nodiscard]] bool la_solve(const T* A, usize m, usize n, const T* B, usize nrhs, T* X,                            \
-                                Allocator* alloc = nullptr);                                                           \
-    [[nodiscard]] bool matrix_inv(const T* A, usize n, T* A_inv, Allocator* alloc = nullptr);                          \
-                                                                                                                       \
-    [[nodiscard]] usize cholesky_factor(MatrixUplo uplo, usize n, T* A, usize lda) noexcept;                           \
-    [[nodiscard]] usize cholesky_upper(const T* A, T* R_out, usize n) noexcept;                                        \
-    [[nodiscard]] bool cholesky_solve(MatrixUplo uplo, usize n, usize nrhs, const T* L_or_U, usize lda, T* B,          \
-                                      usize ldb) noexcept;                                                             \
-    [[nodiscard]] bool cholesky_inv(MatrixUplo uplo, usize n, T* L_or_U, usize lda) noexcept;                          \
-    [[nodiscard]] bool cholesky_rcond(MatrixUplo uplo, usize n, const T* L_or_U, usize lda, R anorm, R* rcond,         \
-                                      Allocator* alloc = nullptr);                                                     \
-    [[nodiscard]] usize cholesky_pivoted(MatrixUplo uplo, usize n, T* A, usize lda, i32* piv, usize* rank_out,         \
-                                         R tol = as<R>(-1), Allocator* alloc = nullptr);                               \
-                                                                                                                       \
-    [[nodiscard]] usize ldl_factor(const T* A, usize n, T* L, R* D, Allocator* alloc = nullptr);                       \
-    [[nodiscard]] usize ldl_bunch_kaufman(MatrixUplo uplo, usize n, T* A, usize lda, i32* ipiv,                        \
-                                          Allocator* alloc = nullptr);                                                 \
-    [[nodiscard]] bool ldl_bunch_kaufman_solve(MatrixUplo uplo, usize n, usize nrhs, const T* A, usize lda,            \
-                                               const i32* ipiv, T* B, usize ldb) noexcept;                             \
-    [[nodiscard]] bool ldl_bunch_kaufman_inv(MatrixUplo uplo, usize n, T* A, usize lda, const i32* ipiv,               \
-                                             Allocator* alloc = nullptr);                                              \
-    [[nodiscard]] usize sym_bunch_kaufman(MatrixUplo uplo, usize n, T* A, usize lda, i32* ipiv,                        \
-                                          Allocator* alloc = nullptr);                                                 \
-    [[nodiscard]] bool sym_bunch_kaufman_solve(MatrixUplo uplo, usize n, usize nrhs, const T* A, usize lda,            \
-                                               const i32* ipiv, T* B, usize ldb) noexcept;                             \
-    [[nodiscard]] bool sym_bunch_kaufman_inv(MatrixUplo uplo, usize n, T* A, usize lda, const i32* ipiv,               \
-                                             Allocator* alloc = nullptr);                                              \
-                                                                                                                       \
-    [[nodiscard]] bool tri_solve(MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize n, usize nrhs,         \
-                                 const T* A, usize lda, T* B, usize ldb) noexcept;                                     \
-    [[nodiscard]] bool tri_inv(MatrixUplo uplo, MatrixDiag diag, usize n, T* A, usize lda) noexcept;                   \
-    [[nodiscard]] bool tri_rcond(MatrixNorm norm, MatrixUplo uplo, MatrixDiag diag, usize n, const T* A, usize lda,    \
-                                 R* rcond, Allocator* alloc = nullptr);                                                \
-                                                                                                                       \
-    [[nodiscard]] bool tridiag_solve(usize n, usize nrhs, T* dl, T* d, T* du, T* B, usize ldb) noexcept;               \
-    [[nodiscard]] bool spd_tridiag_solve(usize n, usize nrhs, R* d, T* e, T* B, usize ldb) noexcept;                   \
-                                                                                                                       \
-    [[nodiscard]] bool band_lu_factor(usize m, usize n, usize kl, usize ku, T* AB, usize ldab, i32* piv) noexcept;     \
-    [[nodiscard]] bool band_lu_solve(MatrixTranspose trans, usize n, usize kl, usize ku, usize nrhs, const T* AB,      \
-                                     usize ldab, const i32* piv, T* B, usize ldb) noexcept;                            \
-    [[nodiscard]] bool band_lu_solve(usize n, usize kl, usize ku, usize nrhs, const T* AB, usize ldab, const i32* piv, \
-                                     T* B, usize ldb) noexcept;                                                        \
-    [[nodiscard]] usize band_cholesky_factor(MatrixUplo uplo, usize n, usize kd, T* AB, usize ldab) noexcept;          \
-    [[nodiscard]] bool band_cholesky_solve(MatrixUplo uplo, usize n, usize kd, usize nrhs, const T* AB, usize ldab,    \
-                                           T* B, usize ldb) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] RealOf<T> matrix_norm(
+    MatrixNorm norm,
+    usize m,
+    usize n,
+    const T* a,
+    usize lda,
+    Allocator* alloc = nullptr
+);
 
-KEEL_LINALG_DECLARE_SOLVE_BLAS_API(f32, f32)
-KEEL_LINALG_DECLARE_SOLVE_BLAS_API(f64, f64)
-KEEL_LINALG_DECLARE_SOLVE_BLAS_API(c32, f32)
-KEEL_LINALG_DECLARE_SOLVE_BLAS_API(c64, f64)
+template <LinalgScalar T>
+[[nodiscard]] RealOf<T> sym_norm(
+    MatrixNorm norm,
+    MatrixUplo uplo,
+    usize n,
+    const T* a,
+    usize lda,
+    Allocator* alloc = nullptr
+);
 
-#undef KEEL_LINALG_DECLARE_SOLVE_BLAS_API
+template <LinalgScalar T>
+[[nodiscard]] RealOf<T> herm_norm(
+    MatrixNorm norm,
+    MatrixUplo uplo,
+    usize n,
+    const T* a,
+    usize lda,
+    Allocator* alloc = nullptr
+);
 
-} // namespace keel::linalg::blas
+template <LinalgScalar T>
+[[nodiscard]] RealOf<T> tri_norm(
+    MatrixNorm norm,
+    MatrixUplo uplo,
+    MatrixDiag diag,
+    usize n,
+    const T* a,
+    usize lda,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+void row_permute(usize n, T* a, usize lda, usize k1, usize k2, const i32* piv, isize incx = 1) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool lu_factor(usize m, usize n, T* a, usize lda, i32* piv) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool lu_factor_general(usize m, usize n, T* a, usize lda, i32* piv) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool lu_solve(
+    MatrixTranspose trans,
+    usize n,
+    usize nrhs,
+    const T* lu,
+    usize ldlu,
+    const i32* piv,
+    T* b,
+    usize ldb
+) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] inline bool lu_solve(
+    usize n,
+    usize nrhs,
+    const T* lu,
+    usize ldlu,
+    const i32* piv,
+    T* b,
+    usize ldb
+) noexcept {
+    return lu_solve(MatrixTranspose::NoTrans, n, nrhs, lu, ldlu, piv, b, ldb);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] bool lu_inv(usize n, T* lu, usize ldlu, const i32* piv, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+[[nodiscard]] bool lu_rcond(
+    MatrixNorm norm,
+    usize n,
+    const T* lu,
+    usize ldlu,
+    RealOf<T> anorm,
+    RealOf<T>* rcond,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+[[nodiscard]] isize equilibrate(
+    usize m,
+    usize n,
+    const T* a,
+    usize lda,
+    RealOf<T>* r,
+    RealOf<T>* c,
+    RealOf<T>* rowcnd,
+    RealOf<T>* colcnd,
+    RealOf<T>* amax
+) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool la_solve(
+    usize m,
+    usize n,
+    usize nrhs,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    T* x,
+    usize ldx,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+[[nodiscard]] usize cholesky_factor(MatrixUplo uplo, usize n, T* a, usize lda) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool cholesky_solve(
+    MatrixUplo uplo,
+    usize n,
+    usize nrhs,
+    const T* l_or_u,
+    usize lda,
+    T* b,
+    usize ldb
+) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool cholesky_inv(MatrixUplo uplo, usize n, T* l_or_u, usize lda) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool cholesky_rcond(
+    MatrixUplo uplo,
+    usize n,
+    const T* l_or_u,
+    usize lda,
+    RealOf<T> anorm,
+    RealOf<T>* rcond,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+[[nodiscard]] usize cholesky_pivoted(
+    MatrixUplo uplo,
+    usize n,
+    T* a,
+    usize lda,
+    i32* piv,
+    usize* rank_out,
+    RealOf<T> tol = as<RealOf<T>>(-1),
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+[[nodiscard]] usize ldl_bunch_kaufman(MatrixUplo uplo, usize n, T* a, usize lda, i32* ipiv, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+[[nodiscard]] bool ldl_bunch_kaufman_solve(
+    MatrixUplo uplo,
+    usize n,
+    usize nrhs,
+    const T* a,
+    usize lda,
+    const i32* ipiv,
+    T* b,
+    usize ldb
+) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool ldl_bunch_kaufman_inv(
+    MatrixUplo uplo,
+    usize n,
+    T* a,
+    usize lda,
+    const i32* ipiv,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+[[nodiscard]] usize sym_bunch_kaufman(MatrixUplo uplo, usize n, T* a, usize lda, i32* ipiv, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+[[nodiscard]] bool sym_bunch_kaufman_solve(
+    MatrixUplo uplo,
+    usize n,
+    usize nrhs,
+    const T* a,
+    usize lda,
+    const i32* ipiv,
+    T* b,
+    usize ldb
+) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool sym_bunch_kaufman_inv(
+    MatrixUplo uplo,
+    usize n,
+    T* a,
+    usize lda,
+    const i32* ipiv,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+[[nodiscard]] bool tri_solve(
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    MatrixDiag diag,
+    usize n,
+    usize nrhs,
+    const T* a,
+    usize lda,
+    T* b,
+    usize ldb
+) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool tri_inv(MatrixUplo uplo, MatrixDiag diag, usize n, T* a, usize lda) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool tri_rcond(
+    MatrixNorm norm,
+    MatrixUplo uplo,
+    MatrixDiag diag,
+    usize n,
+    const T* a,
+    usize lda,
+    RealOf<T>* rcond,
+    Allocator* alloc = nullptr
+);
+
+template <LinalgScalar T>
+[[nodiscard]] bool tridiag_solve(usize n, usize nrhs, T* dl, T* d, T* du, T* b, usize ldb) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool spd_tridiag_solve(usize n, usize nrhs, RealOf<T>* d, T* e, T* b, usize ldb) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool band_lu_factor(usize m, usize n, usize kl, usize ku, T* ab, usize ldab, i32* piv) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool band_lu_solve(
+    MatrixTranspose trans,
+    usize n,
+    usize kl,
+    usize ku,
+    usize nrhs,
+    const T* ab,
+    usize ldab,
+    const i32* piv,
+    T* b,
+    usize ldb
+) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] inline bool band_lu_solve(
+    usize n,
+    usize kl,
+    usize ku,
+    usize nrhs,
+    const T* ab,
+    usize ldab,
+    const i32* piv,
+    T* b,
+    usize ldb
+) noexcept {
+    return band_lu_solve(MatrixTranspose::NoTrans, n, kl, ku, nrhs, ab, ldab, piv, b, ldb);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] usize band_cholesky_factor(MatrixUplo uplo, usize n, usize kd, T* ab, usize ldab) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] bool band_cholesky_solve(
+    MatrixUplo uplo,
+    usize n,
+    usize kd,
+    usize nrhs,
+    const T* ab,
+    usize ldab,
+    T* b,
+    usize ldb
+) noexcept;
+
+extern template f32 matrix_norm<f32>(MatrixNorm, usize, usize, const f32*, usize, Allocator*);
+extern template f64 matrix_norm<f64>(MatrixNorm, usize, usize, const f64*, usize, Allocator*);
+extern template f32 matrix_norm<c32>(MatrixNorm, usize, usize, const c32*, usize, Allocator*);
+extern template f64 matrix_norm<c64>(MatrixNorm, usize, usize, const c64*, usize, Allocator*);
+
+extern template f32 sym_norm<f32>(MatrixNorm, MatrixUplo, usize, const f32*, usize, Allocator*);
+extern template f64 sym_norm<f64>(MatrixNorm, MatrixUplo, usize, const f64*, usize, Allocator*);
+extern template f32 sym_norm<c32>(MatrixNorm, MatrixUplo, usize, const c32*, usize, Allocator*);
+extern template f64 sym_norm<c64>(MatrixNorm, MatrixUplo, usize, const c64*, usize, Allocator*);
+
+extern template f32 herm_norm<f32>(MatrixNorm, MatrixUplo, usize, const f32*, usize, Allocator*);
+extern template f64 herm_norm<f64>(MatrixNorm, MatrixUplo, usize, const f64*, usize, Allocator*);
+extern template f32 herm_norm<c32>(MatrixNorm, MatrixUplo, usize, const c32*, usize, Allocator*);
+extern template f64 herm_norm<c64>(MatrixNorm, MatrixUplo, usize, const c64*, usize, Allocator*);
+
+extern template f32 tri_norm<f32>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const f32*, usize, Allocator*);
+extern template f64 tri_norm<f64>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const f64*, usize, Allocator*);
+extern template f32 tri_norm<c32>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const c32*, usize, Allocator*);
+extern template f64 tri_norm<c64>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const c64*, usize, Allocator*);
+
+extern template void row_permute<f32>(usize, f32*, usize, usize, usize, const i32*, isize) noexcept;
+extern template void row_permute<f64>(usize, f64*, usize, usize, usize, const i32*, isize) noexcept;
+extern template void row_permute<c32>(usize, c32*, usize, usize, usize, const i32*, isize) noexcept;
+extern template void row_permute<c64>(usize, c64*, usize, usize, usize, const i32*, isize) noexcept;
+
+extern template bool lu_factor<f32>(usize, usize, f32*, usize, i32*) noexcept;
+extern template bool lu_factor<f64>(usize, usize, f64*, usize, i32*) noexcept;
+extern template bool lu_factor<c32>(usize, usize, c32*, usize, i32*) noexcept;
+extern template bool lu_factor<c64>(usize, usize, c64*, usize, i32*) noexcept;
+
+extern template bool lu_factor_general<f32>(usize, usize, f32*, usize, i32*) noexcept;
+extern template bool lu_factor_general<f64>(usize, usize, f64*, usize, i32*) noexcept;
+extern template bool lu_factor_general<c32>(usize, usize, c32*, usize, i32*) noexcept;
+extern template bool lu_factor_general<c64>(usize, usize, c64*, usize, i32*) noexcept;
+
+extern template bool lu_solve<f32>(MatrixTranspose, usize, usize, const f32*, usize, const i32*, f32*, usize) noexcept;
+extern template bool lu_solve<f64>(MatrixTranspose, usize, usize, const f64*, usize, const i32*, f64*, usize) noexcept;
+extern template bool lu_solve<c32>(MatrixTranspose, usize, usize, const c32*, usize, const i32*, c32*, usize) noexcept;
+extern template bool lu_solve<c64>(MatrixTranspose, usize, usize, const c64*, usize, const i32*, c64*, usize) noexcept;
+
+extern template bool lu_inv<f32>(usize, f32*, usize, const i32*, Allocator*);
+extern template bool lu_inv<f64>(usize, f64*, usize, const i32*, Allocator*);
+extern template bool lu_inv<c32>(usize, c32*, usize, const i32*, Allocator*);
+extern template bool lu_inv<c64>(usize, c64*, usize, const i32*, Allocator*);
+
+extern template bool lu_rcond<f32>(MatrixNorm, usize, const f32*, usize, f32, f32*, Allocator*);
+extern template bool lu_rcond<f64>(MatrixNorm, usize, const f64*, usize, f64, f64*, Allocator*);
+extern template bool lu_rcond<c32>(MatrixNorm, usize, const c32*, usize, f32, f32*, Allocator*);
+extern template bool lu_rcond<c64>(MatrixNorm, usize, const c64*, usize, f64, f64*, Allocator*);
+
+extern template isize equilibrate<f32>(usize, usize, const f32*, usize, f32*, f32*, f32*, f32*, f32*) noexcept;
+extern template isize equilibrate<f64>(usize, usize, const f64*, usize, f64*, f64*, f64*, f64*, f64*) noexcept;
+extern template isize equilibrate<c32>(usize, usize, const c32*, usize, f32*, f32*, f32*, f32*, f32*) noexcept;
+extern template isize equilibrate<c64>(usize, usize, const c64*, usize, f64*, f64*, f64*, f64*, f64*) noexcept;
+
+extern template bool la_solve<f32>(usize, usize, usize, const f32*, usize, const f32*, usize, f32*, usize, Allocator*);
+extern template bool la_solve<f64>(usize, usize, usize, const f64*, usize, const f64*, usize, f64*, usize, Allocator*);
+extern template bool la_solve<c32>(usize, usize, usize, const c32*, usize, const c32*, usize, c32*, usize, Allocator*);
+extern template bool la_solve<c64>(usize, usize, usize, const c64*, usize, const c64*, usize, c64*, usize, Allocator*);
+
+extern template usize cholesky_factor<f32>(MatrixUplo, usize, f32*, usize) noexcept;
+extern template usize cholesky_factor<f64>(MatrixUplo, usize, f64*, usize) noexcept;
+extern template usize cholesky_factor<c32>(MatrixUplo, usize, c32*, usize) noexcept;
+extern template usize cholesky_factor<c64>(MatrixUplo, usize, c64*, usize) noexcept;
+
+extern template bool cholesky_solve<f32>(MatrixUplo, usize, usize, const f32*, usize, f32*, usize) noexcept;
+extern template bool cholesky_solve<f64>(MatrixUplo, usize, usize, const f64*, usize, f64*, usize) noexcept;
+extern template bool cholesky_solve<c32>(MatrixUplo, usize, usize, const c32*, usize, c32*, usize) noexcept;
+extern template bool cholesky_solve<c64>(MatrixUplo, usize, usize, const c64*, usize, c64*, usize) noexcept;
+
+extern template bool cholesky_inv<f32>(MatrixUplo, usize, f32*, usize) noexcept;
+extern template bool cholesky_inv<f64>(MatrixUplo, usize, f64*, usize) noexcept;
+extern template bool cholesky_inv<c32>(MatrixUplo, usize, c32*, usize) noexcept;
+extern template bool cholesky_inv<c64>(MatrixUplo, usize, c64*, usize) noexcept;
+
+extern template bool cholesky_rcond<f32>(MatrixUplo, usize, const f32*, usize, f32, f32*, Allocator*);
+extern template bool cholesky_rcond<f64>(MatrixUplo, usize, const f64*, usize, f64, f64*, Allocator*);
+extern template bool cholesky_rcond<c32>(MatrixUplo, usize, const c32*, usize, f32, f32*, Allocator*);
+extern template bool cholesky_rcond<c64>(MatrixUplo, usize, const c64*, usize, f64, f64*, Allocator*);
+
+extern template usize cholesky_pivoted<f32>(MatrixUplo, usize, f32*, usize, i32*, usize*, f32, Allocator*);
+extern template usize cholesky_pivoted<f64>(MatrixUplo, usize, f64*, usize, i32*, usize*, f64, Allocator*);
+extern template usize cholesky_pivoted<c32>(MatrixUplo, usize, c32*, usize, i32*, usize*, f32, Allocator*);
+extern template usize cholesky_pivoted<c64>(MatrixUplo, usize, c64*, usize, i32*, usize*, f64, Allocator*);
+
+extern template usize ldl_bunch_kaufman<f32>(MatrixUplo, usize, f32*, usize, i32*, Allocator*);
+extern template usize ldl_bunch_kaufman<f64>(MatrixUplo, usize, f64*, usize, i32*, Allocator*);
+extern template usize ldl_bunch_kaufman<c32>(MatrixUplo, usize, c32*, usize, i32*, Allocator*);
+extern template usize ldl_bunch_kaufman<c64>(MatrixUplo, usize, c64*, usize, i32*, Allocator*);
+
+extern template bool ldl_bunch_kaufman_solve<f32>(MatrixUplo, usize, usize, const f32*, usize, const i32*, f32*, usize) noexcept;
+extern template bool ldl_bunch_kaufman_solve<f64>(MatrixUplo, usize, usize, const f64*, usize, const i32*, f64*, usize) noexcept;
+extern template bool ldl_bunch_kaufman_solve<c32>(MatrixUplo, usize, usize, const c32*, usize, const i32*, c32*, usize) noexcept;
+extern template bool ldl_bunch_kaufman_solve<c64>(MatrixUplo, usize, usize, const c64*, usize, const i32*, c64*, usize) noexcept;
+
+extern template bool ldl_bunch_kaufman_inv<f32>(MatrixUplo, usize, f32*, usize, const i32*, Allocator*);
+extern template bool ldl_bunch_kaufman_inv<f64>(MatrixUplo, usize, f64*, usize, const i32*, Allocator*);
+extern template bool ldl_bunch_kaufman_inv<c32>(MatrixUplo, usize, c32*, usize, const i32*, Allocator*);
+extern template bool ldl_bunch_kaufman_inv<c64>(MatrixUplo, usize, c64*, usize, const i32*, Allocator*);
+
+extern template usize sym_bunch_kaufman<f32>(MatrixUplo, usize, f32*, usize, i32*, Allocator*);
+extern template usize sym_bunch_kaufman<f64>(MatrixUplo, usize, f64*, usize, i32*, Allocator*);
+extern template usize sym_bunch_kaufman<c32>(MatrixUplo, usize, c32*, usize, i32*, Allocator*);
+extern template usize sym_bunch_kaufman<c64>(MatrixUplo, usize, c64*, usize, i32*, Allocator*);
+
+extern template bool sym_bunch_kaufman_solve<f32>(MatrixUplo, usize, usize, const f32*, usize, const i32*, f32*, usize) noexcept;
+extern template bool sym_bunch_kaufman_solve<f64>(MatrixUplo, usize, usize, const f64*, usize, const i32*, f64*, usize) noexcept;
+extern template bool sym_bunch_kaufman_solve<c32>(MatrixUplo, usize, usize, const c32*, usize, const i32*, c32*, usize) noexcept;
+extern template bool sym_bunch_kaufman_solve<c64>(MatrixUplo, usize, usize, const c64*, usize, const i32*, c64*, usize) noexcept;
+
+extern template bool sym_bunch_kaufman_inv<f32>(MatrixUplo, usize, f32*, usize, const i32*, Allocator*);
+extern template bool sym_bunch_kaufman_inv<f64>(MatrixUplo, usize, f64*, usize, const i32*, Allocator*);
+extern template bool sym_bunch_kaufman_inv<c32>(MatrixUplo, usize, c32*, usize, const i32*, Allocator*);
+extern template bool sym_bunch_kaufman_inv<c64>(MatrixUplo, usize, c64*, usize, const i32*, Allocator*);
+
+extern template bool tri_solve<f32>(MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, const f32*, usize, f32*, usize) noexcept;
+extern template bool tri_solve<f64>(MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, const f64*, usize, f64*, usize) noexcept;
+extern template bool tri_solve<c32>(MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, const c32*, usize, c32*, usize) noexcept;
+extern template bool tri_solve<c64>(MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, const c64*, usize, c64*, usize) noexcept;
+
+extern template bool tri_inv<f32>(MatrixUplo, MatrixDiag, usize, f32*, usize) noexcept;
+extern template bool tri_inv<f64>(MatrixUplo, MatrixDiag, usize, f64*, usize) noexcept;
+extern template bool tri_inv<c32>(MatrixUplo, MatrixDiag, usize, c32*, usize) noexcept;
+extern template bool tri_inv<c64>(MatrixUplo, MatrixDiag, usize, c64*, usize) noexcept;
+
+extern template bool tri_rcond<f32>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const f32*, usize, f32*, Allocator*);
+extern template bool tri_rcond<f64>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const f64*, usize, f64*, Allocator*);
+extern template bool tri_rcond<c32>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const c32*, usize, f32*, Allocator*);
+extern template bool tri_rcond<c64>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const c64*, usize, f64*, Allocator*);
+
+extern template bool tridiag_solve<f32>(usize, usize, f32*, f32*, f32*, f32*, usize) noexcept;
+extern template bool tridiag_solve<f64>(usize, usize, f64*, f64*, f64*, f64*, usize) noexcept;
+extern template bool tridiag_solve<c32>(usize, usize, c32*, c32*, c32*, c32*, usize) noexcept;
+extern template bool tridiag_solve<c64>(usize, usize, c64*, c64*, c64*, c64*, usize) noexcept;
+
+extern template bool spd_tridiag_solve<f32>(usize, usize, f32*, f32*, f32*, usize) noexcept;
+extern template bool spd_tridiag_solve<f64>(usize, usize, f64*, f64*, f64*, usize) noexcept;
+extern template bool spd_tridiag_solve<c32>(usize, usize, f32*, c32*, c32*, usize) noexcept;
+extern template bool spd_tridiag_solve<c64>(usize, usize, f64*, c64*, c64*, usize) noexcept;
+
+extern template bool band_lu_factor<f32>(usize, usize, usize, usize, f32*, usize, i32*) noexcept;
+extern template bool band_lu_factor<f64>(usize, usize, usize, usize, f64*, usize, i32*) noexcept;
+extern template bool band_lu_factor<c32>(usize, usize, usize, usize, c32*, usize, i32*) noexcept;
+extern template bool band_lu_factor<c64>(usize, usize, usize, usize, c64*, usize, i32*) noexcept;
+
+extern template bool band_lu_solve<f32>(MatrixTranspose, usize, usize, usize, usize, const f32*, usize, const i32*, f32*, usize) noexcept;
+extern template bool band_lu_solve<f64>(MatrixTranspose, usize, usize, usize, usize, const f64*, usize, const i32*, f64*, usize) noexcept;
+extern template bool band_lu_solve<c32>(MatrixTranspose, usize, usize, usize, usize, const c32*, usize, const i32*, c32*, usize) noexcept;
+extern template bool band_lu_solve<c64>(MatrixTranspose, usize, usize, usize, usize, const c64*, usize, const i32*, c64*, usize) noexcept;
+
+extern template usize band_cholesky_factor<f32>(MatrixUplo, usize, usize, f32*, usize) noexcept;
+extern template usize band_cholesky_factor<f64>(MatrixUplo, usize, usize, f64*, usize) noexcept;
+extern template usize band_cholesky_factor<c32>(MatrixUplo, usize, usize, c32*, usize) noexcept;
+extern template usize band_cholesky_factor<c64>(MatrixUplo, usize, usize, c64*, usize) noexcept;
+
+extern template bool band_cholesky_solve<f32>(MatrixUplo, usize, usize, usize, const f32*, usize, f32*, usize) noexcept;
+extern template bool band_cholesky_solve<f64>(MatrixUplo, usize, usize, usize, const f64*, usize, f64*, usize) noexcept;
+extern template bool band_cholesky_solve<c32>(MatrixUplo, usize, usize, usize, const c32*, usize, c32*, usize) noexcept;
+extern template bool band_cholesky_solve<c64>(MatrixUplo, usize, usize, usize, const c64*, usize, c64*, usize) noexcept;
+
+} // namespace keel::linalg::lapack
+
+namespace keel::linalg::detail {
+
+template <LinalgScalar T>
+[[nodiscard]] bool matrix_inv(const T* a, usize n, T* a_inv, Allocator* alloc = nullptr);
+
+template <LinalgScalar T>
+[[nodiscard]] usize cholesky_upper(const T* a, T* r_out, usize n) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] usize ldl_factor(const T* a, usize n, T* l, RealOf<T>* d, Allocator* alloc = nullptr);
+
+extern template bool matrix_inv<f32>(const f32*, usize, f32*, Allocator*);
+extern template bool matrix_inv<f64>(const f64*, usize, f64*, Allocator*);
+extern template bool matrix_inv<c32>(const c32*, usize, c32*, Allocator*);
+extern template bool matrix_inv<c64>(const c64*, usize, c64*, Allocator*);
+
+extern template usize cholesky_upper<f32>(const f32*, f32*, usize) noexcept;
+extern template usize cholesky_upper<f64>(const f64*, f64*, usize) noexcept;
+extern template usize cholesky_upper<c32>(const c32*, c32*, usize) noexcept;
+extern template usize cholesky_upper<c64>(const c64*, c64*, usize) noexcept;
+
+extern template usize ldl_factor<f32>(const f32*, usize, f32*, f32*, Allocator*);
+extern template usize ldl_factor<f64>(const f64*, usize, f64*, f64*, Allocator*);
+extern template usize ldl_factor<c32>(const c32*, usize, c32*, f32*, Allocator*);
+extern template usize ldl_factor<c64>(const c64*, usize, c64*, f64*, Allocator*);
+
+} // namespace keel::linalg::detail
 
 namespace keel::linalg {
 
@@ -105,7 +503,7 @@ template <LinalgScalar T>
     Allocator* alloc = nullptr
 ) {
     if (a.empty()) return RealOf<T>{0};
-    return blas::matrix_norm(norm, a.rows(), a.cols(), a.data(), a.rows(), alloc);
+    return lapack::matrix_norm(norm, a.rows(), a.cols(), a.data(), a.rows(), alloc);
 }
 
 template <LinalgScalar T>
@@ -117,7 +515,7 @@ template <LinalgScalar T>
 ) {
     if (a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
     if (a.empty()) return RealOf<T>{0};
-    return blas::sym_norm(norm, uplo, a.rows(), a.data(), a.rows(), alloc);
+    return lapack::sym_norm(norm, uplo, a.rows(), a.data(), a.rows(), alloc);
 }
 
 template <LinalgScalar T>
@@ -129,7 +527,7 @@ template <LinalgScalar T>
 ) {
     if (a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
     if (a.empty()) return RealOf<T>{0};
-    return blas::herm_norm(norm, uplo, a.rows(), a.data(), a.rows(), alloc);
+    return lapack::herm_norm(norm, uplo, a.rows(), a.data(), a.rows(), alloc);
 }
 
 template <LinalgScalar T>
@@ -142,7 +540,7 @@ template <LinalgScalar T>
 ) {
     if (a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
     if (a.empty()) return RealOf<T>{0};
-    return blas::tri_norm(norm, uplo, diag, a.rows(), a.data(), a.rows(), alloc);
+    return lapack::tri_norm(norm, uplo, diag, a.rows(), a.data(), a.rows(), alloc);
 }
 
 template <LinalgScalar T>
@@ -154,7 +552,7 @@ template <LinalgScalar T>
     MutMatRef<T> a
 ) noexcept {
     if (a.empty() || k2 > a.rows() || piv.size() < k2) return Error{ErrorCode::InvalidArgument};
-    blas::row_permute(a.cols(), a.data(), a.rows(), k1, k2, piv.data(), incx);
+    lapack::row_permute(a.cols(), a.data(), a.rows(), k1, k2, piv.data(), incx);
     return Error::ok();
 }
 
@@ -168,7 +566,7 @@ template <LinalgScalar T>
     if (a.empty()) return Error::ok();
     const usize min_mn = (a.rows() < a.cols()) ? a.rows() : a.cols();
     if (piv.size() < min_mn) return Error{ErrorCode::InvalidArgument};
-    if (!blas::lu_factor(a.rows(), a.cols(), a.data(), a.rows(), piv.data())) {
+    if (!lapack::lu_factor(a.rows(), a.cols(), a.data(), a.rows(), piv.data())) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -179,7 +577,7 @@ template <LinalgScalar T>
     if (a.empty()) return Error::ok();
     const usize min_mn = (a.rows() < a.cols()) ? a.rows() : a.cols();
     if (piv.size() < min_mn) return Error{ErrorCode::InvalidArgument};
-    if (!blas::lu_factor_general(a.rows(), a.cols(), a.data(), a.rows(), piv.data())) {
+    if (!lapack::lu_factor_general(a.rows(), a.cols(), a.data(), a.rows(), piv.data())) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -196,7 +594,7 @@ template <LinalgScalar T>
     const usize n = lu.rows();
     if (n == 0 || b.cols() == 0) return Error::ok();
     if (piv.size() < n || b.rows() != n) return Error{ErrorCode::InvalidArgument};
-    if (!blas::lu_solve(trans, n, b.cols(), lu.data(), n, piv.data(), b.data(), n)) {
+    if (!lapack::lu_solve(trans, n, b.cols(), lu.data(), n, piv.data(), b.data(), n)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -218,7 +616,7 @@ template <LinalgScalar T>
     const usize n = lu.rows();
     if (n == 0) return Error::ok();
     if (piv.size() < n || b.size() != n) return Error{ErrorCode::InvalidArgument};
-    if (!blas::lu_solve(trans, n, 1, lu.data(), n, piv.data(), b.data(), n)) {
+    if (!lapack::lu_solve(trans, n, 1, lu.data(), n, piv.data(), b.data(), n)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -235,7 +633,7 @@ template <LinalgScalar T>
     const usize n = lu.rows();
     if (n == 0) return Error::ok();
     if (piv.size() < n) return Error{ErrorCode::InvalidArgument};
-    if (!blas::lu_inv(n, lu.data(), n, piv.data(), alloc)) {
+    if (!lapack::lu_inv(n, lu.data(), n, piv.data(), alloc)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -250,7 +648,7 @@ template <LinalgScalar T>
 ) {
     if (lu.rows() != lu.cols()) return Error{ErrorCode::InvalidArgument};
     RealOf<T> rc = RealOf<T>{0};
-    if (!blas::lu_rcond(norm, lu.rows(), lu.data(), lu.rows(), anorm, &rc, alloc)) {
+    if (!lapack::lu_rcond(norm, lu.rows(), lu.data(), lu.rows(), anorm, &rc, alloc)) {
         return Error{ErrorCode::InvalidArgument};
     }
     return rc;
@@ -265,7 +663,7 @@ template <LinalgScalar T>
     using R = RealOf<T>;
     if (r.size() < a.rows() || c.size() < a.cols()) return Error{ErrorCode::InvalidArgument};
     EquilibrateInfo<R> info{};
-    const isize code = blas::equilibrate(
+    const isize code = lapack::equilibrate(
         a.rows(),
         a.cols(),
         a.data(),
@@ -296,7 +694,9 @@ template <LinalgScalar T>
     if (b.rows() != a.rows() || x.rows() != a.cols() || x.cols() != b.cols()) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::la_solve(a.data(), a.rows(), a.cols(), b.data(), b.cols(), x.data(), alloc)) {
+    if (!lapack::la_solve(
+            a.rows(), a.cols(), b.cols(), a.data(), a.rows(), b.data(), b.rows(), x.data(), x.rows(), alloc
+        )) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -313,7 +713,7 @@ template <LinalgScalar T>
     if (a.empty() || b.size() != a.rows() || x.size() != a.cols()) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::la_solve(a.data(), a.rows(), a.cols(), b.data(), 1, x.data(), alloc)) {
+    if (!lapack::la_solve(a.rows(), a.cols(), 1, a.data(), a.rows(), b.data(), b.size(), x.data(), x.size(), alloc)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -326,7 +726,7 @@ template <LinalgScalar T>
         return Error{ErrorCode::InvalidArgument};
     }
     if (a.empty()) return Error::ok();
-    if (!blas::matrix_inv(a.data(), a.rows(), a_inv.data(), alloc)) {
+    if (!detail::matrix_inv(a.data(), a.rows(), a_inv.data(), alloc)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -337,7 +737,7 @@ template <LinalgScalar T>
 [[nodiscard]] inline Error inv(MutMatRef<T> a, Allocator* alloc = nullptr) {
     if (a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
     if (a.empty()) return Error::ok();
-    if (!blas::matrix_inv(a.data(), a.rows(), a.data(), alloc)) {
+    if (!detail::matrix_inv(a.data(), a.rows(), a.data(), alloc)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -347,7 +747,7 @@ template <LinalgScalar T>
 [[nodiscard]] inline Error cholesky_factor(MatrixUplo uplo, MutMatRef<T> a) noexcept {
     if (a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
     if (a.empty()) return Error::ok();
-    if (blas::cholesky_factor(uplo, a.rows(), a.data(), a.rows()) != 0) {
+    if (lapack::cholesky_factor(uplo, a.rows(), a.data(), a.rows()) != 0) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -364,7 +764,7 @@ template <LinalgScalar T>
         return Error{ErrorCode::InvalidArgument};
     }
     if (a.empty()) return Error::ok();
-    if (blas::cholesky_upper(a.data(), r_out.data(), a.rows()) != 0) {
+    if (detail::cholesky_upper(a.data(), r_out.data(), a.rows()) != 0) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -376,7 +776,7 @@ template <LinalgScalar T>
     const usize n = factor.rows();
     if (n == 0 || b.cols() == 0) return Error::ok();
     if (b.rows() != n) return Error{ErrorCode::InvalidArgument};
-    if (!blas::cholesky_solve(uplo, n, b.cols(), factor.data(), n, b.data(), n)) {
+    if (!lapack::cholesky_solve(uplo, n, b.cols(), factor.data(), n, b.data(), n)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -393,7 +793,7 @@ template <LinalgScalar T>
     const usize n = factor.rows();
     if (n == 0) return Error::ok();
     if (b.size() != n) return Error{ErrorCode::InvalidArgument};
-    if (!blas::cholesky_solve(uplo, n, 1, factor.data(), n, b.data(), n)) {
+    if (!lapack::cholesky_solve(uplo, n, 1, factor.data(), n, b.data(), n)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -408,7 +808,7 @@ template <LinalgScalar T>
 [[nodiscard]] inline Error cholesky_inv(MatrixUplo uplo, MutMatRef<T> factor) noexcept {
     if (factor.rows() != factor.cols()) return Error{ErrorCode::InvalidArgument};
     if (factor.empty()) return Error::ok();
-    if (!blas::cholesky_inv(uplo, factor.rows(), factor.data(), factor.rows())) {
+    if (!lapack::cholesky_inv(uplo, factor.rows(), factor.data(), factor.rows())) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -428,7 +828,7 @@ template <LinalgScalar T>
 ) {
     if (factor.rows() != factor.cols()) return Error{ErrorCode::InvalidArgument};
     RealOf<T> rc = RealOf<T>{0};
-    if (!blas::cholesky_rcond(uplo, factor.rows(), factor.data(), factor.rows(), anorm, &rc, alloc)) {
+    if (!lapack::cholesky_rcond(uplo, factor.rows(), factor.data(), factor.rows(), anorm, &rc, alloc)) {
         return Error{ErrorCode::InvalidArgument};
     }
     return rc;
@@ -446,7 +846,7 @@ template <LinalgScalar T>
     if (a.rows() != a.cols() || piv.size() < a.rows()) return Error{ErrorCode::InvalidArgument};
     if (a.empty()) return usize{0};
     usize rank = 0;
-    (void)blas::cholesky_pivoted(uplo, a.rows(), a.data(), a.rows(), piv.data(), &rank, tol, alloc);
+    (void)lapack::cholesky_pivoted(uplo, a.rows(), a.data(), a.rows(), piv.data(), &rank, tol, alloc);
     return rank;
 }
 
@@ -471,7 +871,7 @@ template <LinalgScalar T>
         return Error{ErrorCode::InvalidArgument};
     }
     if (n == 0) return Error::ok();
-    if (blas::ldl_factor(a.data(), n, l_out.data(), d_out.data(), alloc) != 0) {
+    if (detail::ldl_factor(a.data(), n, l_out.data(), d_out.data(), alloc) != 0) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -489,7 +889,7 @@ template <LinalgScalar T>
     const usize n = a.rows();
     if (a.cols() != n || ipiv.size() < n) return Error{ErrorCode::InvalidArgument};
     if (n == 0) return Error::ok();
-    if (blas::ldl_bunch_kaufman(uplo, n, a.data(), n, ipiv.data(), alloc) != 0) {
+    if (lapack::ldl_bunch_kaufman(uplo, n, a.data(), n, ipiv.data(), alloc) != 0) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -514,7 +914,7 @@ template <LinalgScalar T>
     const usize n = a.rows();
     if (a.cols() != n || ipiv.size() < n || b.rows() != n) return Error{ErrorCode::InvalidArgument};
     if (n == 0 || b.cols() == 0) return Error::ok();
-    if (!blas::ldl_bunch_kaufman_solve(uplo, n, b.cols(), a.data(), n, ipiv.data(), b.data(), n)) {
+    if (!lapack::ldl_bunch_kaufman_solve(uplo, n, b.cols(), a.data(), n, ipiv.data(), b.data(), n)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -535,7 +935,7 @@ template <LinalgScalar T>
     const usize n = a.rows();
     if (a.cols() != n || ipiv.size() < n) return Error{ErrorCode::InvalidArgument};
     if (n == 0) return Error::ok();
-    if (!blas::ldl_bunch_kaufman_inv(uplo, n, a.data(), n, ipiv.data(), alloc)) {
+    if (!lapack::ldl_bunch_kaufman_inv(uplo, n, a.data(), n, ipiv.data(), alloc)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -556,7 +956,7 @@ template <LinalgScalar T>
     const usize n = a.rows();
     if (a.cols() != n || ipiv.size() < n) return Error{ErrorCode::InvalidArgument};
     if (n == 0) return Error::ok();
-    if (blas::sym_bunch_kaufman(uplo, n, a.data(), n, ipiv.data(), alloc) != 0) {
+    if (lapack::sym_bunch_kaufman(uplo, n, a.data(), n, ipiv.data(), alloc) != 0) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -581,7 +981,7 @@ template <LinalgScalar T>
     const usize n = a.rows();
     if (a.cols() != n || ipiv.size() < n || b.rows() != n) return Error{ErrorCode::InvalidArgument};
     if (n == 0 || b.cols() == 0) return Error::ok();
-    if (!blas::sym_bunch_kaufman_solve(uplo, n, b.cols(), a.data(), n, ipiv.data(), b.data(), n)) {
+    if (!lapack::sym_bunch_kaufman_solve(uplo, n, b.cols(), a.data(), n, ipiv.data(), b.data(), n)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -602,7 +1002,7 @@ template <LinalgScalar T>
     const usize n = a.rows();
     if (a.cols() != n || ipiv.size() < n) return Error{ErrorCode::InvalidArgument};
     if (n == 0) return Error::ok();
-    if (!blas::sym_bunch_kaufman_inv(uplo, n, a.data(), n, ipiv.data(), alloc)) {
+    if (!lapack::sym_bunch_kaufman_inv(uplo, n, a.data(), n, ipiv.data(), alloc)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -624,7 +1024,7 @@ template <LinalgScalar T>
     const usize n = a.rows();
     if (a.cols() != n || b.rows() != n) return Error{ErrorCode::InvalidArgument};
     if (n == 0 || b.cols() == 0) return Error::ok();
-    if (!blas::tri_solve(uplo, trans, diag, n, b.cols(), a.data(), n, b.data(), n)) {
+    if (!lapack::tri_solve(uplo, trans, diag, n, b.cols(), a.data(), n, b.data(), n)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -639,7 +1039,7 @@ template <LinalgScalar T>
 [[nodiscard]] inline Error tri_inv(MatrixUplo uplo, MatrixDiag diag, MutMatRef<T> a) noexcept {
     if (a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
     if (a.empty()) return Error::ok();
-    if (!blas::tri_inv(uplo, diag, a.rows(), a.data(), a.rows())) {
+    if (!lapack::tri_inv(uplo, diag, a.rows(), a.data(), a.rows())) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -660,7 +1060,7 @@ template <LinalgScalar T>
 ) {
     if (a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
     RealOf<T> rc = RealOf<T>{0};
-    if (!blas::tri_rcond(norm, uplo, diag, a.rows(), a.data(), a.rows(), &rc, alloc)) {
+    if (!lapack::tri_rcond(norm, uplo, diag, a.rows(), a.data(), a.rows(), &rc, alloc)) {
         return Error{ErrorCode::InvalidArgument};
     }
     return rc;
@@ -678,7 +1078,7 @@ template <LinalgScalar T>
     if (b.rows() != n || dl.size() < (n - 1) || du.size() < (n - 1)) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::tridiag_solve(n, b.cols(), dl.data(), d.data(), du.data(), b.data(), n)) {
+    if (!lapack::tridiag_solve(n, b.cols(), dl.data(), d.data(), du.data(), b.data(), n)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -696,7 +1096,7 @@ template <LinalgScalar T>
     if (b.size() != n || dl.size() < (n - 1) || du.size() < (n - 1)) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::tridiag_solve(n, 1, dl.data(), d.data(), du.data(), b.data(), n)) {
+    if (!lapack::tridiag_solve(n, 1, dl.data(), d.data(), du.data(), b.data(), n)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -711,7 +1111,7 @@ template <LinalgScalar T>
     const usize n = d.size();
     if (n == 0 || b.cols() == 0) return Error::ok();
     if (b.rows() != n || e.size() < (n - 1)) return Error{ErrorCode::InvalidArgument};
-    if (!blas::spd_tridiag_solve(n, b.cols(), d.data(), e.data(), b.data(), n)) {
+    if (!lapack::spd_tridiag_solve(n, b.cols(), d.data(), e.data(), b.data(), n)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -726,7 +1126,7 @@ template <LinalgScalar T>
     const usize n = d.size();
     if (n == 0) return Error::ok();
     if (b.size() != n || e.size() < (n - 1)) return Error{ErrorCode::InvalidArgument};
-    if (!blas::spd_tridiag_solve(n, 1, d.data(), e.data(), b.data(), n)) {
+    if (!lapack::spd_tridiag_solve(n, 1, d.data(), e.data(), b.data(), n)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -746,7 +1146,7 @@ template <LinalgScalar T>
     if (ab.rows() < (2 * kl + ku + 1) || piv.size() < min_mn) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::band_lu_factor(m, n, kl, ku, ab.data(), ab.rows(), piv.data())) {
+    if (!lapack::band_lu_factor(m, n, kl, ku, ab.data(), ab.rows(), piv.data())) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -766,7 +1166,7 @@ template <LinalgScalar T>
     if (ab.rows() < (2 * kl + ku + 1) || piv.size() < n || b.rows() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::band_lu_solve(trans, n, kl, ku, b.cols(), ab.data(), ab.rows(), piv.data(), b.data(), n)) {
+    if (!lapack::band_lu_solve(trans, n, kl, ku, b.cols(), ab.data(), ab.rows(), piv.data(), b.data(), n)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -792,7 +1192,7 @@ template <LinalgScalar T>
     const usize n = ab.cols();
     if (n == 0) return Error::ok();
     if (ab.rows() < (kd + 1)) return Error{ErrorCode::InvalidArgument};
-    if (blas::band_cholesky_factor(uplo, n, kd, ab.data(), ab.rows()) != 0) {
+    if (lapack::band_cholesky_factor(uplo, n, kd, ab.data(), ab.rows()) != 0) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
@@ -813,7 +1213,7 @@ template <LinalgScalar T>
     const usize n = ab.cols();
     if (n == 0 || b.cols() == 0) return Error::ok();
     if (ab.rows() < (kd + 1) || b.rows() != n) return Error{ErrorCode::InvalidArgument};
-    if (!blas::band_cholesky_solve(uplo, n, kd, b.cols(), ab.data(), ab.rows(), b.data(), n)) {
+    if (!lapack::band_cholesky_solve(uplo, n, kd, b.cols(), ab.data(), ab.rows(), b.data(), n)) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();

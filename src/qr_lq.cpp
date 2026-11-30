@@ -1222,70 +1222,233 @@ void qr_householder_impl(const T* A_in, usize m, usize n, T* Qout, T* Rout, Allo
 
 } // namespace
 
-namespace blas {
+namespace lapack {
 
-#define KEEL_LINALG_DEFINE_ORTHO(T)                                                                                    \
-    void householder_gen(usize n, T& alpha, T* x, isize incx, T& tau) noexcept {                                       \
-        larfg_impl(n, alpha, x, incx, tau);                                                                            \
-    }                                                                                                                  \
-    void qr_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) {                                      \
-        qr_factor_impl(m, n, A, lda, tau, alloc);                                                                      \
-    }                                                                                                                  \
-    void qr_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc) {                     \
-        qr_generate_impl(m, n, k, A, lda, tau, alloc);                                                                 \
-    }                                                                                                                  \
-    void qr_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, const T* A, usize lda,         \
-                     const T* tau, T* C, usize ldc, Allocator* alloc) {                                                \
-        qr_multiply_impl(side, trans, m, n, k, A, lda, tau, C, ldc, alloc);                                            \
-    }                                                                                                                  \
-    void lq_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) {                                      \
-        lq_factor_impl(m, n, A, lda, tau, alloc);                                                                      \
-    }                                                                                                                  \
-    void lq_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc) {                     \
-        lq_generate_impl(m, n, k, A, lda, tau, alloc);                                                                 \
-    }                                                                                                                  \
-    void lq_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, const T* A, usize lda,         \
-                     const T* tau, T* C, usize ldc, Allocator* alloc) {                                                \
-        lq_multiply_impl(side, trans, m, n, k, A, lda, tau, C, ldc, alloc);                                            \
-    }                                                                                                                  \
-    void ql_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) {                                      \
-        ql_factor_impl(m, n, A, lda, tau, alloc);                                                                      \
-    }                                                                                                                  \
-    void ql_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc) {                     \
-        ql_generate_impl(m, n, k, A, lda, tau, alloc);                                                                 \
-    }                                                                                                                  \
-    void ql_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, const T* A, usize lda,         \
-                     const T* tau, T* C, usize ldc, Allocator* alloc) {                                                \
-        ql_multiply_impl(side, trans, m, n, k, A, lda, tau, C, ldc, alloc);                                            \
-    }                                                                                                                  \
-    void rq_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) {                                      \
-        rq_factor_impl(m, n, A, lda, tau, alloc);                                                                      \
-    }                                                                                                                  \
-    void rq_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc) {                     \
-        rq_generate_impl(m, n, k, A, lda, tau, alloc);                                                                 \
-    }                                                                                                                  \
-    void rq_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, const T* A, usize lda,         \
-                     const T* tau, T* C, usize ldc, Allocator* alloc) {                                                \
-        rq_multiply_impl(side, trans, m, n, k, A, lda, tau, C, ldc, alloc);                                            \
-    }                                                                                                                  \
-    void rz_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) {                                      \
-        rz_factor_impl(m, n, A, lda, tau, alloc);                                                                      \
-    }                                                                                                                  \
-    void rz_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, usize l, const T* A,           \
-                     usize lda, const T* tau, T* C, usize ldc, Allocator* alloc) {                                     \
-        rz_multiply_impl(side, trans, m, n, k, l, A, lda, tau, C, ldc, alloc);                                         \
-    }                                                                                                                  \
-    void qr_householder(const T* A, usize m, usize n, T* Q, T* R_out, Allocator* alloc) {                              \
-        qr_householder_impl(A, m, n, Q, R_out, alloc);                                                                 \
-    }
+template <LinalgScalar T>
+void householder_gen(usize n, T& alpha, T* x, isize incx, T& tau) noexcept {
+    larfg_impl(n, alpha, x, incx, tau);
+}
 
-KEEL_LINALG_DEFINE_ORTHO(f32)
-KEEL_LINALG_DEFINE_ORTHO(f64)
-KEEL_LINALG_DEFINE_ORTHO(c32)
-KEEL_LINALG_DEFINE_ORTHO(c64)
+template <LinalgScalar T>
+void qr_factor(usize m, usize n, T* a, usize lda, T* tau, Allocator* alloc) {
+    qr_factor_impl(m, n, a, lda, tau, alloc);
+}
 
-#undef KEEL_LINALG_DEFINE_ORTHO
+template <LinalgScalar T>
+void qr_generate(usize m, usize n, usize k, T* a, usize lda, const T* tau, Allocator* alloc) {
+    qr_generate_impl(m, n, k, a, lda, tau, alloc);
+}
 
-} // namespace blas
+template <LinalgScalar T>
+void qr_multiply(
+    MatrixSide side,
+    MatrixTranspose trans,
+    usize m,
+    usize n,
+    usize k,
+    const T* a,
+    usize lda,
+    const T* tau,
+    T* c,
+    usize ldc,
+    Allocator* alloc
+) {
+    qr_multiply_impl(side, trans, m, n, k, a, lda, tau, c, ldc, alloc);
+}
+
+template <LinalgScalar T>
+void lq_factor(usize m, usize n, T* a, usize lda, T* tau, Allocator* alloc) {
+    lq_factor_impl(m, n, a, lda, tau, alloc);
+}
+
+template <LinalgScalar T>
+void lq_generate(usize m, usize n, usize k, T* a, usize lda, const T* tau, Allocator* alloc) {
+    lq_generate_impl(m, n, k, a, lda, tau, alloc);
+}
+
+template <LinalgScalar T>
+void lq_multiply(
+    MatrixSide side,
+    MatrixTranspose trans,
+    usize m,
+    usize n,
+    usize k,
+    const T* a,
+    usize lda,
+    const T* tau,
+    T* c,
+    usize ldc,
+    Allocator* alloc
+) {
+    lq_multiply_impl(side, trans, m, n, k, a, lda, tau, c, ldc, alloc);
+}
+
+template <LinalgScalar T>
+void ql_factor(usize m, usize n, T* a, usize lda, T* tau, Allocator* alloc) {
+    ql_factor_impl(m, n, a, lda, tau, alloc);
+}
+
+template <LinalgScalar T>
+void ql_generate(usize m, usize n, usize k, T* a, usize lda, const T* tau, Allocator* alloc) {
+    ql_generate_impl(m, n, k, a, lda, tau, alloc);
+}
+
+template <LinalgScalar T>
+void ql_multiply(
+    MatrixSide side,
+    MatrixTranspose trans,
+    usize m,
+    usize n,
+    usize k,
+    const T* a,
+    usize lda,
+    const T* tau,
+    T* c,
+    usize ldc,
+    Allocator* alloc
+) {
+    ql_multiply_impl(side, trans, m, n, k, a, lda, tau, c, ldc, alloc);
+}
+
+template <LinalgScalar T>
+void rq_factor(usize m, usize n, T* a, usize lda, T* tau, Allocator* alloc) {
+    rq_factor_impl(m, n, a, lda, tau, alloc);
+}
+
+template <LinalgScalar T>
+void rq_generate(usize m, usize n, usize k, T* a, usize lda, const T* tau, Allocator* alloc) {
+    rq_generate_impl(m, n, k, a, lda, tau, alloc);
+}
+
+template <LinalgScalar T>
+void rq_multiply(
+    MatrixSide side,
+    MatrixTranspose trans,
+    usize m,
+    usize n,
+    usize k,
+    const T* a,
+    usize lda,
+    const T* tau,
+    T* c,
+    usize ldc,
+    Allocator* alloc
+) {
+    rq_multiply_impl(side, trans, m, n, k, a, lda, tau, c, ldc, alloc);
+}
+
+template <LinalgScalar T>
+void rz_factor(usize m, usize n, T* a, usize lda, T* tau, Allocator* alloc) {
+    rz_factor_impl(m, n, a, lda, tau, alloc);
+}
+
+template <LinalgScalar T>
+void rz_multiply(
+    MatrixSide side,
+    MatrixTranspose trans,
+    usize m,
+    usize n,
+    usize k,
+    usize l,
+    const T* a,
+    usize lda,
+    const T* tau,
+    T* c,
+    usize ldc,
+    Allocator* alloc
+) {
+    rz_multiply_impl(side, trans, m, n, k, l, a, lda, tau, c, ldc, alloc);
+}
+
+template void householder_gen<f32>(usize, f32&, f32*, isize, f32&) noexcept;
+template void householder_gen<f64>(usize, f64&, f64*, isize, f64&) noexcept;
+template void householder_gen<c32>(usize, c32&, c32*, isize, c32&) noexcept;
+template void householder_gen<c64>(usize, c64&, c64*, isize, c64&) noexcept;
+
+template void qr_factor<f32>(usize, usize, f32*, usize, f32*, Allocator*);
+template void qr_factor<f64>(usize, usize, f64*, usize, f64*, Allocator*);
+template void qr_factor<c32>(usize, usize, c32*, usize, c32*, Allocator*);
+template void qr_factor<c64>(usize, usize, c64*, usize, c64*, Allocator*);
+
+template void qr_generate<f32>(usize, usize, usize, f32*, usize, const f32*, Allocator*);
+template void qr_generate<f64>(usize, usize, usize, f64*, usize, const f64*, Allocator*);
+template void qr_generate<c32>(usize, usize, usize, c32*, usize, const c32*, Allocator*);
+template void qr_generate<c64>(usize, usize, usize, c64*, usize, const c64*, Allocator*);
+
+template void qr_multiply<f32>(MatrixSide, MatrixTranspose, usize, usize, usize, const f32*, usize, const f32*, f32*, usize, Allocator*);
+template void qr_multiply<f64>(MatrixSide, MatrixTranspose, usize, usize, usize, const f64*, usize, const f64*, f64*, usize, Allocator*);
+template void qr_multiply<c32>(MatrixSide, MatrixTranspose, usize, usize, usize, const c32*, usize, const c32*, c32*, usize, Allocator*);
+template void qr_multiply<c64>(MatrixSide, MatrixTranspose, usize, usize, usize, const c64*, usize, const c64*, c64*, usize, Allocator*);
+
+template void lq_factor<f32>(usize, usize, f32*, usize, f32*, Allocator*);
+template void lq_factor<f64>(usize, usize, f64*, usize, f64*, Allocator*);
+template void lq_factor<c32>(usize, usize, c32*, usize, c32*, Allocator*);
+template void lq_factor<c64>(usize, usize, c64*, usize, c64*, Allocator*);
+
+template void lq_generate<f32>(usize, usize, usize, f32*, usize, const f32*, Allocator*);
+template void lq_generate<f64>(usize, usize, usize, f64*, usize, const f64*, Allocator*);
+template void lq_generate<c32>(usize, usize, usize, c32*, usize, const c32*, Allocator*);
+template void lq_generate<c64>(usize, usize, usize, c64*, usize, const c64*, Allocator*);
+
+template void lq_multiply<f32>(MatrixSide, MatrixTranspose, usize, usize, usize, const f32*, usize, const f32*, f32*, usize, Allocator*);
+template void lq_multiply<f64>(MatrixSide, MatrixTranspose, usize, usize, usize, const f64*, usize, const f64*, f64*, usize, Allocator*);
+template void lq_multiply<c32>(MatrixSide, MatrixTranspose, usize, usize, usize, const c32*, usize, const c32*, c32*, usize, Allocator*);
+template void lq_multiply<c64>(MatrixSide, MatrixTranspose, usize, usize, usize, const c64*, usize, const c64*, c64*, usize, Allocator*);
+
+template void ql_factor<f32>(usize, usize, f32*, usize, f32*, Allocator*);
+template void ql_factor<f64>(usize, usize, f64*, usize, f64*, Allocator*);
+template void ql_factor<c32>(usize, usize, c32*, usize, c32*, Allocator*);
+template void ql_factor<c64>(usize, usize, c64*, usize, c64*, Allocator*);
+
+template void ql_generate<f32>(usize, usize, usize, f32*, usize, const f32*, Allocator*);
+template void ql_generate<f64>(usize, usize, usize, f64*, usize, const f64*, Allocator*);
+template void ql_generate<c32>(usize, usize, usize, c32*, usize, const c32*, Allocator*);
+template void ql_generate<c64>(usize, usize, usize, c64*, usize, const c64*, Allocator*);
+
+template void ql_multiply<f32>(MatrixSide, MatrixTranspose, usize, usize, usize, const f32*, usize, const f32*, f32*, usize, Allocator*);
+template void ql_multiply<f64>(MatrixSide, MatrixTranspose, usize, usize, usize, const f64*, usize, const f64*, f64*, usize, Allocator*);
+template void ql_multiply<c32>(MatrixSide, MatrixTranspose, usize, usize, usize, const c32*, usize, const c32*, c32*, usize, Allocator*);
+template void ql_multiply<c64>(MatrixSide, MatrixTranspose, usize, usize, usize, const c64*, usize, const c64*, c64*, usize, Allocator*);
+
+template void rq_factor<f32>(usize, usize, f32*, usize, f32*, Allocator*);
+template void rq_factor<f64>(usize, usize, f64*, usize, f64*, Allocator*);
+template void rq_factor<c32>(usize, usize, c32*, usize, c32*, Allocator*);
+template void rq_factor<c64>(usize, usize, c64*, usize, c64*, Allocator*);
+
+template void rq_generate<f32>(usize, usize, usize, f32*, usize, const f32*, Allocator*);
+template void rq_generate<f64>(usize, usize, usize, f64*, usize, const f64*, Allocator*);
+template void rq_generate<c32>(usize, usize, usize, c32*, usize, const c32*, Allocator*);
+template void rq_generate<c64>(usize, usize, usize, c64*, usize, const c64*, Allocator*);
+
+template void rq_multiply<f32>(MatrixSide, MatrixTranspose, usize, usize, usize, const f32*, usize, const f32*, f32*, usize, Allocator*);
+template void rq_multiply<f64>(MatrixSide, MatrixTranspose, usize, usize, usize, const f64*, usize, const f64*, f64*, usize, Allocator*);
+template void rq_multiply<c32>(MatrixSide, MatrixTranspose, usize, usize, usize, const c32*, usize, const c32*, c32*, usize, Allocator*);
+template void rq_multiply<c64>(MatrixSide, MatrixTranspose, usize, usize, usize, const c64*, usize, const c64*, c64*, usize, Allocator*);
+
+template void rz_factor<f32>(usize, usize, f32*, usize, f32*, Allocator*);
+template void rz_factor<f64>(usize, usize, f64*, usize, f64*, Allocator*);
+template void rz_factor<c32>(usize, usize, c32*, usize, c32*, Allocator*);
+template void rz_factor<c64>(usize, usize, c64*, usize, c64*, Allocator*);
+
+template void rz_multiply<f32>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const f32*, usize, const f32*, f32*, usize, Allocator*);
+template void rz_multiply<f64>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const f64*, usize, const f64*, f64*, usize, Allocator*);
+template void rz_multiply<c32>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const c32*, usize, const c32*, c32*, usize, Allocator*);
+template void rz_multiply<c64>(MatrixSide, MatrixTranspose, usize, usize, usize, usize, const c64*, usize, const c64*, c64*, usize, Allocator*);
+
+} // namespace lapack
+
+namespace detail {
+
+template <LinalgScalar T>
+void qr_householder(const T* a, usize m, usize n, T* q, T* r_out, Allocator* alloc) {
+    qr_householder_impl(a, m, n, q, r_out, alloc);
+}
+
+template void qr_householder<f32>(const f32*, usize, usize, f32*, f32*, Allocator*);
+template void qr_householder<f64>(const f64*, usize, usize, f64*, f64*, Allocator*);
+template void qr_householder<c32>(const c32*, usize, usize, c32*, c32*, Allocator*);
+template void qr_householder<c64>(const c64*, usize, usize, c64*, c64*, Allocator*);
+
+} // namespace detail
 
 } // namespace keel::linalg

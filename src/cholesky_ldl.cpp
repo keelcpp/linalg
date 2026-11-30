@@ -1455,57 +1455,177 @@ bool bunch_kaufman_inv_impl(MatrixUplo uplo, bool herm_conj, usize n, T* A, usiz
 
 } // namespace
 
-namespace blas {
+namespace lapack {
 
-#define KEEL_LINALG_DEFINE_CHOLESKY_LDL(T, R)                                                                          \
-    usize cholesky_factor(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {                                        \
-        return cholesky_factor_impl(uplo, n, A, lda);                                                                  \
-    }                                                                                                                  \
-    usize cholesky_upper(const T* A, T* R_out, usize n) noexcept { return cholesky_upper_impl(A, R_out, n); }          \
-    bool cholesky_solve(MatrixUplo uplo, usize n, usize nrhs, const T* L_or_U, usize lda, T* B, usize ldb) noexcept {  \
-        return cholesky_solve_impl(uplo, n, nrhs, L_or_U, lda, B, ldb);                                                \
-    }                                                                                                                  \
-    bool cholesky_inv(MatrixUplo uplo, usize n, T* L_or_U, usize lda) noexcept {                                       \
-        return cholesky_inv_impl(uplo, n, L_or_U, lda);                                                                \
-    }                                                                                                                  \
-    bool cholesky_rcond(MatrixUplo uplo, usize n, const T* L_or_U, usize lda, R anorm, R* rcond, Allocator* alloc) {   \
-        return cholesky_rcond_impl(uplo, n, L_or_U, lda, anorm, rcond, alloc);                                         \
-    }                                                                                                                  \
-    usize cholesky_pivoted(MatrixUplo uplo, usize n, T* A, usize lda, i32* piv, usize* rank_out, R tol,                \
-                           Allocator* alloc) {                                                                         \
-        return cholesky_pivoted_impl(uplo, n, A, lda, piv, tol, rank_out, alloc);                                      \
-    }                                                                                                                  \
-    usize ldl_factor(const T* A, usize n, T* L, R* D, Allocator* alloc) {                                              \
-        return ldl_factor_impl(A, n, L, D, alloc);                                                                     \
-    }                                                                                                                  \
-    usize ldl_bunch_kaufman(MatrixUplo uplo, usize n, T* A, usize lda, i32* ipiv, Allocator* alloc) {                  \
-        return bunch_kaufman_factor_impl(uplo, kIsComplex<T>, n, A, lda, ipiv, alloc);                                 \
-    }                                                                                                                  \
-    bool ldl_bunch_kaufman_solve(MatrixUplo uplo, usize n, usize nrhs, const T* A, usize lda, const i32* ipiv, T* B,   \
-                                 usize ldb) noexcept {                                                                 \
-        return bunch_kaufman_solve_impl(uplo, kIsComplex<T>, n, nrhs, A, lda, ipiv, B, ldb);                           \
-    }                                                                                                                  \
-    bool ldl_bunch_kaufman_inv(MatrixUplo uplo, usize n, T* A, usize lda, const i32* ipiv, Allocator* alloc) {          \
-        return bunch_kaufman_inv_impl(uplo, kIsComplex<T>, n, A, lda, ipiv, alloc);                                    \
-    }                                                                                                                  \
-    usize sym_bunch_kaufman(MatrixUplo uplo, usize n, T* A, usize lda, i32* ipiv, Allocator* alloc) {                  \
-        return bunch_kaufman_factor_impl(uplo, false, n, A, lda, ipiv, alloc);                                         \
-    }                                                                                                                  \
-    bool sym_bunch_kaufman_solve(MatrixUplo uplo, usize n, usize nrhs, const T* A, usize lda, const i32* ipiv, T* B,   \
-                                 usize ldb) noexcept {                                                                 \
-        return bunch_kaufman_solve_impl(uplo, false, n, nrhs, A, lda, ipiv, B, ldb);                                   \
-    }                                                                                                                  \
-    bool sym_bunch_kaufman_inv(MatrixUplo uplo, usize n, T* A, usize lda, const i32* ipiv, Allocator* alloc) {          \
-        return bunch_kaufman_inv_impl(uplo, false, n, A, lda, ipiv, alloc);                                            \
-    }
+template <LinalgScalar T>
+usize cholesky_factor(MatrixUplo uplo, usize n, T* a, usize lda) noexcept {
+    return cholesky_factor_impl(uplo, n, a, lda);
+}
 
-KEEL_LINALG_DEFINE_CHOLESKY_LDL(f32, f32)
-KEEL_LINALG_DEFINE_CHOLESKY_LDL(f64, f64)
-KEEL_LINALG_DEFINE_CHOLESKY_LDL(c32, f32)
-KEEL_LINALG_DEFINE_CHOLESKY_LDL(c64, f64)
+template <LinalgScalar T>
+bool cholesky_solve(MatrixUplo uplo, usize n, usize nrhs, const T* l_or_u, usize lda, T* b, usize ldb) noexcept {
+    return cholesky_solve_impl(uplo, n, nrhs, l_or_u, lda, b, ldb);
+}
 
-#undef KEEL_LINALG_DEFINE_CHOLESKY_LDL
+template <LinalgScalar T>
+bool cholesky_inv(MatrixUplo uplo, usize n, T* l_or_u, usize lda) noexcept {
+    return cholesky_inv_impl(uplo, n, l_or_u, lda);
+}
 
-} // namespace blas
+template <LinalgScalar T>
+bool cholesky_rcond(
+    MatrixUplo uplo,
+    usize n,
+    const T* l_or_u,
+    usize lda,
+    RealOf<T> anorm,
+    RealOf<T>* rcond,
+    Allocator* alloc
+) {
+    return cholesky_rcond_impl(uplo, n, l_or_u, lda, anorm, rcond, alloc);
+}
+
+template <LinalgScalar T>
+usize cholesky_pivoted(
+    MatrixUplo uplo,
+    usize n,
+    T* a,
+    usize lda,
+    i32* piv,
+    usize* rank_out,
+    RealOf<T> tol,
+    Allocator* alloc
+) {
+    return cholesky_pivoted_impl(uplo, n, a, lda, piv, tol, rank_out, alloc);
+}
+
+template <LinalgScalar T>
+usize ldl_bunch_kaufman(MatrixUplo uplo, usize n, T* a, usize lda, i32* ipiv, Allocator* alloc) {
+    return bunch_kaufman_factor_impl(uplo, kIsComplex<T>, n, a, lda, ipiv, alloc);
+}
+
+template <LinalgScalar T>
+bool ldl_bunch_kaufman_solve(
+    MatrixUplo uplo,
+    usize n,
+    usize nrhs,
+    const T* a,
+    usize lda,
+    const i32* ipiv,
+    T* b,
+    usize ldb
+) noexcept {
+    return bunch_kaufman_solve_impl(uplo, kIsComplex<T>, n, nrhs, a, lda, ipiv, b, ldb);
+}
+
+template <LinalgScalar T>
+bool ldl_bunch_kaufman_inv(MatrixUplo uplo, usize n, T* a, usize lda, const i32* ipiv, Allocator* alloc) {
+    return bunch_kaufman_inv_impl(uplo, kIsComplex<T>, n, a, lda, ipiv, alloc);
+}
+
+template <LinalgScalar T>
+usize sym_bunch_kaufman(MatrixUplo uplo, usize n, T* a, usize lda, i32* ipiv, Allocator* alloc) {
+    return bunch_kaufman_factor_impl(uplo, false, n, a, lda, ipiv, alloc);
+}
+
+template <LinalgScalar T>
+bool sym_bunch_kaufman_solve(
+    MatrixUplo uplo,
+    usize n,
+    usize nrhs,
+    const T* a,
+    usize lda,
+    const i32* ipiv,
+    T* b,
+    usize ldb
+) noexcept {
+    return bunch_kaufman_solve_impl(uplo, false, n, nrhs, a, lda, ipiv, b, ldb);
+}
+
+template <LinalgScalar T>
+bool sym_bunch_kaufman_inv(MatrixUplo uplo, usize n, T* a, usize lda, const i32* ipiv, Allocator* alloc) {
+    return bunch_kaufman_inv_impl(uplo, false, n, a, lda, ipiv, alloc);
+}
+
+template usize cholesky_factor<f32>(MatrixUplo, usize, f32*, usize) noexcept;
+template usize cholesky_factor<f64>(MatrixUplo, usize, f64*, usize) noexcept;
+template usize cholesky_factor<c32>(MatrixUplo, usize, c32*, usize) noexcept;
+template usize cholesky_factor<c64>(MatrixUplo, usize, c64*, usize) noexcept;
+
+template bool cholesky_solve<f32>(MatrixUplo, usize, usize, const f32*, usize, f32*, usize) noexcept;
+template bool cholesky_solve<f64>(MatrixUplo, usize, usize, const f64*, usize, f64*, usize) noexcept;
+template bool cholesky_solve<c32>(MatrixUplo, usize, usize, const c32*, usize, c32*, usize) noexcept;
+template bool cholesky_solve<c64>(MatrixUplo, usize, usize, const c64*, usize, c64*, usize) noexcept;
+
+template bool cholesky_inv<f32>(MatrixUplo, usize, f32*, usize) noexcept;
+template bool cholesky_inv<f64>(MatrixUplo, usize, f64*, usize) noexcept;
+template bool cholesky_inv<c32>(MatrixUplo, usize, c32*, usize) noexcept;
+template bool cholesky_inv<c64>(MatrixUplo, usize, c64*, usize) noexcept;
+
+template bool cholesky_rcond<f32>(MatrixUplo, usize, const f32*, usize, f32, f32*, Allocator*);
+template bool cholesky_rcond<f64>(MatrixUplo, usize, const f64*, usize, f64, f64*, Allocator*);
+template bool cholesky_rcond<c32>(MatrixUplo, usize, const c32*, usize, f32, f32*, Allocator*);
+template bool cholesky_rcond<c64>(MatrixUplo, usize, const c64*, usize, f64, f64*, Allocator*);
+
+template usize cholesky_pivoted<f32>(MatrixUplo, usize, f32*, usize, i32*, usize*, f32, Allocator*);
+template usize cholesky_pivoted<f64>(MatrixUplo, usize, f64*, usize, i32*, usize*, f64, Allocator*);
+template usize cholesky_pivoted<c32>(MatrixUplo, usize, c32*, usize, i32*, usize*, f32, Allocator*);
+template usize cholesky_pivoted<c64>(MatrixUplo, usize, c64*, usize, i32*, usize*, f64, Allocator*);
+
+template usize ldl_bunch_kaufman<f32>(MatrixUplo, usize, f32*, usize, i32*, Allocator*);
+template usize ldl_bunch_kaufman<f64>(MatrixUplo, usize, f64*, usize, i32*, Allocator*);
+template usize ldl_bunch_kaufman<c32>(MatrixUplo, usize, c32*, usize, i32*, Allocator*);
+template usize ldl_bunch_kaufman<c64>(MatrixUplo, usize, c64*, usize, i32*, Allocator*);
+
+template bool ldl_bunch_kaufman_solve<f32>(MatrixUplo, usize, usize, const f32*, usize, const i32*, f32*, usize) noexcept;
+template bool ldl_bunch_kaufman_solve<f64>(MatrixUplo, usize, usize, const f64*, usize, const i32*, f64*, usize) noexcept;
+template bool ldl_bunch_kaufman_solve<c32>(MatrixUplo, usize, usize, const c32*, usize, const i32*, c32*, usize) noexcept;
+template bool ldl_bunch_kaufman_solve<c64>(MatrixUplo, usize, usize, const c64*, usize, const i32*, c64*, usize) noexcept;
+
+template bool ldl_bunch_kaufman_inv<f32>(MatrixUplo, usize, f32*, usize, const i32*, Allocator*);
+template bool ldl_bunch_kaufman_inv<f64>(MatrixUplo, usize, f64*, usize, const i32*, Allocator*);
+template bool ldl_bunch_kaufman_inv<c32>(MatrixUplo, usize, c32*, usize, const i32*, Allocator*);
+template bool ldl_bunch_kaufman_inv<c64>(MatrixUplo, usize, c64*, usize, const i32*, Allocator*);
+
+template usize sym_bunch_kaufman<f32>(MatrixUplo, usize, f32*, usize, i32*, Allocator*);
+template usize sym_bunch_kaufman<f64>(MatrixUplo, usize, f64*, usize, i32*, Allocator*);
+template usize sym_bunch_kaufman<c32>(MatrixUplo, usize, c32*, usize, i32*, Allocator*);
+template usize sym_bunch_kaufman<c64>(MatrixUplo, usize, c64*, usize, i32*, Allocator*);
+
+template bool sym_bunch_kaufman_solve<f32>(MatrixUplo, usize, usize, const f32*, usize, const i32*, f32*, usize) noexcept;
+template bool sym_bunch_kaufman_solve<f64>(MatrixUplo, usize, usize, const f64*, usize, const i32*, f64*, usize) noexcept;
+template bool sym_bunch_kaufman_solve<c32>(MatrixUplo, usize, usize, const c32*, usize, const i32*, c32*, usize) noexcept;
+template bool sym_bunch_kaufman_solve<c64>(MatrixUplo, usize, usize, const c64*, usize, const i32*, c64*, usize) noexcept;
+
+template bool sym_bunch_kaufman_inv<f32>(MatrixUplo, usize, f32*, usize, const i32*, Allocator*);
+template bool sym_bunch_kaufman_inv<f64>(MatrixUplo, usize, f64*, usize, const i32*, Allocator*);
+template bool sym_bunch_kaufman_inv<c32>(MatrixUplo, usize, c32*, usize, const i32*, Allocator*);
+template bool sym_bunch_kaufman_inv<c64>(MatrixUplo, usize, c64*, usize, const i32*, Allocator*);
+
+} // namespace lapack
+
+namespace detail {
+
+template <LinalgScalar T>
+usize cholesky_upper(const T* a, T* r_out, usize n) noexcept {
+    return cholesky_upper_impl(a, r_out, n);
+}
+
+template <LinalgScalar T>
+usize ldl_factor(const T* a, usize n, T* l, RealOf<T>* d, Allocator* alloc) {
+    return ldl_factor_impl(a, n, l, d, alloc);
+}
+
+template usize cholesky_upper<f32>(const f32*, f32*, usize) noexcept;
+template usize cholesky_upper<f64>(const f64*, f64*, usize) noexcept;
+template usize cholesky_upper<c32>(const c32*, c32*, usize) noexcept;
+template usize cholesky_upper<c64>(const c64*, c64*, usize) noexcept;
+
+template usize ldl_factor<f32>(const f32*, usize, f32*, f32*, Allocator*);
+template usize ldl_factor<f64>(const f64*, usize, f64*, f64*, Allocator*);
+template usize ldl_factor<c32>(const c32*, usize, c32*, f32*, Allocator*);
+template usize ldl_factor<c64>(const c64*, usize, c64*, f64*, Allocator*);
+
+} // namespace detail
 
 } // namespace keel::linalg

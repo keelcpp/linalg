@@ -1863,7 +1863,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         fill_rand_f64(b.data(), n, 82 + si);
 
         const f64 kt = measure_sec(
-            [&]() { (void)keel::linalg::blas::la_solve(A.data(), n, n, b.data(), 1, x_k.data()); }, reps);
+            [&]() { (void)keel::linalg::lapack::la_solve(n, n, 1, A.data(), n, b.data(), n, x_k.data(), n); }, reps);
         f64 ot = 0.0;
         f64 err = 0.0;
         if (ob.dgesv) {
@@ -1893,7 +1893,13 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         Array<f64> A(n * n), R_k(n * n), R_ob(n * n);
         fill_spd_f64(A.data(), n, 91 + si);
 
-        const f64 kt = measure_sec([&]() { (void)keel::linalg::blas::cholesky_upper(A.data(), R_k.data(), n); }, reps);
+        const f64 kt = measure_sec(
+            [&]() {
+                (void)keel::linalg::cholesky_upper(
+                    MatRef<f64>(A.as_ref(), n, n), MutMatRef<f64>(R_k.as_mut_ref(), n, n)
+                );
+            },
+            reps);
         f64 ot = 0.0;
         f64 err = 0.0;
         if (ob.dpotrf) {
@@ -1933,7 +1939,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f32));
-                    (void)keel::linalg::blas::cholesky_factor(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n);
+                    (void)keel::linalg::lapack::cholesky_factor(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n);
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -1963,7 +1969,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    (void)keel::linalg::blas::cholesky_factor(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n);
+                    (void)keel::linalg::lapack::cholesky_factor(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n);
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -1993,7 +1999,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
-                    (void)keel::linalg::blas::cholesky_factor(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n);
+                    (void)keel::linalg::lapack::cholesky_factor(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n);
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2026,7 +2032,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f32));
-                    (void)keel::linalg::blas::lu_factor(n, n, Ak.data(), n, piv_k.data());
+                    (void)keel::linalg::lapack::lu_factor(n, n, Ak.data(), n, piv_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2053,7 +2059,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    (void)keel::linalg::blas::lu_factor(n, n, Ak.data(), n, piv_k.data());
+                    (void)keel::linalg::lapack::lu_factor(n, n, Ak.data(), n, piv_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2080,7 +2086,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
-                    (void)keel::linalg::blas::lu_factor(n, n, Ak.data(), n, piv_k.data());
+                    (void)keel::linalg::lapack::lu_factor(n, n, Ak.data(), n, piv_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2112,12 +2118,12 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             Array<f64> A(n * n), Ak(n * n), Ao(n * n);
             fill_diag_dom_f64(A.data(), n, 110);
             Array<i32> piv_k(n), piv_o(n);
-            (void)keel::linalg::blas::lu_factor(n, n, A.data(), n, piv_k.data());
+            (void)keel::linalg::lapack::lu_factor(n, n, A.data(), n, piv_k.data());
             for (usize i = 0; i < n; ++i) piv_o[i] = piv_k[i] + 1;
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    (void)keel::linalg::blas::lu_inv(n, Ak.data(), n, piv_k.data());
+                    (void)keel::linalg::lapack::lu_inv(n, Ak.data(), n, piv_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2144,11 +2150,11 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         {
             Array<f64> A(n * n), Ak(n * n), Ao(n * n);
             fill_spd_f64(A.data(), n, 111);
-            (void)keel::linalg::blas::cholesky_factor(keel::linalg::MatrixUplo::Upper, n, A.data(), n);
+            (void)keel::linalg::lapack::cholesky_factor(keel::linalg::MatrixUplo::Upper, n, A.data(), n);
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    (void)keel::linalg::blas::cholesky_inv(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n);
+                    (void)keel::linalg::lapack::cholesky_inv(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n);
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2178,7 +2184,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    (void)keel::linalg::blas::tri_inv(keel::linalg::MatrixUplo::Upper, keel::linalg::MatrixDiag::NonUnit, n,
+                    (void)keel::linalg::lapack::tri_inv(keel::linalg::MatrixUplo::Upper, keel::linalg::MatrixDiag::NonUnit, n,
                                                 Ak.data(), n);
                 },
                 reps);
@@ -2211,7 +2217,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    (void)keel::linalg::blas::ldl_bunch_kaufman(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n,
+                    (void)keel::linalg::lapack::ldl_bunch_kaufman(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n,
                                                           piv_k.data());
                 },
                 reps);
@@ -2243,7 +2249,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
-                    (void)keel::linalg::blas::ldl_bunch_kaufman(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n,
+                    (void)keel::linalg::lapack::ldl_bunch_kaufman(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n,
                                                           piv_k.data());
                 },
                 reps);
@@ -2279,7 +2285,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                     mem_copy(dw.data(), d.data(), nt * sizeof(f64));
                     mem_copy(duw.data(), du.data(), (nt - 1) * sizeof(f64));
                     mem_copy(Xk.data(), B.data(), nt * sizeof(f64));
-                    (void)keel::linalg::blas::tridiag_solve(nt, 1, dlw.data(), dw.data(), duw.data(), Xk.data(), nt);
+                    (void)keel::linalg::lapack::tridiag_solve(nt, 1, dlw.data(), dw.data(), duw.data(), Xk.data(), nt);
                 },
                 300u);
             f64 ot_g = 0.0, err_g = 0.0;
@@ -2304,7 +2310,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                     mem_copy(dw.data(), d.data(), nt * sizeof(f64));
                     mem_copy(dlw.data(), dl.data(), (nt - 1) * sizeof(f64));
                     mem_copy(Xk.data(), B.data(), nt * sizeof(f64));
-                    (void)keel::linalg::blas::spd_tridiag_solve(nt, 1, dw.data(), dlw.data(), Xk.data(), nt);
+                    (void)keel::linalg::lapack::spd_tridiag_solve(nt, 1, dw.data(), dlw.data(), Xk.data(), nt);
                 },
                 300u);
             f64 ot_p = 0.0, err_p = 0.0;
@@ -2333,7 +2339,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(ABk.data(), AB.data(), ldab_g * n * sizeof(f64));
-                    (void)keel::linalg::blas::band_lu_factor(n, n, kl, ku, ABk.data(), ldab_g, piv_k.data());
+                    (void)keel::linalg::lapack::band_lu_factor(n, n, kl, ku, ABk.data(), ldab_g, piv_k.data());
                 },
                 200u);
             f64 ot = 0.0, err = 0.0;
@@ -2358,7 +2364,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt_p = measure_sec(
                 [&]() {
                     mem_copy(PBk.data(), PB.data(), ldab_p * n * sizeof(f64));
-                    (void)keel::linalg::blas::band_cholesky_factor(keel::linalg::MatrixUplo::Lower, n, kd, PBk.data(),
+                    (void)keel::linalg::lapack::band_cholesky_factor(keel::linalg::MatrixUplo::Lower, n, kd, PBk.data(),
                                                              ldab_p);
                 },
                 200u);
@@ -2391,7 +2397,14 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
 
         // QR
         const f64 kt_qr = measure_sec(
-            [&]() { keel::linalg::blas::qr_householder(A.data(), n, n, Q_k.data(), R_k.data()); }, reps);
+            [&]() {
+                (void)keel::linalg::qr_householder(
+                    MatRef<f64>(A.as_ref(), n, n),
+                    MutMatRef<f64>(Q_k.as_mut_ref(), n, n),
+                    MutMatRef<f64>(R_k.as_mut_ref(), n, n)
+                );
+            },
+            reps);
         f64 ot_qr = 0.0;
         f64 err_qr = 0.0;
         if (ob.dgeqrf && ob.dorgqr) {
@@ -2430,7 +2443,12 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         // eig_sym
         Array<f64> V_k(n * n), D_k(n), A_eig(n * n), D_ob(n);
         const f64 kt_eig = measure_sec(
-            [&]() { keel::linalg::blas::eig_sym(A.data(), n, V_k.data(), D_k.data()); }, reps);
+            [&]() {
+                (void)keel::linalg::eig_sym(
+                    MatRef<f64>(A.as_ref(), n, n), MutMatRef<f64>(V_k.as_mut_ref(), n, n), D_k.as_mut_ref()
+                );
+            },
+            reps);
         f64 ot_eig = 0.0;
         f64 err_eig = 0.0;
         if (ob.dsyevd) {
@@ -2460,7 +2478,15 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         // svd_full
         Array<f64> U_k(n * n), S_k(n), Vt_k(n * n), A_svd(n * n), U_ob(n * n), S_ob(n), Vt_ob(n * n);
         const f64 kt_svd = measure_sec(
-            [&]() { keel::linalg::blas::svd_full(A.data(), n, n, U_k.data(), S_k.data(), Vt_k.data()); }, reps);
+            [&]() {
+                (void)keel::linalg::svd_full(
+                    MatRef<f64>(A.as_ref(), n, n),
+                    MutMatRef<f64>(U_k.as_mut_ref(), n, n),
+                    S_k.as_mut_ref(),
+                    MutMatRef<f64>(Vt_k.as_mut_ref(), n, n)
+                );
+            },
+            reps);
         f64 ot_svd = 0.0;
         f64 err_svd = 0.0;
         if (ob.dgesdd) {
@@ -2504,7 +2530,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f32));
-                    keel::linalg::blas::qr_factor(n, n, Ak.data(), n, tau_k.data());
+                    keel::linalg::lapack::qr_factor(n, n, Ak.data(), n, tau_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2537,7 +2563,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    keel::linalg::blas::qr_factor(n, n, Ak.data(), n, tau_k.data());
+                    keel::linalg::lapack::qr_factor(n, n, Ak.data(), n, tau_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2567,7 +2593,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
-                    keel::linalg::blas::qr_factor(n, n, Ak.data(), n, tau_k.data());
+                    keel::linalg::lapack::qr_factor(n, n, Ak.data(), n, tau_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2602,11 +2628,11 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         {
             Array<f64> A(n * n), Qk(n * n), Qo(n * n), tau(n);
             fill_rand_f64(A.data(), n * n, 130);
-            keel::linalg::blas::qr_factor(n, n, A.data(), n, tau.data());
+            keel::linalg::lapack::qr_factor(n, n, A.data(), n, tau.data());
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Qk.data(), A.data(), n * n * sizeof(f64));
-                    keel::linalg::blas::qr_generate(n, n, n, Qk.data(), n, tau.data());
+                    keel::linalg::lapack::qr_generate(n, n, n, Qk.data(), n, tau.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2633,11 +2659,11 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         {
             Array<c64> A(n * n), Qk(n * n), Qo(n * n), tau(n);
             fill_cmat(A.data(), n, 131);
-            keel::linalg::blas::qr_factor(n, n, A.data(), n, tau.data());
+            keel::linalg::lapack::qr_factor(n, n, A.data(), n, tau.data());
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Qk.data(), A.data(), n * n * sizeof(c64));
-                    keel::linalg::blas::qr_generate(n, n, n, Qk.data(), n, tau.data());
+                    keel::linalg::lapack::qr_generate(n, n, n, Qk.data(), n, tau.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2665,11 +2691,11 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             Array<f64> A(n * n), C0(n * n), Ck(n * n), Co(n * n), tau(n);
             fill_rand_f64(A.data(), n * n, 132);
             fill_rand_f64(C0.data(), n * n, 133);
-            keel::linalg::blas::qr_factor(n, n, A.data(), n, tau.data());
+            keel::linalg::lapack::qr_factor(n, n, A.data(), n, tau.data());
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ck.data(), C0.data(), n * n * sizeof(f64));
-                    keel::linalg::blas::qr_multiply(MatrixSide::Left, MatrixTranspose::Trans, n, n, n, A.data(), n,
+                    keel::linalg::lapack::qr_multiply(MatrixSide::Left, MatrixTranspose::Trans, n, n, n, A.data(), n,
                                               tau.data(), Ck.data(), n);
                 },
                 reps);
@@ -2701,7 +2727,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    keel::linalg::blas::lq_factor(n, n, Ak.data(), n, tau_k.data());
+                    keel::linalg::lapack::lq_factor(n, n, Ak.data(), n, tau_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2728,7 +2754,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt_z = measure_sec(
                 [&]() {
                     mem_copy(Zk.data(), Z.data(), n * n * sizeof(c64));
-                    keel::linalg::blas::lq_factor(n, n, Zk.data(), n, ztau_k.data());
+                    keel::linalg::lapack::lq_factor(n, n, Zk.data(), n, ztau_k.data());
                 },
                 reps);
             f64 ot_z = 0.0, err_z = 0.0;
@@ -2760,7 +2786,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    keel::linalg::blas::qr_pivoted_factor(n, n, Ak.data(), n, perm.data(), tau_k.data());
+                    keel::linalg::lapack::qr_pivoted_factor(n, n, Ak.data(), n, perm.data(), tau_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2791,7 +2817,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt_z = measure_sec(
                 [&]() {
                     mem_copy(Zk.data(), Z.data(), n * n * sizeof(c64));
-                    keel::linalg::blas::qr_pivoted_factor(n, n, Zk.data(), n, perm.data(), ztau_k.data());
+                    keel::linalg::lapack::qr_pivoted_factor(n, n, Zk.data(), n, perm.data(), ztau_k.data());
                 },
                 reps);
             f64 ot_z = 0.0, err_z = 0.0;
@@ -2831,7 +2857,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 [&]() {
                     mem_copy(Ak.data(), A.data(), A.size() * sizeof(f64));
                     mem_copy(Bk.data(), B.data(), B.size() * sizeof(f64));
-                    (void)keel::linalg::blas::lstsq(MatrixTranspose::NoTrans, mg, ng, nr, Ak.data(), mg, Bk.data(), mg);
+                    (void)keel::linalg::lapack::lstsq(MatrixTranspose::NoTrans, mg, ng, nr, Ak.data(), mg, Bk.data(), mg);
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2875,7 +2901,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 [&]() {
                     mem_copy(Ak.data(), A.data(), A.size() * sizeof(c64));
                     mem_copy(Bk.data(), B.data(), B.size() * sizeof(c64));
-                    (void)keel::linalg::blas::lstsq(MatrixTranspose::NoTrans, mz, nz, nr, Ak.data(), mz, Bk.data(), mz);
+                    (void)keel::linalg::lapack::lstsq(MatrixTranspose::NoTrans, mz, nz, nr, Ak.data(), mz, Bk.data(), mz);
                 },
                 reps * 2u);
             f64 ot = 0.0, err = 0.0;
@@ -2917,7 +2943,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                     mem_copy(Ak.data(), A.data(), A.size() * sizeof(f64));
                     mem_copy(Bk.data(), B.data(), B.size() * sizeof(f64));
                     usize rnk = 0;
-                    (void)keel::linalg::blas::lstsq_pivoted(ny, ny, nr, Ak.data(), ny, Bk.data(), ny, rcond, &rnk);
+                    (void)keel::linalg::lapack::lstsq_pivoted(ny, ny, nr, Ak.data(), ny, Bk.data(), ny, rcond, &rnk);
                 },
                 reps * 2u);
             f64 ot = 0.0, err = 0.0;
@@ -2967,7 +2993,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt = measure_sec(
                     [&]() {
                         mem_copy(Ak.data(), A.data(), n * n * sizeof(f32));
-                        (void)keel::linalg::blas::eig_sym(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
+                        (void)keel::linalg::lapack::eig_sym(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
                     },
                     reps);
                 f64 ot = 0.0, err = 0.0;
@@ -3005,7 +3031,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt = measure_sec(
                     [&]() {
                         mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                        (void)keel::linalg::blas::eig_sym(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
+                        (void)keel::linalg::lapack::eig_sym(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
                     },
                     reps);
                 f64 ot = 0.0, err = 0.0;
@@ -3040,7 +3066,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt = measure_sec(
                     [&]() {
                         mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
-                        (void)keel::linalg::blas::eig_herm(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
+                        (void)keel::linalg::lapack::eig_herm(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
                     },
                     reps);
                 f64 ot = 0.0, err = 0.0;
@@ -3079,7 +3105,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                     [&]() {
                         mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
                         mem_copy(Bk.data(), B.data(), n * n * sizeof(f64));
-                        (void)keel::linalg::blas::eig_herm_generalized(GenEigType::Type1, EigJob::Vec, MatrixUplo::Lower, n,
+                        (void)keel::linalg::lapack::eig_herm_generalized(GenEigType::Type1, EigJob::Vec, MatrixUplo::Lower, n,
                                                                  Ak.data(), n, Bk.data(), n, Dk.data());
                     },
                     reps);
@@ -3115,7 +3141,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt32 = measure_sec(
                     [&]() {
                         mem_copy(A32k.data(), A32.data(), n * n * sizeof(f32));
-                        (void)keel::linalg::blas::svd(SvdJob::Thin, n, n, A32k.data(), n, S32k.data(), U32.data(), n,
+                        (void)keel::linalg::lapack::svd(SvdJob::Thin, n, n, A32k.data(), n, S32k.data(), U32.data(), n,
                                                 Vt32.data(), n);
                     },
                     reps);
@@ -3146,7 +3172,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt64 = measure_sec(
                     [&]() {
                         mem_copy(Ak.data(), Ad.data(), n * n * sizeof(f64));
-                        (void)keel::linalg::blas::svd(SvdJob::Thin, n, n, Ak.data(), n, Sk.data(), Uk.data(), n, Vk.data(),
+                        (void)keel::linalg::lapack::svd(SvdJob::Thin, n, n, Ak.data(), n, Sk.data(), Uk.data(), n, Vk.data(),
                                                 n);
                     },
                     reps);
@@ -3175,7 +3201,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 ktz = measure_sec(
                     [&]() {
                         mem_copy(Zk.data(), Z.data(), n * n * sizeof(c64));
-                        (void)keel::linalg::blas::svd(SvdJob::Thin, n, n, Zk.data(), n, Sk.data(), ZU.data(), n, ZVt.data(),
+                        (void)keel::linalg::lapack::svd(SvdJob::Thin, n, n, Zk.data(), n, Sk.data(), ZU.data(), n, ZVt.data(),
                                                 n);
                     },
                     reps);
@@ -3208,7 +3234,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt = measure_sec(
                     [&]() {
                         mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                        keel::linalg::blas::hess_factor(n, 0, n - 1, Ak.data(), n, tauk.data());
+                        keel::linalg::lapack::hess_factor(n, 0, n - 1, Ak.data(), n, tauk.data());
                     },
                     reps);
                 f64 ot = 0.0, err = 0.0;
@@ -3245,7 +3271,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt_es = measure_sec(
                     [&]() {
                         mem_copy(Tk.data(), A.data(), n * n * sizeof(f64));
-                        (void)keel::linalg::blas::schur_real(EigJob::Vec, n, Tk.data(), n, Uk.data(), n, evk.data());
+                        (void)keel::linalg::lapack::schur_real(EigJob::Vec, n, Tk.data(), n, Uk.data(), n, evk.data());
                     },
                     reps);
                 f64 ot_es = 0.0;
@@ -3275,7 +3301,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt_zes = measure_sec(
                     [&]() {
                         mem_copy(ZTk.data(), ZA.data(), n * n * sizeof(c64));
-                        (void)keel::linalg::blas::schur_complex(EigJob::Vec, n, ZTk.data(), n, ZUk.data(), n, evk.data());
+                        (void)keel::linalg::lapack::schur_complex(EigJob::Vec, n, ZTk.data(), n, ZUk.data(), n, evk.data());
                     },
                     reps);
                 f64 ot_zes = 0.0;
@@ -3301,8 +3327,12 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 Array<c64> Vrk(n * n);
                 const f64 kt_ev = measure_sec(
                     [&]() {
-                        (void)keel::linalg::blas::eig_general(A.data(), n, evk.data(), static_cast<c64*>(nullptr),
-                                                        Vrk.data());
+                        (void)keel::linalg::eig_general(
+                            MatRef<f64>(A.as_ref(), n, n),
+                            evk.as_mut_ref(),
+                            MutMatRef<c64>{},
+                            MutMatRef<c64>(Vrk.as_mut_ref(), n, n)
+                        );
                     },
                     reps);
                 f64 ot_ev = 0.0;
@@ -3327,7 +3357,14 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 // dgges & zgges
                 const f64 kt_qz = measure_sec(
                     [&]() {
-                        (void)keel::linalg::blas::qz_real(A.data(), B.data(), n, Tk.data(), Uk.data(), Qk.data(), Zk.data());
+                        (void)keel::linalg::qz_real(
+                            MatRef<f64>(A.as_ref(), n, n),
+                            MatRef<f64>(B.as_ref(), n, n),
+                            MutMatRef<f64>(Tk.as_mut_ref(), n, n),
+                            MutMatRef<f64>(Uk.as_mut_ref(), n, n),
+                            MutMatRef<f64>(Qk.as_mut_ref(), n, n),
+                            MutMatRef<f64>(Zk.as_mut_ref(), n, n)
+                        );
                     },
                     reps);
                 f64 ot_qz = 0.0;
@@ -3354,8 +3391,14 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 Array<c64> ZAA(n * n), ZBB(n * n), ZQ(n * n), ZZ(n * n);
                 const f64 kt_zqz = measure_sec(
                     [&]() {
-                        (void)keel::linalg::blas::qz_complex(ZA.data(), ZB.data(), n, ZAA.data(), ZBB.data(), ZQ.data(),
-                                                       ZZ.data());
+                        (void)keel::linalg::qz_complex(
+                            MatRef<c64>(ZA.as_ref(), n, n),
+                            MatRef<c64>(ZB.as_ref(), n, n),
+                            MutMatRef<c64>(ZAA.as_mut_ref(), n, n),
+                            MutMatRef<c64>(ZBB.as_mut_ref(), n, n),
+                            MutMatRef<c64>(ZQ.as_mut_ref(), n, n),
+                            MutMatRef<c64>(ZZ.as_mut_ref(), n, n)
+                        );
                     },
                     reps);
                 f64 ot_zqz = 0.0;
@@ -3392,7 +3435,14 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                     }
                     fill_rand_f64(C.data(), n * n, 245 + si);
                     const f64 kt_sy = measure_sec(
-                        [&]() { (void)keel::linalg::blas::sylvester(As.data(), n, Bs.data(), n, C.data(), Xk.data()); },
+                        [&]() {
+                            (void)keel::linalg::sylvester(
+                                MatRef<f64>(As.as_ref(), n, n),
+                                MatRef<f64>(Bs.as_ref(), n, n),
+                                MatRef<f64>(C.as_ref(), n, n),
+                                MutMatRef<f64>(Xk.as_mut_ref(), n, n)
+                            );
+                        },
                         reps);
                     f64 ot_sy = 0.0;
                     if (ob.dtrsyl && ob.dgees) {
@@ -3424,7 +3474,13 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                     Array<f64> Ae(n * n), Xe(n * n);
                     fill_rand_f64(Ae.data(), n * n, 246 + si);
                     for (usize i = 0; i < n * n; ++i) Ae[i] *= 0.1;
-                    const f64 kt_ex = measure_sec([&]() { (void)keel::linalg::blas::expm(Ae.data(), n, Xe.data()); }, reps);
+                    const f64 kt_ex = measure_sec(
+                        [&]() {
+                            (void)keel::linalg::expm(
+                                MatRef<f64>(Ae.as_ref(), n, n), MutMatRef<f64>(Xe.as_mut_ref(), n, n)
+                            );
+                        },
+                        reps);
                     print_row("expm_f64", n, kt_ex * 1e3, 0.0, false, 0.0, 0.0, 0.0);
                 }
             }
@@ -3522,7 +3578,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
         fill_spd_f64(Spd.data(), n, 306);
         const f64 kt_po = measure_sec([&]() {
             mem_copy(Xk.data(), Spd.data(), n * n * sizeof(f64));
-            (void)keel::linalg::blas::cholesky_factor(MatrixUplo::Lower, n, Xk.data(), n);
+            (void)keel::linalg::lapack::cholesky_factor(MatrixUplo::Lower, n, Xk.data(), n);
         }, 2u);
         f64 ot_po = 0.0, err_po = 0.0;
         if (ob.dpotrf) {
@@ -3544,7 +3600,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
         Array<i32> piv_k(n);
         const f64 kt_ge = measure_sec([&]() {
             mem_copy(Xk.data(), T.data(), n * n * sizeof(f64));
-            (void)keel::linalg::blas::lu_factor(n, n, Xk.data(), n, piv_k.data());
+            (void)keel::linalg::lapack::lu_factor(n, n, Xk.data(), n, piv_k.data());
         }, 2u);
         f64 ot_ge = 0.0, err_ge = 0.0;
         if (ob.dgetrf) {
@@ -3561,7 +3617,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
         Array<f64> tau(n), to(n);
         const f64 kt_qr = measure_sec([&]() {
             mem_copy(Xk.data(), A.data(), n * n * sizeof(f64));
-            (void)keel::linalg::blas::qr_factor(n, n, Xk.data(), n, tau.data());
+            (void)keel::linalg::lapack::qr_factor(n, n, Xk.data(), n, tau.data());
         }, 1u);
         f64 ot_qr = 0.0, err_qr = 0.0;
         if (ob.dgeqrf) {
@@ -3640,7 +3696,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
             }
         const f64 kt_ev = measure_sec([&]() {
             mem_copy(Ak.data(), A.data(), ne * ne * sizeof(f64));
-            (void)keel::linalg::blas::eig_herm(EigJob::Vec, MatrixUplo::Lower, ne, Ak.data(), ne, wk.data());
+            (void)keel::linalg::lapack::eig_herm(EigJob::Vec, MatrixUplo::Lower, ne, Ak.data(), ne, wk.data());
         }, 1u);
         f64 ot_ev = 0.0, err_ev = 0.0;
         if (ob.dsyevd) {
@@ -3663,7 +3719,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
         fill_rand_f64(M.data(), ne * ne, 312);
         const f64 kt_sv = measure_sec([&]() {
             mem_copy(Ak.data(), M.data(), ne * ne * sizeof(f64));
-            (void)keel::linalg::blas::svd(SvdJob::Thin, ne, ne, Ak.data(), ne, sk.data(), U.data(), ne, Vt.data(), ne);
+            (void)keel::linalg::lapack::svd(SvdJob::Thin, ne, ne, Ak.data(), ne, sk.data(), U.data(), ne, Vt.data(), ne);
         }, 1u);
         f64 ot_sv = 0.0, err_sv = 0.0;
         if (ob.dgesdd) {

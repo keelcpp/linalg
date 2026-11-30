@@ -1621,49 +1621,90 @@ bool svd_inplace_impl(SvdJob job, usize m, usize n, T* A, usize lda, RealOf<T>* 
 
 } // namespace
 
-namespace blas {
+namespace lapack {
 
-#define KEEL_LINALG_DEFINE_SVD(T, R)                                                                                   \
-    void bidiag_factor(usize m, usize n, T* A, usize lda, R* d, R* e, T* tauq, T* taup, Allocator* alloc) {            \
-        if (m >= n) {                                                                                                  \
-            bidiag_factor_tall(m, n, A, lda, d, e, tauq, taup, alloc);                                                 \
-        } else {                                                                                                       \
-            ArenaTemp scratch = get_scratch(alloc);                                                                    \
-            Array<T> Ah(n * m, zero_val<T>(), scratch.allocator());                                                    \
-            for (usize j = 0; j < n; ++j) {                                                                            \
-                for (usize i = 0; i < m; ++i) Ah[j + i * n] = conj_val(A[i + j * lda]);                                \
-            }                                                                                                          \
-            bidiag_factor_tall(n, m, Ah.data(), n, d, e, taup, tauq, scratch.allocator());                             \
-            for (usize j = 0; j < n; ++j) {                                                                            \
-                for (usize i = 0; i < m; ++i) A[i + j * lda] = conj_val(Ah[j + i * n]);                                \
-            }                                                                                                          \
-        }                                                                                                              \
-    }                                                                                                                  \
-    bool svd(SvdJob job, usize m, usize n, T* A, usize lda, R* S, T* U, usize ldu, T* V, usize ldv,                    \
-             Allocator* alloc) {                                                                                       \
-        return svd_inplace_impl(job, m, n, A, lda, S, U, ldu, V, ldv, alloc);                                          \
-    }                                                                                                                  \
-    bool svd(SvdJob job, const T* A, usize m, usize n, T* U, R* S, T* V, Allocator* alloc) {                           \
-        if (m == 0 || n == 0) return svd_inplace_impl(job, m, n, static_cast<T*>(nullptr), 1, S, U, m, V, n, alloc);   \
-        ArenaTemp scratch = get_scratch(alloc);                                                                        \
-        Array<T> A_work(m * n, zero_val<T>(), scratch.allocator());                                                    \
-        copy_rect(m, n, A, m, A_work.data(), m);                                                                       \
-        return svd_inplace_impl(job, m, n, A_work.data(), m, S, U, m, V, n, scratch.allocator());                      \
-    }                                                                                                                  \
-    void svd_jacobi_inplace(T* A, usize m, usize n, T* V, R* S, Allocator* alloc) {                                    \
-        svd_jacobi_impl(A, m, n, V, S, alloc);                                                                         \
-    }                                                                                                                  \
-    void svd_full(const T* A, usize m, usize n, T* U, R* S, T* V, Allocator* alloc) {                                  \
-        (void)svd(SvdJob::All, A, m, n, U, S, V, alloc);                                                               \
+template <LinalgScalar T>
+void bidiag_factor(
+    usize m,
+    usize n,
+    T* a,
+    usize lda,
+    RealOf<T>* d,
+    RealOf<T>* e,
+    T* tauq,
+    T* taup,
+    Allocator* alloc
+) {
+    if (m >= n) {
+        bidiag_factor_tall(m, n, a, lda, d, e, tauq, taup, alloc);
+    } else {
+        ArenaTemp scratch = get_scratch(alloc);
+        Array<T> ah(n * m, zero_val<T>(), scratch.allocator());
+        for (usize j = 0; j < n; ++j) {
+            for (usize i = 0; i < m; ++i) ah[j + i * n] = conj_val(a[i + j * lda]);
+        }
+        bidiag_factor_tall(n, m, ah.data(), n, d, e, taup, tauq, scratch.allocator());
+        for (usize j = 0; j < n; ++j) {
+            for (usize i = 0; i < m; ++i) a[i + j * lda] = conj_val(ah[j + i * n]);
+        }
     }
+}
 
-KEEL_LINALG_DEFINE_SVD(f32, f32)
-KEEL_LINALG_DEFINE_SVD(f64, f64)
-KEEL_LINALG_DEFINE_SVD(c32, f32)
-KEEL_LINALG_DEFINE_SVD(c64, f64)
+template <LinalgScalar T>
+bool svd(
+    SvdJob job,
+    usize m,
+    usize n,
+    T* a,
+    usize lda,
+    RealOf<T>* s,
+    T* u,
+    usize ldu,
+    T* v,
+    usize ldv,
+    Allocator* alloc
+) {
+    return svd_inplace_impl(job, m, n, a, lda, s, u, ldu, v, ldv, alloc);
+}
 
-#undef KEEL_LINALG_DEFINE_SVD
+template void bidiag_factor<f32>(usize, usize, f32*, usize, f32*, f32*, f32*, f32*, Allocator*);
+template void bidiag_factor<f64>(usize, usize, f64*, usize, f64*, f64*, f64*, f64*, Allocator*);
+template void bidiag_factor<c32>(usize, usize, c32*, usize, f32*, f32*, c32*, c32*, Allocator*);
+template void bidiag_factor<c64>(usize, usize, c64*, usize, f64*, f64*, c64*, c64*, Allocator*);
 
-} // namespace blas
+template bool svd<f32>(SvdJob, usize, usize, f32*, usize, f32*, f32*, usize, f32*, usize, Allocator*);
+template bool svd<f64>(SvdJob, usize, usize, f64*, usize, f64*, f64*, usize, f64*, usize, Allocator*);
+template bool svd<c32>(SvdJob, usize, usize, c32*, usize, f32*, c32*, usize, c32*, usize, Allocator*);
+template bool svd<c64>(SvdJob, usize, usize, c64*, usize, f64*, c64*, usize, c64*, usize, Allocator*);
+
+} // namespace lapack
+
+namespace detail {
+
+template <LinalgScalar T>
+bool svd_packed(SvdJob job, const T* a, usize m, usize n, T* u, RealOf<T>* s, T* v, Allocator* alloc) {
+    if (m == 0 || n == 0) return svd_inplace_impl(job, m, n, static_cast<T*>(nullptr), 1, s, u, m, v, n, alloc);
+    ArenaTemp scratch = get_scratch(alloc);
+    Array<T> a_work(m * n, zero_val<T>(), scratch.allocator());
+    copy_rect(m, n, a, m, a_work.data(), m);
+    return svd_inplace_impl(job, m, n, a_work.data(), m, s, u, m, v, n, scratch.allocator());
+}
+
+template <LinalgScalar T>
+void svd_jacobi_inplace(T* a, usize m, usize n, T* v, RealOf<T>* s, Allocator* alloc) {
+    svd_jacobi_impl(a, m, n, v, s, alloc);
+}
+
+template bool svd_packed<f32>(SvdJob, const f32*, usize, usize, f32*, f32*, f32*, Allocator*);
+template bool svd_packed<f64>(SvdJob, const f64*, usize, usize, f64*, f64*, f64*, Allocator*);
+template bool svd_packed<c32>(SvdJob, const c32*, usize, usize, c32*, f32*, c32*, Allocator*);
+template bool svd_packed<c64>(SvdJob, const c64*, usize, usize, c64*, f64*, c64*, Allocator*);
+
+template void svd_jacobi_inplace<f32>(f32*, usize, usize, f32*, f32*, Allocator*);
+template void svd_jacobi_inplace<f64>(f64*, usize, usize, f64*, f64*, Allocator*);
+template void svd_jacobi_inplace<c32>(c32*, usize, usize, c32*, f32*, Allocator*);
+template void svd_jacobi_inplace<c64>(c64*, usize, usize, c64*, f64*, Allocator*);
+
+} // namespace detail
 
 } // namespace keel::linalg

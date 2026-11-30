@@ -487,14 +487,26 @@ bool la_solve_small_fastpath(const T* A, usize lda, const T* B, usize ldb, T* X,
 }
 
 template <typename T>
-bool la_solve_impl(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, Allocator* mr) noexcept {
+bool la_solve_impl(
+    usize m,
+    usize n,
+    usize nrhs,
+    const T* A,
+    usize lda,
+    const T* B,
+    usize ldb,
+    T* X,
+    usize ldx,
+    Allocator* mr
+) noexcept {
     if (m < n || m == 0 || n == 0 || nrhs == 0) return false;
+    if (lda < m || ldb < m || ldx < n) return false;
 
     if (m == n) {
-        if (n <= 8) return la_solve_tiny(A, m, B, m, X, m, n, nrhs);
+        if (n <= 8) return la_solve_tiny(A, lda, B, ldb, X, ldx, n, nrhs);
         constexpr usize kSmallFastWork = 262144;
         if (n <= 96 && (nrhs <= 96 || nrhs <= kSmallFastWork / (n * n))) {
-            return la_solve_small_fastpath(A, m, B, m, X, m, n, nrhs);
+            return la_solve_small_fastpath(A, lda, B, ldb, X, ldx, n, nrhs);
         }
     }
 
@@ -502,14 +514,34 @@ bool la_solve_impl(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, A
 
     if (m == n) {
         Array<T> A_lu(n * n, arena.allocator());
-        keel::mem_copy(A_lu.data(), A, n * n * sizeof(T));
+        for (usize col = 0; col < n; ++col) {
+            keel::mem_copy(A_lu.data() + col * n, A + col * lda, n * sizeof(T));
+        }
         Array<i32> piv(n, arena.allocator());
         if (!lu_factor(n, n, A_lu.data(), n, piv.data())) return false;
-        keel::mem_copy(X, B, n * nrhs * sizeof(T));
-        return lu_solve(MatrixTranspose::NoTrans, n, nrhs, A_lu.data(), n, piv.data(), X, n);
+        if (X != B || ldx != ldb) {
+            for (usize col = 0; col < nrhs; ++col) {
+                keel::mem_copy(X + col * ldx, B + col * ldb, n * sizeof(T));
+            }
+        }
+        return lu_solve(MatrixTranspose::NoTrans, n, nrhs, A_lu.data(), n, piv.data(), X, ldx);
     }
 
-    return lstsq(A, m, n, B, nrhs, X, arena.allocator());
+    Array<T> A_work(m * n, zero_val<T>(), arena.allocator());
+    Array<T> B_work(m * nrhs, zero_val<T>(), arena.allocator());
+    for (usize col = 0; col < n; ++col) {
+        keel::mem_copy(A_work.data() + col * m, A + col * lda, m * sizeof(T));
+    }
+    for (usize col = 0; col < nrhs; ++col) {
+        keel::mem_copy(B_work.data() + col * m, B + col * ldb, m * sizeof(T));
+    }
+    if (!lapack::lstsq(MatrixTranspose::NoTrans, m, n, nrhs, A_work.data(), m, B_work.data(), m, arena.allocator())) {
+        return false;
+    }
+    for (usize col = 0; col < nrhs; ++col) {
+        keel::mem_copy(X + col * ldx, B_work.data() + col * m, n * sizeof(T));
+    }
+    return true;
 }
 
 template <typename T>
@@ -524,35 +556,83 @@ bool matrix_inv_impl(const T* A, usize n, T* A_inv, Allocator* alloc) noexcept {
 
 } // namespace
 
-namespace blas {
+namespace lapack {
 
-#define KEEL_LINALG_DEFINE_SOLVE_FRONT(T, R)                                                                           \
-    R matrix_norm(MatrixNorm norm, usize m, usize n, const T* A, usize lda, Allocator* alloc) {                        \
-        return matrix_norm_impl(norm, m, n, A, lda, alloc);                                                            \
-    }                                                                                                                  \
-    R sym_norm(MatrixNorm norm, MatrixUplo uplo, usize n, const T* A, usize lda, Allocator* alloc) {                   \
-        return sym_or_herm_norm_impl(norm, uplo, false, n, A, lda, alloc);                                             \
-    }                                                                                                                  \
-    R herm_norm(MatrixNorm norm, MatrixUplo uplo, usize n, const T* A, usize lda, Allocator* alloc) {                  \
-        return sym_or_herm_norm_impl(norm, uplo, kIsComplex<T>, n, A, lda, alloc);                                     \
-    }                                                                                                                  \
-    R tri_norm(MatrixNorm norm, MatrixUplo uplo, MatrixDiag diag, usize n, const T* A, usize lda, Allocator* alloc) {  \
-        return tri_norm_impl(norm, uplo, diag, n, A, lda, alloc);                                                      \
-    }                                                                                                                  \
-    bool la_solve(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, Allocator* alloc) {                      \
-        return la_solve_impl(A, m, n, B, nrhs, X, alloc);                                                              \
-    }                                                                                                                  \
-    bool matrix_inv(const T* A, usize n, T* A_inv, Allocator* alloc) {                                                 \
-        return matrix_inv_impl(A, n, A_inv, alloc);                                                                    \
-    }
+template <LinalgScalar T>
+RealOf<T> matrix_norm(MatrixNorm norm, usize m, usize n, const T* a, usize lda, Allocator* alloc) {
+    return matrix_norm_impl(norm, m, n, a, lda, alloc);
+}
 
-KEEL_LINALG_DEFINE_SOLVE_FRONT(f32, f32)
-KEEL_LINALG_DEFINE_SOLVE_FRONT(f64, f64)
-KEEL_LINALG_DEFINE_SOLVE_FRONT(c32, f32)
-KEEL_LINALG_DEFINE_SOLVE_FRONT(c64, f64)
+template <LinalgScalar T>
+RealOf<T> sym_norm(MatrixNorm norm, MatrixUplo uplo, usize n, const T* a, usize lda, Allocator* alloc) {
+    return sym_or_herm_norm_impl(norm, uplo, false, n, a, lda, alloc);
+}
 
-#undef KEEL_LINALG_DEFINE_SOLVE_FRONT
+template <LinalgScalar T>
+RealOf<T> herm_norm(MatrixNorm norm, MatrixUplo uplo, usize n, const T* a, usize lda, Allocator* alloc) {
+    return sym_or_herm_norm_impl(norm, uplo, kIsComplex<T>, n, a, lda, alloc);
+}
 
-} // namespace blas
+template <LinalgScalar T>
+RealOf<T> tri_norm(MatrixNorm norm, MatrixUplo uplo, MatrixDiag diag, usize n, const T* a, usize lda, Allocator* alloc) {
+    return tri_norm_impl(norm, uplo, diag, n, a, lda, alloc);
+}
+
+template <LinalgScalar T>
+bool la_solve(
+    usize m,
+    usize n,
+    usize nrhs,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    T* x,
+    usize ldx,
+    Allocator* alloc
+) {
+    return la_solve_impl(m, n, nrhs, a, lda, b, ldb, x, ldx, alloc);
+}
+
+template f32 matrix_norm<f32>(MatrixNorm, usize, usize, const f32*, usize, Allocator*);
+template f64 matrix_norm<f64>(MatrixNorm, usize, usize, const f64*, usize, Allocator*);
+template f32 matrix_norm<c32>(MatrixNorm, usize, usize, const c32*, usize, Allocator*);
+template f64 matrix_norm<c64>(MatrixNorm, usize, usize, const c64*, usize, Allocator*);
+
+template f32 sym_norm<f32>(MatrixNorm, MatrixUplo, usize, const f32*, usize, Allocator*);
+template f64 sym_norm<f64>(MatrixNorm, MatrixUplo, usize, const f64*, usize, Allocator*);
+template f32 sym_norm<c32>(MatrixNorm, MatrixUplo, usize, const c32*, usize, Allocator*);
+template f64 sym_norm<c64>(MatrixNorm, MatrixUplo, usize, const c64*, usize, Allocator*);
+
+template f32 herm_norm<f32>(MatrixNorm, MatrixUplo, usize, const f32*, usize, Allocator*);
+template f64 herm_norm<f64>(MatrixNorm, MatrixUplo, usize, const f64*, usize, Allocator*);
+template f32 herm_norm<c32>(MatrixNorm, MatrixUplo, usize, const c32*, usize, Allocator*);
+template f64 herm_norm<c64>(MatrixNorm, MatrixUplo, usize, const c64*, usize, Allocator*);
+
+template f32 tri_norm<f32>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const f32*, usize, Allocator*);
+template f64 tri_norm<f64>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const f64*, usize, Allocator*);
+template f32 tri_norm<c32>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const c32*, usize, Allocator*);
+template f64 tri_norm<c64>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const c64*, usize, Allocator*);
+
+template bool la_solve<f32>(usize, usize, usize, const f32*, usize, const f32*, usize, f32*, usize, Allocator*);
+template bool la_solve<f64>(usize, usize, usize, const f64*, usize, const f64*, usize, f64*, usize, Allocator*);
+template bool la_solve<c32>(usize, usize, usize, const c32*, usize, const c32*, usize, c32*, usize, Allocator*);
+template bool la_solve<c64>(usize, usize, usize, const c64*, usize, const c64*, usize, c64*, usize, Allocator*);
+
+} // namespace lapack
+
+namespace detail {
+
+template <LinalgScalar T>
+bool matrix_inv(const T* a, usize n, T* a_inv, Allocator* alloc) {
+    return matrix_inv_impl(a, n, a_inv, alloc);
+}
+
+template bool matrix_inv<f32>(const f32*, usize, f32*, Allocator*);
+template bool matrix_inv<f64>(const f64*, usize, f64*, Allocator*);
+template bool matrix_inv<c32>(const c32*, usize, c32*, Allocator*);
+template bool matrix_inv<c64>(const c64*, usize, c64*, Allocator*);
+
+} // namespace detail
 
 } // namespace keel::linalg

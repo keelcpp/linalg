@@ -480,52 +480,137 @@ bool band_cholesky_solve_impl(MatrixUplo uplo, usize n, usize kd, usize nrhs, co
 
 } // namespace
 
-namespace blas {
+namespace lapack {
 
-#define KEEL_LINALG_DEFINE_BAND_TRIDIAG(T, R)                                                                          \
-    bool tri_solve(MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize n, usize nrhs, const T* A,           \
-                   usize lda, T* B, usize ldb) noexcept {                                                              \
-        return tri_solve_impl(uplo, trans, diag, n, nrhs, A, lda, B, ldb);                                             \
-    }                                                                                                                  \
-    bool tri_inv(MatrixUplo uplo, MatrixDiag diag, usize n, T* A, usize lda) noexcept {                                \
-        return tri_inv_impl(uplo, diag, n, A, lda);                                                                    \
-    }                                                                                                                  \
-    bool tri_rcond(MatrixNorm norm, MatrixUplo uplo, MatrixDiag diag, usize n, const T* A, usize lda, R* rcond,        \
-                   Allocator* alloc) {                                                                                 \
-        return tri_rcond_impl(norm, uplo, diag, n, A, lda, rcond, alloc);                                              \
-    }                                                                                                                  \
-    bool tridiag_solve(usize n, usize nrhs, T* dl, T* d, T* du, T* B, usize ldb) noexcept {                            \
-        return tridiag_solve_impl(n, nrhs, dl, d, du, B, ldb);                                                         \
-    }                                                                                                                  \
-    bool spd_tridiag_solve(usize n, usize nrhs, R* d, T* e, T* B, usize ldb) noexcept {                                \
-        return spd_tridiag_solve_impl(n, nrhs, d, e, B, ldb);                                                          \
-    }                                                                                                                  \
-    bool band_lu_factor(usize m, usize n, usize kl, usize ku, T* AB, usize ldab, i32* piv) noexcept {                  \
-        return band_lu_factor_impl(m, n, kl, ku, AB, ldab, piv);                                                       \
-    }                                                                                                                  \
-    bool band_lu_solve(MatrixTranspose trans, usize n, usize kl, usize ku, usize nrhs, const T* AB, usize ldab,        \
-                       const i32* piv, T* B, usize ldb) noexcept {                                                     \
-        return band_lu_solve_impl(trans, n, kl, ku, nrhs, AB, ldab, piv, B, ldb);                                      \
-    }                                                                                                                  \
-    bool band_lu_solve(usize n, usize kl, usize ku, usize nrhs, const T* AB, usize ldab, const i32* piv, T* B,         \
-                       usize ldb) noexcept {                                                                           \
-        return band_lu_solve_impl(MatrixTranspose::NoTrans, n, kl, ku, nrhs, AB, ldab, piv, B, ldb);                   \
-    }                                                                                                                  \
-    usize band_cholesky_factor(MatrixUplo uplo, usize n, usize kd, T* AB, usize ldab) noexcept {                       \
-        return band_cholesky_factor_impl(uplo, n, kd, AB, ldab);                                                       \
-    }                                                                                                                  \
-    bool band_cholesky_solve(MatrixUplo uplo, usize n, usize kd, usize nrhs, const T* AB, usize ldab, T* B,            \
-                             usize ldb) noexcept {                                                                     \
-        return band_cholesky_solve_impl(uplo, n, kd, nrhs, AB, ldab, B, ldb);                                          \
-    }
+template <LinalgScalar T>
+bool tri_solve(
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    MatrixDiag diag,
+    usize n,
+    usize nrhs,
+    const T* a,
+    usize lda,
+    T* b,
+    usize ldb
+) noexcept {
+    return tri_solve_impl(uplo, trans, diag, n, nrhs, a, lda, b, ldb);
+}
 
-KEEL_LINALG_DEFINE_BAND_TRIDIAG(f32, f32)
-KEEL_LINALG_DEFINE_BAND_TRIDIAG(f64, f64)
-KEEL_LINALG_DEFINE_BAND_TRIDIAG(c32, f32)
-KEEL_LINALG_DEFINE_BAND_TRIDIAG(c64, f64)
+template <LinalgScalar T>
+bool tri_inv(MatrixUplo uplo, MatrixDiag diag, usize n, T* a, usize lda) noexcept {
+    return tri_inv_impl(uplo, diag, n, a, lda);
+}
 
-#undef KEEL_LINALG_DEFINE_BAND_TRIDIAG
+template <LinalgScalar T>
+bool tri_rcond(
+    MatrixNorm norm,
+    MatrixUplo uplo,
+    MatrixDiag diag,
+    usize n,
+    const T* a,
+    usize lda,
+    RealOf<T>* rcond,
+    Allocator* alloc
+) {
+    return tri_rcond_impl(norm, uplo, diag, n, a, lda, rcond, alloc);
+}
 
-} // namespace blas
+template <LinalgScalar T>
+bool tridiag_solve(usize n, usize nrhs, T* dl, T* d, T* du, T* b, usize ldb) noexcept {
+    return tridiag_solve_impl(n, nrhs, dl, d, du, b, ldb);
+}
+
+template <LinalgScalar T>
+bool spd_tridiag_solve(usize n, usize nrhs, RealOf<T>* d, T* e, T* b, usize ldb) noexcept {
+    return spd_tridiag_solve_impl(n, nrhs, d, e, b, ldb);
+}
+
+template <LinalgScalar T>
+bool band_lu_factor(usize m, usize n, usize kl, usize ku, T* ab, usize ldab, i32* piv) noexcept {
+    return band_lu_factor_impl(m, n, kl, ku, ab, ldab, piv);
+}
+
+template <LinalgScalar T>
+bool band_lu_solve(
+    MatrixTranspose trans,
+    usize n,
+    usize kl,
+    usize ku,
+    usize nrhs,
+    const T* ab,
+    usize ldab,
+    const i32* piv,
+    T* b,
+    usize ldb
+) noexcept {
+    return band_lu_solve_impl(trans, n, kl, ku, nrhs, ab, ldab, piv, b, ldb);
+}
+
+template <LinalgScalar T>
+usize band_cholesky_factor(MatrixUplo uplo, usize n, usize kd, T* ab, usize ldab) noexcept {
+    return band_cholesky_factor_impl(uplo, n, kd, ab, ldab);
+}
+
+template <LinalgScalar T>
+bool band_cholesky_solve(
+    MatrixUplo uplo,
+    usize n,
+    usize kd,
+    usize nrhs,
+    const T* ab,
+    usize ldab,
+    T* b,
+    usize ldb
+) noexcept {
+    return band_cholesky_solve_impl(uplo, n, kd, nrhs, ab, ldab, b, ldb);
+}
+
+template bool tri_solve<f32>(MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, const f32*, usize, f32*, usize) noexcept;
+template bool tri_solve<f64>(MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, const f64*, usize, f64*, usize) noexcept;
+template bool tri_solve<c32>(MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, const c32*, usize, c32*, usize) noexcept;
+template bool tri_solve<c64>(MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, const c64*, usize, c64*, usize) noexcept;
+
+template bool tri_inv<f32>(MatrixUplo, MatrixDiag, usize, f32*, usize) noexcept;
+template bool tri_inv<f64>(MatrixUplo, MatrixDiag, usize, f64*, usize) noexcept;
+template bool tri_inv<c32>(MatrixUplo, MatrixDiag, usize, c32*, usize) noexcept;
+template bool tri_inv<c64>(MatrixUplo, MatrixDiag, usize, c64*, usize) noexcept;
+
+template bool tri_rcond<f32>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const f32*, usize, f32*, Allocator*);
+template bool tri_rcond<f64>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const f64*, usize, f64*, Allocator*);
+template bool tri_rcond<c32>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const c32*, usize, f32*, Allocator*);
+template bool tri_rcond<c64>(MatrixNorm, MatrixUplo, MatrixDiag, usize, const c64*, usize, f64*, Allocator*);
+
+template bool tridiag_solve<f32>(usize, usize, f32*, f32*, f32*, f32*, usize) noexcept;
+template bool tridiag_solve<f64>(usize, usize, f64*, f64*, f64*, f64*, usize) noexcept;
+template bool tridiag_solve<c32>(usize, usize, c32*, c32*, c32*, c32*, usize) noexcept;
+template bool tridiag_solve<c64>(usize, usize, c64*, c64*, c64*, c64*, usize) noexcept;
+
+template bool spd_tridiag_solve<f32>(usize, usize, f32*, f32*, f32*, usize) noexcept;
+template bool spd_tridiag_solve<f64>(usize, usize, f64*, f64*, f64*, usize) noexcept;
+template bool spd_tridiag_solve<c32>(usize, usize, f32*, c32*, c32*, usize) noexcept;
+template bool spd_tridiag_solve<c64>(usize, usize, f64*, c64*, c64*, usize) noexcept;
+
+template bool band_lu_factor<f32>(usize, usize, usize, usize, f32*, usize, i32*) noexcept;
+template bool band_lu_factor<f64>(usize, usize, usize, usize, f64*, usize, i32*) noexcept;
+template bool band_lu_factor<c32>(usize, usize, usize, usize, c32*, usize, i32*) noexcept;
+template bool band_lu_factor<c64>(usize, usize, usize, usize, c64*, usize, i32*) noexcept;
+
+template bool band_lu_solve<f32>(MatrixTranspose, usize, usize, usize, usize, const f32*, usize, const i32*, f32*, usize) noexcept;
+template bool band_lu_solve<f64>(MatrixTranspose, usize, usize, usize, usize, const f64*, usize, const i32*, f64*, usize) noexcept;
+template bool band_lu_solve<c32>(MatrixTranspose, usize, usize, usize, usize, const c32*, usize, const i32*, c32*, usize) noexcept;
+template bool band_lu_solve<c64>(MatrixTranspose, usize, usize, usize, usize, const c64*, usize, const i32*, c64*, usize) noexcept;
+
+template usize band_cholesky_factor<f32>(MatrixUplo, usize, usize, f32*, usize) noexcept;
+template usize band_cholesky_factor<f64>(MatrixUplo, usize, usize, f64*, usize) noexcept;
+template usize band_cholesky_factor<c32>(MatrixUplo, usize, usize, c32*, usize) noexcept;
+template usize band_cholesky_factor<c64>(MatrixUplo, usize, usize, c64*, usize) noexcept;
+
+template bool band_cholesky_solve<f32>(MatrixUplo, usize, usize, usize, const f32*, usize, f32*, usize) noexcept;
+template bool band_cholesky_solve<f64>(MatrixUplo, usize, usize, usize, const f64*, usize, f64*, usize) noexcept;
+template bool band_cholesky_solve<c32>(MatrixUplo, usize, usize, usize, const c32*, usize, c32*, usize) noexcept;
+template bool band_cholesky_solve<c64>(MatrixUplo, usize, usize, usize, const c64*, usize, c64*, usize) noexcept;
+
+} // namespace lapack
 
 } // namespace keel::linalg

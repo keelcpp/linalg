@@ -468,11 +468,11 @@ bool steqr_impl(bool init_z, usize n, R* d, R* e, R* Z, usize ldz) noexcept {
                     R* zx = Z + (i + 1) * ldz;
                     R* zy = Z + i * ldz;
                     if (n <= 32) {
-                        for (usize r = 0; r < n; ++r) {
-                            const R xr = zx[r];
-                            const R yr = zy[r];
-                            zx[r] = c * xr + s * yr;
-                            zy[r] = c * yr - s * xr;
+                        for (usize row = 0; row < n; ++row) {
+                            const R xr = zx[row];
+                            const R yr = zy[row];
+                            zx[row] = c * xr + s * yr;
+                            zy[row] = c * yr - s * xr;
                         }
                     } else {
                         rot(n, zx, zy, c, s);
@@ -1880,66 +1880,147 @@ bool eigs_sym_generalized_smallest_abs_impl(const R* A, const R* B, usize n, usi
 // Public Instantiations
 // ============================================================================
 
-namespace blas {
+namespace lapack {
 
-#define KEEL_LINALG_DEFINE_EIG_SYM_COMMON(T, R)                                                                        \
-    void tridiag_factor(MatrixUplo uplo, usize n, T* A, usize lda, R* d, R* e, T* tau, Allocator* alloc) {             \
-        tridiag_factor_impl(uplo, n, A, lda, d, e, tau, alloc);                                                        \
-    }                                                                                                                  \
-    bool eig_herm(EigJob job, MatrixUplo uplo, usize n, T* A, usize lda, R* D, Allocator* alloc) {                     \
-        return eig_herm_inplace_impl(job, uplo, n, A, lda, D, alloc);                                                  \
-    }                                                                                                                  \
-    void eig_herm(const T* A, usize n, T* V, R* D, Allocator* alloc) {                                                 \
-        if (n == 0) return;                                                                                            \
-        ArenaTemp scratch = get_scratch(alloc);                                                                        \
-        copy_rect(n, n, A, n, V, n);                                                                                   \
-        (void)eig_herm_inplace_impl(EigJob::Vec, MatrixUplo::Lower, n, V, n, D, scratch.allocator());                  \
-    }                                                                                                                  \
-    bool eig_herm_select(EigJob job, EigRange range, MatrixUplo uplo, usize n, const T* A, usize lda, R vl, R vu,      \
-                         usize il, usize iu, R abstol, usize* m_out, R* D, T* V, usize ldv, Allocator* alloc) {        \
-        return eig_herm_select_impl(job, range, uplo, n, A, lda, vl, vu, il, iu, abstol, m_out, D, V, ldv, alloc);     \
-    }                                                                                                                  \
-    bool eig_herm_generalized(GenEigType itype, EigJob job, MatrixUplo uplo, usize n, T* A, usize lda, T* B,           \
-                              usize ldb, R* D, Allocator* alloc) {                                                     \
-        return eig_herm_generalized_impl(itype, job, uplo, n, A, lda, B, ldb, D, alloc);                               \
-    }
+template <LinalgScalar T>
+void tridiag_factor(
+    MatrixUplo uplo,
+    usize n,
+    T* a,
+    usize lda,
+    RealOf<T>* d,
+    RealOf<T>* e,
+    T* tau,
+    Allocator* alloc
+) {
+    tridiag_factor_impl(uplo, n, a, lda, d, e, tau, alloc);
+}
 
-KEEL_LINALG_DEFINE_EIG_SYM_COMMON(f32, f32)
-KEEL_LINALG_DEFINE_EIG_SYM_COMMON(f64, f64)
-KEEL_LINALG_DEFINE_EIG_SYM_COMMON(c32, f32)
-KEEL_LINALG_DEFINE_EIG_SYM_COMMON(c64, f64)
+template <RealScalar R>
+bool tridiag_eig(EigJob job, usize n, R* d, R* e, R* z, usize ldz, Allocator* alloc) {
+    if (job == EigJob::NoVec) return sterf_impl(n, d, e);
+    return stedc_impl(n, d, e, z, ldz, alloc);
+}
 
-#undef KEEL_LINALG_DEFINE_EIG_SYM_COMMON
+template <LinalgScalar T>
+bool eig_herm(EigJob job, MatrixUplo uplo, usize n, T* a, usize lda, RealOf<T>* d, Allocator* alloc) {
+    return eig_herm_inplace_impl(job, uplo, n, a, lda, d, alloc);
+}
 
-#define KEEL_LINALG_DEFINE_EIG_SYM_REAL(R)                                                                             \
-    bool tridiag_eig(EigJob job, usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) {                             \
-        if (job == EigJob::NoVec) return sterf_impl(n, d, e);                                                          \
-        return stedc_impl(n, d, e, Z, ldz, alloc);                                                                     \
-    }                                                                                                                  \
-    bool eig_sym(EigJob job, MatrixUplo uplo, usize n, R* A, usize lda, R* D, Allocator* alloc) {                      \
-        return eig_herm_inplace_impl(job, uplo, n, A, lda, D, alloc);                                                  \
-    }                                                                                                                  \
-    void eig_sym(const R* A, usize n, R* V, R* D, Allocator* alloc) {                                                  \
-        if (n == 0) return;                                                                                            \
-        copy_rect(n, n, A, n, V, n);                                                                                   \
-        (void)eig_herm_inplace_impl(EigJob::Vec, MatrixUplo::Lower, n, V, n, D, alloc);                                \
-    }                                                                                                                  \
-    bool eig_sym_select(EigJob job, EigRange range, MatrixUplo uplo, usize n, const R* A, usize lda, R vl, R vu,       \
-                        usize il, usize iu, R abstol, usize* m_out, R* D, R* V, usize ldv, Allocator* alloc) {         \
-        return eig_herm_select_impl(job, range, uplo, n, A, lda, vl, vu, il, iu, abstol, m_out, D, V, ldv, alloc);     \
-    }                                                                                                                  \
-    bool eig_sym_generalized(const R* A, const R* B, usize n, R* V, R* D, Allocator* alloc) {                          \
-        return eig_sym_generalized_compat_impl(A, B, n, V, D, alloc);                                                  \
-    }                                                                                                                  \
-    bool eigs_sym_generalized_smallest_abs(const R* A, const R* B, usize n, usize k, R* V, R* D, Allocator* alloc) {   \
-        return eigs_sym_generalized_smallest_abs_impl(A, B, n, k, V, D, alloc);                                        \
-    }
+template <LinalgScalar T>
+bool eig_herm_select(
+    EigJob job,
+    EigRange range,
+    MatrixUplo uplo,
+    usize n,
+    const T* a,
+    usize lda,
+    RealOf<T> vl,
+    RealOf<T> vu,
+    usize il,
+    usize iu,
+    RealOf<T> abstol,
+    usize* m_out,
+    RealOf<T>* d,
+    T* v,
+    usize ldv,
+    Allocator* alloc
+) {
+    return eig_herm_select_impl(job, range, uplo, n, a, lda, vl, vu, il, iu, abstol, m_out, d, v, ldv, alloc);
+}
 
-KEEL_LINALG_DEFINE_EIG_SYM_REAL(f32)
-KEEL_LINALG_DEFINE_EIG_SYM_REAL(f64)
+template <LinalgScalar T>
+bool eig_herm_generalized(
+    GenEigType itype,
+    EigJob job,
+    MatrixUplo uplo,
+    usize n,
+    T* a,
+    usize lda,
+    T* b,
+    usize ldb,
+    RealOf<T>* d,
+    Allocator* alloc
+) {
+    return eig_herm_generalized_impl(itype, job, uplo, n, a, lda, b, ldb, d, alloc);
+}
 
-#undef KEEL_LINALG_DEFINE_EIG_SYM_REAL
+template <RealScalar R>
+bool eig_sym(EigJob job, MatrixUplo uplo, usize n, R* a, usize lda, R* d, Allocator* alloc) {
+    return eig_herm_inplace_impl(job, uplo, n, a, lda, d, alloc);
+}
 
-} // namespace blas
+template <RealScalar R>
+bool eig_sym_select(
+    EigJob job,
+    EigRange range,
+    MatrixUplo uplo,
+    usize n,
+    const R* a,
+    usize lda,
+    R vl,
+    R vu,
+    usize il,
+    usize iu,
+    R abstol,
+    usize* m_out,
+    R* d,
+    R* v,
+    usize ldv,
+    Allocator* alloc
+) {
+    return eig_herm_select_impl(job, range, uplo, n, a, lda, vl, vu, il, iu, abstol, m_out, d, v, ldv, alloc);
+}
+
+template void tridiag_factor<f32>(MatrixUplo, usize, f32*, usize, f32*, f32*, f32*, Allocator*);
+template void tridiag_factor<f64>(MatrixUplo, usize, f64*, usize, f64*, f64*, f64*, Allocator*);
+template void tridiag_factor<c32>(MatrixUplo, usize, c32*, usize, f32*, f32*, c32*, Allocator*);
+template void tridiag_factor<c64>(MatrixUplo, usize, c64*, usize, f64*, f64*, c64*, Allocator*);
+
+template bool tridiag_eig<f32>(EigJob, usize, f32*, f32*, f32*, usize, Allocator*);
+template bool tridiag_eig<f64>(EigJob, usize, f64*, f64*, f64*, usize, Allocator*);
+
+template bool eig_herm<f32>(EigJob, MatrixUplo, usize, f32*, usize, f32*, Allocator*);
+template bool eig_herm<f64>(EigJob, MatrixUplo, usize, f64*, usize, f64*, Allocator*);
+template bool eig_herm<c32>(EigJob, MatrixUplo, usize, c32*, usize, f32*, Allocator*);
+template bool eig_herm<c64>(EigJob, MatrixUplo, usize, c64*, usize, f64*, Allocator*);
+
+template bool eig_herm_select<f32>(EigJob, EigRange, MatrixUplo, usize, const f32*, usize, f32, f32, usize, usize, f32, usize*, f32*, f32*, usize, Allocator*);
+template bool eig_herm_select<f64>(EigJob, EigRange, MatrixUplo, usize, const f64*, usize, f64, f64, usize, usize, f64, usize*, f64*, f64*, usize, Allocator*);
+template bool eig_herm_select<c32>(EigJob, EigRange, MatrixUplo, usize, const c32*, usize, f32, f32, usize, usize, f32, usize*, f32*, c32*, usize, Allocator*);
+template bool eig_herm_select<c64>(EigJob, EigRange, MatrixUplo, usize, const c64*, usize, f64, f64, usize, usize, f64, usize*, f64*, c64*, usize, Allocator*);
+
+template bool eig_herm_generalized<f32>(GenEigType, EigJob, MatrixUplo, usize, f32*, usize, f32*, usize, f32*, Allocator*);
+template bool eig_herm_generalized<f64>(GenEigType, EigJob, MatrixUplo, usize, f64*, usize, f64*, usize, f64*, Allocator*);
+template bool eig_herm_generalized<c32>(GenEigType, EigJob, MatrixUplo, usize, c32*, usize, c32*, usize, f32*, Allocator*);
+template bool eig_herm_generalized<c64>(GenEigType, EigJob, MatrixUplo, usize, c64*, usize, c64*, usize, f64*, Allocator*);
+
+template bool eig_sym<f32>(EigJob, MatrixUplo, usize, f32*, usize, f32*, Allocator*);
+template bool eig_sym<f64>(EigJob, MatrixUplo, usize, f64*, usize, f64*, Allocator*);
+
+template bool eig_sym_select<f32>(EigJob, EigRange, MatrixUplo, usize, const f32*, usize, f32, f32, usize, usize, f32, usize*, f32*, f32*, usize, Allocator*);
+template bool eig_sym_select<f64>(EigJob, EigRange, MatrixUplo, usize, const f64*, usize, f64, f64, usize, usize, f64, usize*, f64*, f64*, usize, Allocator*);
+
+} // namespace lapack
+
+namespace detail {
+
+template <RealScalar R>
+bool eig_sym_generalized(const R* a, const R* b, usize n, R* v, R* d, Allocator* alloc) {
+    return eig_sym_generalized_compat_impl(a, b, n, v, d, alloc);
+}
+
+template <RealScalar R>
+bool eigs_sym_generalized_smallest_abs(const R* a, const R* b, usize n, usize k, R* v, R* d, Allocator* alloc) {
+    return eigs_sym_generalized_smallest_abs_impl(a, b, n, k, v, d, alloc);
+}
+
+template bool eig_sym_generalized<f32>(const f32*, const f32*, usize, f32*, f32*, Allocator*);
+template bool eig_sym_generalized<f64>(const f64*, const f64*, usize, f64*, f64*, Allocator*);
+
+template bool eigs_sym_generalized_smallest_abs<f32>(const f32*, const f32*, usize, usize, f32*, f32*, Allocator*);
+template bool eigs_sym_generalized_smallest_abs<f64>(const f64*, const f64*, usize, usize, f64*, f64*, Allocator*);
+
+} // namespace detail
 
 } // namespace keel::linalg

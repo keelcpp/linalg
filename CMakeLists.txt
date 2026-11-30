@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(keel_linalg VERSION 1.0.0 LANGUAGES CXX)
+project(keel_linalg VERSION 1.1.0 LANGUAGES CXX)
 
 option(KEEL_LINALG_WITH_HIGHWAY "Enable Google Highway SIMD acceleration in keel_linalg" ON)
 option(KEEL_LINALG_WITH_THREADS "Enable multi-threaded parallel execution via keel::ThreadPool" ON)
@@ -21,7 +21,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        9e165f4b9004d8b46dd15a683b9b7d192bcc7843
+        GIT_TAG        6c96ea217ed15efa7fba91b1ac893c680415b7ef
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -127,6 +127,15 @@ target_include_directories(keel_linalg
 
 if(MSVC)
     target_compile_options(keel_linalg PRIVATE /W4 /utf-8 /bigobj)
+    if(KEEL_LINALG_WITH_HIGHWAY AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        set_source_files_properties(
+            src/blas1_highway.cpp
+            src/blas2_highway.cpp
+            src/blas3_highway.cpp
+            src/trsm_syrk_highway.cpp
+            PROPERTIES COMPILE_OPTIONS "/wd4127"
+        )
+    endif()
     if(KEEL_LINALG_NO_EXCEPTIONS_RTTI)
         string(REGEX REPLACE "/EH[a-z]+" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
         string(REGEX REPLACE "/GR" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
@@ -177,7 +186,7 @@ configure_package_config_file(
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/keel_linalgConfigVersion.cmake"
     VERSION ${PROJECT_VERSION}
-    COMPATIBILITY SameMinorVersion
+    COMPATIBILITY SameMajorVersion
 )
 install(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/keel_linalgConfig.cmake"

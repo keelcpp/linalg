@@ -433,58 +433,105 @@ bool cholesky_update_impl(T* R_mat, usize n, const T* x, bool downdate, Allocato
     return true;
 }
 
-namespace blas {
+namespace detail {
 
-#define KEEL_LINALG_DEFINE_UPDATES(T)                                                                                  \
-    void qr_update(T* Q, T* R_mat, usize m, usize n, const T* u, const T* v, Allocator* alloc) {                       \
-        qr_update_impl(Q, R_mat, m, n, u, v, alloc);                                                                   \
-    }                                                                                                                  \
-    void qr_insert_col(const T* Q_in, const T* R_in, usize m, usize n, usize col, const T* x, T* Q_out, T* R_out,      \
-                       Allocator* alloc) {                                                                             \
-        qr_insert_col_impl(Q_in, R_in, m, n, col, x, Q_out, R_out, alloc);                                             \
-    }                                                                                                                  \
-    void qr_delete_col(const T* Q_in, const T* R_in, usize m, usize n, usize col, T* Q_out, T* R_out) noexcept {       \
-        qr_delete_col_impl(Q_in, R_in, m, n, col, Q_out, R_out);                                                       \
-    }                                                                                                                  \
-    void qr_insert_row(const T* Q_in, const T* R_in, usize m, usize n, usize row, const T* x, T* Q_out,                \
-                       T* R_out) noexcept {                                                                            \
-        qr_insert_row_impl(Q_in, R_in, m, n, row, x, Q_out, R_out);                                                    \
-    }                                                                                                                  \
-    void qr_delete_row(const T* Q_in, const T* R_in, usize m, usize n, usize row, T* Q_out, T* R_out,                  \
-                       Allocator* alloc) {                                                                             \
-        qr_delete_row_impl(Q_in, R_in, m, n, row, Q_out, R_out, alloc);                                                \
-    }                                                                                                                  \
-    bool cholesky_update(T* R_mat, usize n, const T* x, bool downdate, Allocator* alloc) {                             \
-        return cholesky_update_impl(R_mat, n, x, downdate, alloc);                                                     \
-    }
-
-KEEL_LINALG_DEFINE_UPDATES(f32)
-KEEL_LINALG_DEFINE_UPDATES(f64)
-KEEL_LINALG_DEFINE_UPDATES(c32)
-KEEL_LINALG_DEFINE_UPDATES(c64)
-
-#undef KEEL_LINALG_DEFINE_UPDATES
-
-// ============================================================================
-// Parlett-Reinsch Matrix Balancing
-// ============================================================================
-
-void balance_matrix(f32* B, usize n, bool permute, f32* scale, usize* perm, usize* low_out, usize* high_out) noexcept {
-    balance_matrix_impl(B, n, permute, scale, perm, low_out, high_out);
+template <LinalgScalar T>
+void qr_update(usize m, usize n, const T* u, const T* v, T* q, T* r_mat, Allocator* alloc) {
+    qr_update_impl(q, r_mat, m, n, u, v, alloc);
 }
 
-void balance_matrix(f64* B, usize n, bool permute, f64* scale, usize* perm, usize* low_out, usize* high_out) noexcept {
-    balance_matrix_impl(B, n, permute, scale, perm, low_out, high_out);
+template <LinalgScalar T>
+void qr_insert_col(
+    const T* q_in,
+    const T* r_in,
+    usize m,
+    usize n,
+    usize col,
+    const T* x,
+    T* q_out,
+    T* r_out,
+    Allocator* alloc
+) {
+    qr_insert_col_impl(q_in, r_in, m, n, col, x, q_out, r_out, alloc);
 }
 
-void balance_matrix(c32* B, usize n, bool permute, f32* scale, usize* perm, usize* low_out, usize* high_out) noexcept {
-    balance_matrix_impl(B, n, permute, scale, perm, low_out, high_out);
+template <LinalgScalar T>
+void qr_delete_col(const T* q_in, const T* r_in, usize m, usize n, usize col, T* q_out, T* r_out) noexcept {
+    qr_delete_col_impl(q_in, r_in, m, n, col, q_out, r_out);
 }
 
-void balance_matrix(c64* B, usize n, bool permute, f64* scale, usize* perm, usize* low_out, usize* high_out) noexcept {
-    balance_matrix_impl(B, n, permute, scale, perm, low_out, high_out);
+template <LinalgScalar T>
+void qr_insert_row(const T* q_in, const T* r_in, usize m, usize n, usize row, const T* x, T* q_out, T* r_out) noexcept {
+    qr_insert_row_impl(q_in, r_in, m, n, row, x, q_out, r_out);
 }
 
-} // namespace blas
+template <LinalgScalar T>
+void qr_delete_row(
+    const T* q_in,
+    const T* r_in,
+    usize m,
+    usize n,
+    usize row,
+    T* q_out,
+    T* r_out,
+    Allocator* alloc
+) {
+    qr_delete_row_impl(q_in, r_in, m, n, row, q_out, r_out, alloc);
+}
+
+template <LinalgScalar T>
+bool cholesky_update(T* r_mat, usize n, const T* x, bool downdate, Allocator* alloc) {
+    return cholesky_update_impl(r_mat, n, x, downdate, alloc);
+}
+
+template <LinalgScalar T>
+void balance_matrix(
+    T* b,
+    usize n,
+    bool permute,
+    RealOf<T>* scale,
+    usize* perm,
+    usize* low_out,
+    usize* high_out
+) noexcept {
+    balance_matrix_impl(b, n, permute, scale, perm, low_out, high_out);
+}
+
+template void qr_update<f32>(usize, usize, const f32*, const f32*, f32*, f32*, Allocator*);
+template void qr_update<f64>(usize, usize, const f64*, const f64*, f64*, f64*, Allocator*);
+template void qr_update<c32>(usize, usize, const c32*, const c32*, c32*, c32*, Allocator*);
+template void qr_update<c64>(usize, usize, const c64*, const c64*, c64*, c64*, Allocator*);
+
+template void qr_insert_col<f32>(const f32*, const f32*, usize, usize, usize, const f32*, f32*, f32*, Allocator*);
+template void qr_insert_col<f64>(const f64*, const f64*, usize, usize, usize, const f64*, f64*, f64*, Allocator*);
+template void qr_insert_col<c32>(const c32*, const c32*, usize, usize, usize, const c32*, c32*, c32*, Allocator*);
+template void qr_insert_col<c64>(const c64*, const c64*, usize, usize, usize, const c64*, c64*, c64*, Allocator*);
+
+template void qr_delete_col<f32>(const f32*, const f32*, usize, usize, usize, f32*, f32*) noexcept;
+template void qr_delete_col<f64>(const f64*, const f64*, usize, usize, usize, f64*, f64*) noexcept;
+template void qr_delete_col<c32>(const c32*, const c32*, usize, usize, usize, c32*, c32*) noexcept;
+template void qr_delete_col<c64>(const c64*, const c64*, usize, usize, usize, c64*, c64*) noexcept;
+
+template void qr_insert_row<f32>(const f32*, const f32*, usize, usize, usize, const f32*, f32*, f32*) noexcept;
+template void qr_insert_row<f64>(const f64*, const f64*, usize, usize, usize, const f64*, f64*, f64*) noexcept;
+template void qr_insert_row<c32>(const c32*, const c32*, usize, usize, usize, const c32*, c32*, c32*) noexcept;
+template void qr_insert_row<c64>(const c64*, const c64*, usize, usize, usize, const c64*, c64*, c64*) noexcept;
+
+template void qr_delete_row<f32>(const f32*, const f32*, usize, usize, usize, f32*, f32*, Allocator*);
+template void qr_delete_row<f64>(const f64*, const f64*, usize, usize, usize, f64*, f64*, Allocator*);
+template void qr_delete_row<c32>(const c32*, const c32*, usize, usize, usize, c32*, c32*, Allocator*);
+template void qr_delete_row<c64>(const c64*, const c64*, usize, usize, usize, c64*, c64*, Allocator*);
+
+template bool cholesky_update<f32>(f32*, usize, const f32*, bool, Allocator*);
+template bool cholesky_update<f64>(f64*, usize, const f64*, bool, Allocator*);
+template bool cholesky_update<c32>(c32*, usize, const c32*, bool, Allocator*);
+template bool cholesky_update<c64>(c64*, usize, const c64*, bool, Allocator*);
+
+template void balance_matrix<f32>(f32*, usize, bool, f32*, usize*, usize*, usize*) noexcept;
+template void balance_matrix<f64>(f64*, usize, bool, f64*, usize*, usize*, usize*) noexcept;
+template void balance_matrix<c32>(c32*, usize, bool, f32*, usize*, usize*, usize*) noexcept;
+template void balance_matrix<c64>(c64*, usize, bool, f64*, usize*, usize*, usize*) noexcept;
+
+} // namespace detail
 
 } // namespace keel::linalg
