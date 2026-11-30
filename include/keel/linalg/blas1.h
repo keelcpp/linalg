@@ -331,13 +331,15 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
-[[nodiscard]] inline usize iamax(ArrayRef<T> x) noexcept {
-    return x.empty() ? 0 : blas::iamax(x.size(), x.data());
+[[nodiscard]] inline Optional<usize> iamax(ArrayRef<T> x) noexcept {
+    if (x.empty()) return kNullOpt;
+    return blas::iamax(x.size(), x.data());
 }
 
 template <LinalgScalar T>
-[[nodiscard]] inline usize iamin(ArrayRef<T> x) noexcept {
-    return x.empty() ? 0 : blas::iamin(x.size(), x.data());
+[[nodiscard]] inline Optional<usize> iamin(ArrayRef<T> x) noexcept {
+    if (x.empty()) return kNullOpt;
+    return blas::iamin(x.size(), x.data());
 }
 
 template <LinalgScalar T>
@@ -350,29 +352,45 @@ template <LinalgScalar T>
     return x.empty() ? RealOf<T>{0} : blas::amin(x.size(), x.data());
 }
 
-using blas::rotg;
+template <RealScalar R>
+[[nodiscard]] inline GivensRotation<R> rotg(R a, R b) noexcept {
+    GivensRotation<R> out{};
+    blas::rotg(a, b, out.c, out.s);
+    out.r = a;
+    return out;
+}
+
+template <ComplexScalar C>
+[[nodiscard]] inline GivensRotation<C> rotg(C a, C b) noexcept {
+    GivensRotation<C> out{};
+    blas::rotg(a, b, out.c, out.s);
+    out.r = a;
+    return out;
+}
 
 template <LinalgScalar T>
-[[nodiscard]] inline Error rot(MutArrayRef<T> x, MutArrayRef<T> y, RealOf<T> c, T s) noexcept {
+[[nodiscard]] inline Error rot(RealOf<T> c, T s, MutArrayRef<T> x, MutArrayRef<T> y) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (!x.empty()) blas::rot(x.size(), x.data(), y.data(), c, s);
     return Error::ok();
 }
 
 template <ComplexScalar C>
-[[nodiscard]] inline Error rot(MutArrayRef<C> x, MutArrayRef<C> y, RealOf<C> c, RealOf<C> s) noexcept {
+[[nodiscard]] inline Error rot(RealOf<C> c, RealOf<C> s, MutArrayRef<C> x, MutArrayRef<C> y) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (!x.empty()) blas::rot(x.size(), x.data(), y.data(), c, s);
     return Error::ok();
 }
 
 template <RealScalar R>
-inline void rotmg(R& d1, R& d2, R& x1, R y1, StaticArray<R, 5>& param) noexcept {
-    blas::rotmg(d1, d2, x1, y1, param.data());
+[[nodiscard]] inline ModifiedGivens<R> rotmg(R d1, R d2, R x1, R y1) noexcept {
+    ModifiedGivens<R> out{d1, d2, x1, {}};
+    blas::rotmg(out.d1, out.d2, out.x1, y1, out.param.data());
+    return out;
 }
 
 template <RealScalar R>
-[[nodiscard]] inline Error rotm(MutArrayRef<R> x, MutArrayRef<R> y, const StaticArray<R, 5>& param) noexcept {
+[[nodiscard]] inline Error rotm(const StaticArray<R, 5>& param, MutArrayRef<R> x, MutArrayRef<R> y) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (!x.empty()) blas::rotm(x.size(), x.data(), y.data(), param.data());
     return Error::ok();

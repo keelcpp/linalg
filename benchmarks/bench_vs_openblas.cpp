@@ -3354,8 +3354,8 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 Array<c64> ZAA(n * n), ZBB(n * n), ZQ(n * n), ZZ(n * n);
                 const f64 kt_zqz = measure_sec(
                     [&]() {
-                        (void)keel::linalg::blas::qz_factor(ZA.data(), ZB.data(), n, ZAA.data(), ZBB.data(), ZQ.data(),
-                                                      ZZ.data());
+                        (void)keel::linalg::blas::qz_complex(ZA.data(), ZB.data(), n, ZAA.data(), ZBB.data(), ZQ.data(),
+                                                       ZZ.data());
                     },
                     reps);
                 f64 ot_zqz = 0.0;

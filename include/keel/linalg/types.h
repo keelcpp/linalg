@@ -3,6 +3,7 @@
 #include "keel/complex.h"
 #include "keel/core.h"
 #include "keel/optional.h"
+#include "keel/static_array.h"
 
 namespace keel::linalg {
 
@@ -137,6 +138,30 @@ struct EquilibrateInfo {
 struct BalanceBounds {
     usize low = 0;
     usize high = 0;
+};
+
+/// Givens plane rotation returned by `rotg(a, b)`: `[c s; -conj(s) c] * [a; b] = [r; 0]`.
+template <LinalgScalar T>
+struct GivensRotation {
+    RealOf<T> c = RealOf<T>{1};
+    T s{};
+    T r{};
+};
+
+/// Modified Givens rotation returned by `rotmg(d1, d2, x1, y1)`.
+template <RealScalar R>
+struct ModifiedGivens {
+    R d1 = R{0};
+    R d2 = R{0};
+    R x1 = R{0};
+    StaticArray<R, 5> param{};
+};
+
+/// Householder reflector returned by `householder_gen(alpha, x)`.
+template <LinalgScalar T>
+struct HouseholderReflector {
+    T beta{};
+    T tau{};
 };
 
 /// Configure maximum worker threads used by `keel::linalg` kernels (`0` selects physical CPU cores automatically, `1` runs single-threaded).

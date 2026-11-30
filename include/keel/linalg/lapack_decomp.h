@@ -116,8 +116,10 @@ namespace keel::linalg {
 // ============================================================================
 
 template <LinalgScalar T>
-inline void householder_gen(T& alpha, MutArrayRef<T> x, T& tau) noexcept {
-    blas::householder_gen(x.size() + 1, alpha, x.data(), 1, tau);
+[[nodiscard]] inline HouseholderReflector<T> householder_gen(T alpha, MutArrayRef<T> x) noexcept {
+    HouseholderReflector<T> out{alpha, T{}};
+    blas::householder_gen(x.size() + 1, out.beta, x.data(), 1, out.tau);
+    return out;
 }
 
 template <LinalgScalar T>
@@ -336,6 +338,16 @@ template <LinalgScalar T>
 template <LinalgScalar T>
 [[nodiscard]] inline Result<usize> lstsq_pivoted(
     MatRef<T> a,
+    MatRef<T> b,
+    MutMatRef<T> x,
+    Allocator* alloc = nullptr
+) {
+    return lstsq_pivoted(a, b, as<RealOf<T>>(-1), x, alloc);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Result<usize> lstsq_pivoted(
+    MatRef<T> a,
     ArrayRef<T> b,
     RealOf<T> rcond,
     MutArrayRef<T> x,
@@ -349,6 +361,16 @@ template <LinalgScalar T>
         return Error{ErrorCode::NotConverged};
     }
     return rank;
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Result<usize> lstsq_pivoted(
+    MatRef<T> a,
+    ArrayRef<T> b,
+    MutArrayRef<T> x,
+    Allocator* alloc = nullptr
+) {
+    return lstsq_pivoted(a, b, as<RealOf<T>>(-1), x, alloc);
 }
 
 /// Minimum-norm SVD least-squares solver; returns effective numerical rank.
@@ -380,6 +402,17 @@ template <LinalgScalar T>
 template <LinalgScalar T>
 [[nodiscard]] inline Result<usize> lstsq_svd(
     MatRef<T> a,
+    MatRef<T> b,
+    MutMatRef<T> x,
+    MutArrayRef<RealOf<T>> singular_values = {},
+    Allocator* alloc = nullptr
+) {
+    return lstsq_svd(a, b, as<RealOf<T>>(-1), x, singular_values, alloc);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Result<usize> lstsq_svd(
+    MatRef<T> a,
     ArrayRef<T> b,
     RealOf<T> rcond,
     MutArrayRef<T> x,
@@ -399,6 +432,17 @@ template <LinalgScalar T>
         return Error{ErrorCode::NotConverged};
     }
     return rank;
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Result<usize> lstsq_svd(
+    MatRef<T> a,
+    ArrayRef<T> b,
+    MutArrayRef<T> x,
+    MutArrayRef<RealOf<T>> singular_values = {},
+    Allocator* alloc = nullptr
+) {
+    return lstsq_svd(a, b, as<RealOf<T>>(-1), x, singular_values, alloc);
 }
 
 /// Singular Value Decomposition `A = U * diag(S) * V^H` (columns of `V` are right singular vectors).

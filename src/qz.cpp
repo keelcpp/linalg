@@ -1345,13 +1345,13 @@ void qz_real_eigenvectors_impl(const R* AA, const R* BB, const R* Z, usize n, Co
 namespace blas {
 
 #define KEEL_LINALG_DEFINE_QZ_COMPLEX(C)                                                                               \
-    bool qz_factor(const C* A, const C* B, usize n, C* AA, C* BB, C* Q, C* Z, Allocator* alloc) {                      \
+    bool qz_complex(const C* A, const C* B, usize n, C* AA, C* BB, C* Q, C* Z, Allocator* alloc) {                     \
         return qz_factor_c_impl(A, B, n, AA, BB, Q, Z, alloc);                                                         \
     }                                                                                                                  \
     void ordqz_complex(C* AA, C* BB, C* Q, C* Z, usize n, const u8* select, Allocator* alloc) {                        \
         ordqz_complex_impl(AA, BB, Q, Z, n, select, alloc);                                                            \
     }                                                                                                                  \
-    void qz_eigenvectors(const C* AA, const C* BB, const C* Z, usize n, C* V, C* evals, Allocator* alloc) {            \
+    void qz_complex_eigenvectors(const C* AA, const C* BB, const C* Z, usize n, C* V, C* evals, Allocator* alloc) {    \
         qz_eigenvectors_c_impl(AA, BB, Z, n, V, evals, alloc);                                                         \
     }
 

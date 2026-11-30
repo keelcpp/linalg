@@ -80,15 +80,17 @@ KEEL_LINALG_DECLARE_EIGEN_REAL_BLAS_API(f64, c64)
     [[nodiscard]] bool schur_complex(EigJob job, usize n, C* T, usize ldt, C* U, usize ldu, C* evals = nullptr,        \
                                      Allocator* alloc = nullptr);                                                      \
     void ordschur_complex(C* U, C* T, usize n, const u8* select, Allocator* alloc = nullptr);                          \
-    void schur_eigenvectors(const C* U, const C* T, usize n, C* V, C* evals, Allocator* alloc = nullptr);              \
-    void schur_eigenvectors(const C* U, const C* T, usize n, C* VL, C* VR, C* evals, Allocator* alloc = nullptr);      \
+    void schur_eigenvectors_complex(const C* U, const C* T, usize n, C* V, C* evals, Allocator* alloc = nullptr);      \
+    void schur_eigenvectors_complex(const C* U, const C* T, usize n, C* VL, C* VR, C* evals,                           \
+                                    Allocator* alloc = nullptr);                                                       \
     [[nodiscard]] bool eig_general(const C* A, usize n, C* evals, C* VL = nullptr, C* VR = nullptr,                    \
                                    Allocator* alloc = nullptr);                                                        \
                                                                                                                        \
-    [[nodiscard]] bool qz_factor(const C* A, const C* B, usize n, C* AA, C* BB, C* Q, C* Z,                            \
-                                 Allocator* alloc = nullptr);                                                          \
+    [[nodiscard]] bool qz_complex(const C* A, const C* B, usize n, C* AA, C* BB, C* Q, C* Z,                           \
+                                  Allocator* alloc = nullptr);                                                         \
     void ordqz_complex(C* AA, C* BB, C* Q, C* Z, usize n, const u8* select, Allocator* alloc = nullptr);               \
-    void qz_eigenvectors(const C* AA, const C* BB, const C* Z, usize n, C* V, C* evals, Allocator* alloc = nullptr);
+    void qz_complex_eigenvectors(const C* AA, const C* BB, const C* Z, usize n, C* V, C* evals,                        \
+                                 Allocator* alloc = nullptr);
 
 KEEL_LINALG_DECLARE_EIGEN_COMPLEX_BLAS_API(c32)
 KEEL_LINALG_DECLARE_EIGEN_COMPLEX_BLAS_API(c64)
@@ -496,7 +498,7 @@ template <ComplexScalar C>
 }
 
 template <ComplexScalar C>
-[[nodiscard]] inline Error schur_eigenvectors(
+[[nodiscard]] inline Error schur_eigenvectors_complex(
     MatRef<C> u,
     MatRef<C> t,
     MutArrayRef<C> evals,
@@ -510,7 +512,7 @@ template <ComplexScalar C>
     }
     if (!vl_out.empty() && (vl_out.rows() != n || vl_out.cols() != n)) return Error{ErrorCode::InvalidArgument};
     if (!vr_out.empty() && (vr_out.rows() != n || vr_out.cols() != n)) return Error{ErrorCode::InvalidArgument};
-    blas::schur_eigenvectors(
+    blas::schur_eigenvectors_complex(
         u.data(),
         t.data(),
         n,
@@ -603,7 +605,7 @@ template <RealScalar R>
 }
 
 template <ComplexScalar C>
-[[nodiscard]] inline Error qz_factor(
+[[nodiscard]] inline Error qz_complex(
     MatRef<C> a,
     MatRef<C> b,
     MutMatRef<C> aa_out,
@@ -618,7 +620,7 @@ template <ComplexScalar C>
         z_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!blas::qz_factor(a.data(), b.data(), n, aa_out.data(), bb_out.data(), q_out.data(), z_out.data(), alloc)) {
+    if (!blas::qz_complex(a.data(), b.data(), n, aa_out.data(), bb_out.data(), q_out.data(), z_out.data(), alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -643,7 +645,7 @@ template <ComplexScalar C>
 }
 
 template <ComplexScalar C>
-[[nodiscard]] inline Error qz_eigenvectors(
+[[nodiscard]] inline Error qz_complex_eigenvectors(
     MatRef<C> aa,
     MatRef<C> bb,
     MatRef<C> z,
@@ -656,7 +658,7 @@ template <ComplexScalar C>
         v_out.cols() != n || evals_out.size() < n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    blas::qz_eigenvectors(aa.data(), bb.data(), z.data(), n, v_out.data(), evals_out.data(), alloc);
+    blas::qz_complex_eigenvectors(aa.data(), bb.data(), z.data(), n, v_out.data(), evals_out.data(), alloc);
     return Error::ok();
 }
 

@@ -767,7 +767,7 @@ usize bunch_kaufman_panel_upper(bool herm_conj, usize n, usize nb, T* A, usize l
             kp = k_idx;
             // Store updated zeroed column back into A
             for (usize i = 0; i <= k_idx; ++i) A[i + k_idx * lda] = W[i + kw * ldw];
-            ipiv[k_idx] = as<i32>(kp + 1);
+            ipiv[k_idx] = as<i32>(kp);
             kb += 1;
             if (k_idx == 0) break;
             --k_idx;
@@ -830,7 +830,7 @@ usize bunch_kaufman_panel_upper(bool herm_conj, usize n, usize nb, T* A, usize l
                     scal(k_idx, one_val<T>() / d11, A + k_idx * lda);
                 }
             }
-            ipiv[k_idx] = as<i32>(kp + 1);
+            ipiv[k_idx] = as<i32>(kp);
         } else {
             // kstep == 2: pivot block {k_idx - 1, k_idx} = {kk, k_idx}.
             // Note W[:, kkw] has updated col `kk`, W[:, kw] has updated col `k_idx`.
@@ -865,7 +865,7 @@ usize bunch_kaufman_panel_upper(bool herm_conj, usize n, usize nb, T* A, usize l
                     }
                 }
             }
-            const i32 pv = -as<i32>(kp + 1);
+            const i32 pv = ~as<i32>(kp);
             ipiv[kk] = pv;
             ipiv[k_idx] = pv;
         }
@@ -890,14 +890,14 @@ usize bunch_kaufman_panel_upper(bool herm_conj, usize n, usize nb, T* A, usize l
     {
         usize j = k_rem;
         while (j <= k_start) {
-            if (ipiv[j] > 0) {
-                const usize jp = as<usize>(ipiv[j] - 1);
+            if (ipiv[j] >= 0) {
+                const usize jp = as<usize>(ipiv[j]);
                 if (jp != j && j < k_start) {
                     swap(k_start - j, A + j + (j + 1) * lda, as<isize>(lda), A + jp + (j + 1) * lda, as<isize>(lda));
                 }
                 j += 1;
             } else {
-                const usize jp = as<usize>(-ipiv[j] - 1);
+                const usize jp = as<usize>(~ipiv[j]);
                 if (jp != j && j + 1 < k_start) {
                     swap(k_start - (j + 1), A + j + (j + 2) * lda, as<isize>(lda), A + jp + (j + 2) * lda,
                          as<isize>(lda));
@@ -1008,7 +1008,7 @@ usize bunch_kaufman_panel_lower(bool herm_conj, usize n, usize nb, usize k_start
             if (info == 0) info = k_idx + 1;
             kp = k_idx;
             for (usize i = k_idx; i < n; ++i) A[i + k_idx * lda] = W[(i - k_start) + kw * ldw];
-            ipiv[k_idx] = as<i32>(kp + 1);
+            ipiv[k_idx] = as<i32>(kp);
             kb += 1;
             k_idx += 1;
             continue;
@@ -1057,7 +1057,7 @@ usize bunch_kaufman_panel_lower(bool herm_conj, usize n, usize nb, usize k_start
                     scal(n - k_idx - 1, one_val<T>() / d11, A + k_idx + 1 + k_idx * lda);
                 }
             }
-            ipiv[k_idx] = as<i32>(kp + 1);
+            ipiv[k_idx] = as<i32>(kp);
         } else {
             const T d11 = W[(k_idx - k_start) + kw * ldw];
             const T d21 = W[(kk - k_start) + kw * ldw];
@@ -1090,7 +1090,7 @@ usize bunch_kaufman_panel_lower(bool herm_conj, usize n, usize nb, usize k_start
                     }
                 }
             }
-            const i32 pv = -as<i32>(kp + 1);
+            const i32 pv = ~as<i32>(kp);
             ipiv[k_idx] = pv;
             ipiv[kk] = pv;
         }
@@ -1113,14 +1113,14 @@ usize bunch_kaufman_panel_lower(bool herm_conj, usize n, usize nb, usize k_start
         usize j = k_start + kb;
         while (j > k_start) {
             const usize jj = j - 1;
-            if (ipiv[jj] > 0) {
-                const usize jp = as<usize>(ipiv[jj] - 1);
+            if (ipiv[jj] >= 0) {
+                const usize jp = as<usize>(ipiv[jj]);
                 if (jp != jj && jj > k_start) {
                     swap(jj - k_start, A + jj + k_start * lda, as<isize>(lda), A + jp + k_start * lda, as<isize>(lda));
                 }
                 j -= 1;
             } else {
-                const usize jp = as<usize>(-ipiv[jj] - 1);
+                const usize jp = as<usize>(~ipiv[jj]);
                 if (jp != jj && jj > k_start + 1) {
                     swap((jj - 1) - k_start, A + jj + k_start * lda, as<isize>(lda), A + jp + k_start * lda,
                          as<isize>(lda));
@@ -1198,15 +1198,15 @@ bool bunch_kaufman_solve_impl(MatrixUplo uplo, bool herm_conj, usize n, usize nr
     if (uplo == MatrixUplo::Upper) {
         // Phase 1: Backwards solve U * P * X = B
         for (usize k = n; k-- > 0;) {
-            if (ipiv[k] > 0) {
-                const usize kp = as<usize>(ipiv[k] - 1);
+            if (ipiv[k] >= 0) {
+                const usize kp = as<usize>(ipiv[k]);
                 if (kp != k) swap(nrhs, B + k, as<isize>(ldb), B + kp, as<isize>(ldb));
                 if (k > 0) {
                     geru(k, nrhs, -one_val<T>(), A + k * lda, 1, B + k, as<isize>(ldb), B, ldb);
                 }
             } else {
                 if (k == 0) return false;
-                const usize kp = as<usize>(-ipiv[k] - 1);
+                const usize kp = as<usize>(~ipiv[k]);
                 if (kp != k - 1) swap(nrhs, B + k - 1, as<isize>(ldb), B + kp, as<isize>(ldb));
                 if (k > 1) {
                     geru(k - 1, nrhs, -one_val<T>(), A + (k - 1) * lda, 1, B + k - 1, as<isize>(ldb), B, ldb);
@@ -1218,7 +1218,7 @@ bool bunch_kaufman_solve_impl(MatrixUplo uplo, bool herm_conj, usize n, usize nr
 
         // Middle: Solve D * X = X
         for (usize k = 0; k < n;) {
-            if (ipiv[k] > 0) {
+            if (ipiv[k] >= 0) {
                 const T dk = sym_diag_val(A[k + k * lda], herm_conj);
                 if (is_zero_val(dk)) return false;
                 scal(nrhs, one_val<T>() / dk, B + k, as<isize>(ldb));
@@ -1236,8 +1236,8 @@ bool bunch_kaufman_solve_impl(MatrixUplo uplo, bool herm_conj, usize n, usize nr
 
         // Phase 2: Forward solve P^T * U^op * X = B
         for (usize k = 0; k < n;) {
-            if (ipiv[k] > 0) {
-                const usize kp = as<usize>(ipiv[k] - 1);
+            if (ipiv[k] >= 0) {
+                const usize kp = as<usize>(ipiv[k]);
                 if (k > 0) {
                     for (usize rhs = 0; rhs < nrhs; ++rhs) {
                         B[k + rhs * ldb] -= dot_contig(k, A + k * lda, B + rhs * ldb, herm_conj);
@@ -1247,7 +1247,7 @@ bool bunch_kaufman_solve_impl(MatrixUplo uplo, bool herm_conj, usize n, usize nr
                 k += 1;
             } else {
                 if (k + 1 >= n) return false;
-                const usize kp = as<usize>(-ipiv[k] - 1);
+                const usize kp = as<usize>(~ipiv[k]);
                 if (k > 0) {
                     for (usize rhs = 0; rhs < nrhs; ++rhs) {
                         B[k + rhs * ldb] -= dot_contig(k, A + k * lda, B + rhs * ldb, herm_conj);
@@ -1261,8 +1261,8 @@ bool bunch_kaufman_solve_impl(MatrixUplo uplo, bool herm_conj, usize n, usize nr
     } else {
         // Lower Phase 1: Forward solve L * P * X = B
         for (usize k = 0; k < n;) {
-            if (ipiv[k] > 0) {
-                const usize kp = as<usize>(ipiv[k] - 1);
+            if (ipiv[k] >= 0) {
+                const usize kp = as<usize>(ipiv[k]);
                 if (kp != k) swap(nrhs, B + k, as<isize>(ldb), B + kp, as<isize>(ldb));
                 if (k + 1 < n) {
                     geru(n - k - 1, nrhs, -one_val<T>(), A + k + 1 + k * lda, 1, B + k, as<isize>(ldb), B + k + 1,
@@ -1271,7 +1271,7 @@ bool bunch_kaufman_solve_impl(MatrixUplo uplo, bool herm_conj, usize n, usize nr
                 k += 1;
             } else {
                 if (k + 1 >= n) return false;
-                const usize kp = as<usize>(-ipiv[k] - 1);
+                const usize kp = as<usize>(~ipiv[k]);
                 if (kp != k + 1) swap(nrhs, B + k + 1, as<isize>(ldb), B + kp, as<isize>(ldb));
                 if (k + 2 < n) {
                     geru(n - k - 2, nrhs, -one_val<T>(), A + k + 2 + k * lda, 1, B + k, as<isize>(ldb), B + k + 2,
@@ -1285,7 +1285,7 @@ bool bunch_kaufman_solve_impl(MatrixUplo uplo, bool herm_conj, usize n, usize nr
 
         // Middle: Solve D * X = X
         for (usize k = 0; k < n;) {
-            if (ipiv[k] > 0) {
+            if (ipiv[k] >= 0) {
                 const T dk = sym_diag_val(A[k + k * lda], herm_conj);
                 if (is_zero_val(dk)) return false;
                 scal(nrhs, one_val<T>() / dk, B + k, as<isize>(ldb));
@@ -1303,8 +1303,8 @@ bool bunch_kaufman_solve_impl(MatrixUplo uplo, bool herm_conj, usize n, usize nr
 
         // Phase 2: Backward solve P^T * L^op * X = B
         for (usize k = n; k-- > 0;) {
-            if (ipiv[k] > 0) {
-                const usize kp = as<usize>(ipiv[k] - 1);
+            if (ipiv[k] >= 0) {
+                const usize kp = as<usize>(ipiv[k]);
                 if (k + 1 < n) {
                     const usize rem = n - k - 1;
                     for (usize rhs = 0; rhs < nrhs; ++rhs) {
@@ -1314,7 +1314,7 @@ bool bunch_kaufman_solve_impl(MatrixUplo uplo, bool herm_conj, usize n, usize nr
                 if (kp != k) swap(nrhs, B + k, as<isize>(ldb), B + kp, as<isize>(ldb));
             } else {
                 if (k == 0) return false;
-                const usize kp = as<usize>(-ipiv[k] - 1);
+                const usize kp = as<usize>(~ipiv[k]);
                 if (k + 1 < n) {
                     const usize rem = n - k - 1;
                     for (usize rhs = 0; rhs < nrhs; ++rhs) {
@@ -1338,7 +1338,7 @@ bool bunch_kaufman_inv_impl(MatrixUplo uplo, bool herm_conj, usize n, T* A, usiz
     if (n == 0) return true;
 
     for (usize k = 0; k < n;) {
-        if (ipiv[k] > 0) {
+        if (ipiv[k] >= 0) {
             const T dk = sym_diag_val(A[k + k * lda], herm_conj);
             if (is_zero_val(dk)) return false;
             A[k + k * lda] = one_val<T>() / dk;
@@ -1381,8 +1381,8 @@ bool bunch_kaufman_inv_impl(MatrixUplo uplo, bool herm_conj, usize n, T* A, usiz
 
     if (uplo == MatrixUplo::Upper) {
         for (usize k = 0; k < n;) {
-            if (ipiv[k] > 0) {
-                const usize kp = as<usize>(ipiv[k] - 1);
+            if (ipiv[k] >= 0) {
+                const usize kp = as<usize>(ipiv[k]);
                 if (k > 0) {
                     copy(k, A + k * lda, work.data());
                     sym_or_hem_mv(k, A, work.data(), A + k * lda);
@@ -1394,7 +1394,7 @@ bool bunch_kaufman_inv_impl(MatrixUplo uplo, bool herm_conj, usize n, T* A, usiz
                 k += 1;
             } else {
                 if (k + 1 >= n) return false;
-                const usize kp = as<usize>(-ipiv[k] - 1);
+                const usize kp = as<usize>(~ipiv[k]);
                 if (k > 0) {
                     copy(k, A + k * lda, work.data());
                     copy(k, A + (k + 1) * lda, work.data() + n);
@@ -1413,8 +1413,8 @@ bool bunch_kaufman_inv_impl(MatrixUplo uplo, bool herm_conj, usize n, T* A, usiz
         }
     } else {
         for (usize k = n; k-- > 0;) {
-            if (ipiv[k] > 0) {
-                const usize kp = as<usize>(ipiv[k] - 1);
+            if (ipiv[k] >= 0) {
+                const usize kp = as<usize>(ipiv[k]);
                 const usize rem = n - k - 1;
                 if (rem > 0) {
                     copy(rem, A + k + 1 + k * lda, work.data());
@@ -1428,7 +1428,7 @@ bool bunch_kaufman_inv_impl(MatrixUplo uplo, bool herm_conj, usize n, T* A, usiz
                 }
             } else {
                 if (k == 0) return false;
-                const usize kp = as<usize>(-ipiv[k] - 1);
+                const usize kp = as<usize>(~ipiv[k]);
                 const usize rem = n - k - 1;
                 if (rem > 0) {
                     copy(rem, A + k + 1 + (k - 1) * lda, work.data());

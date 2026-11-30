@@ -2068,10 +2068,10 @@ KEEL_LINALG_DEFINE_SCHUR_REAL(f64, c64)
     void ordschur_complex(C* U, C* T, usize n, const u8* select, Allocator* alloc) {                                   \
         ordschur_complex_impl(U, T, n, select, alloc);                                                                 \
     }                                                                                                                  \
-    void schur_eigenvectors(const C* U, const C* T, usize n, C* V, C* evals, Allocator* alloc) {                       \
+    void schur_eigenvectors_complex(const C* U, const C* T, usize n, C* V, C* evals, Allocator* alloc) {               \
         schur_eigenvectors_c_impl(U, T, n, static_cast<C*>(nullptr), V, evals, alloc);                                 \
     }                                                                                                                  \
-    void schur_eigenvectors(const C* U, const C* T, usize n, C* VL, C* VR, C* evals, Allocator* alloc) {               \
+    void schur_eigenvectors_complex(const C* U, const C* T, usize n, C* VL, C* VR, C* evals, Allocator* alloc) {       \
         schur_eigenvectors_c_impl(U, T, n, VL, VR, evals, alloc);                                                      \
     }                                                                                                                  \
     bool eig_general(const C* A, usize n, C* evals, C* VL, C* VR, Allocator* alloc) {                                  \

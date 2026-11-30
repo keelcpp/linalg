@@ -421,11 +421,11 @@ namespace keel::linalg {
 template <LinalgScalar T>
 [[nodiscard]] inline Error gemv(
     MatRef<T> a,
+    MatrixTranspose trans,
     ArrayRef<T> x,
     T alpha,
     T beta,
-    MutArrayRef<T> y,
-    MatrixTranspose trans = MatrixTranspose::NoTrans
+    MutArrayRef<T> y
 ) noexcept {
     if (a.empty()) return Error{ErrorCode::InvalidArgument};
     const usize m = a.rows();
@@ -438,23 +438,28 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
-[[nodiscard]] inline Error gemv(
-    MatRef<T> a,
-    ArrayRef<T> x,
-    MutArrayRef<T> y,
-    MatrixTranspose trans = MatrixTranspose::NoTrans
-) noexcept {
-    return gemv(a, x, T{1}, T{0}, y, trans);
+[[nodiscard]] inline Error gemv(MatRef<T> a, ArrayRef<T> x, T alpha, T beta, MutArrayRef<T> y) noexcept {
+    return gemv(a, MatrixTranspose::NoTrans, x, alpha, beta, y);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error gemv(MatRef<T> a, MatrixTranspose trans, ArrayRef<T> x, MutArrayRef<T> y) noexcept {
+    return gemv(a, trans, x, T{1}, T{0}, y);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error gemv(MatRef<T> a, ArrayRef<T> x, MutArrayRef<T> y) noexcept {
+    return gemv(a, MatrixTranspose::NoTrans, x, T{1}, T{0}, y);
 }
 
 template <LinalgScalar T>
 [[nodiscard]] inline Error symv(
     MatRef<T> a,
+    MatrixUplo uplo,
     ArrayRef<T> x,
     T alpha,
     T beta,
-    MutArrayRef<T> y,
-    MatrixUplo uplo = MatrixUplo::Lower
+    MutArrayRef<T> y
 ) noexcept {
     if (a.empty() || a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
     const usize n = a.rows();
@@ -464,13 +469,18 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error symv(MatRef<T> a, ArrayRef<T> x, T alpha, T beta, MutArrayRef<T> y) noexcept {
+    return symv(a, MatrixUplo::Lower, x, alpha, beta, y);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error hemv(
     MatRef<T> a,
+    MatrixUplo uplo,
     ArrayRef<T> x,
     T alpha,
     T beta,
-    MutArrayRef<T> y,
-    MatrixUplo uplo = MatrixUplo::Lower
+    MutArrayRef<T> y
 ) noexcept {
     if (a.empty() || a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
     const usize n = a.rows();
@@ -480,12 +490,17 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error hemv(MatRef<T> a, ArrayRef<T> x, T alpha, T beta, MutArrayRef<T> y) noexcept {
+    return hemv(a, MatrixUplo::Lower, x, alpha, beta, y);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error trmv(
     MatRef<T> a,
-    MutArrayRef<T> x,
-    MatrixUplo uplo = MatrixUplo::Upper,
-    MatrixTranspose trans = MatrixTranspose::NoTrans,
-    MatrixDiag diag = MatrixDiag::NonUnit
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    MatrixDiag diag,
+    MutArrayRef<T> x
 ) noexcept {
     if (a.empty() || a.rows() != a.cols() || x.size() != a.rows()) {
         return Error{ErrorCode::InvalidArgument};
@@ -495,18 +510,28 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error trmv(MatRef<T> a, MutArrayRef<T> x) noexcept {
+    return trmv(a, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, x);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error trsv(
     MatRef<T> a,
-    MutArrayRef<T> x,
-    MatrixUplo uplo = MatrixUplo::Upper,
-    MatrixTranspose trans = MatrixTranspose::NoTrans,
-    MatrixDiag diag = MatrixDiag::NonUnit
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    MatrixDiag diag,
+    MutArrayRef<T> x
 ) noexcept {
     if (a.empty() || a.rows() != a.cols() || x.size() != a.rows()) {
         return Error{ErrorCode::InvalidArgument};
     }
     blas::trsv(uplo, trans, diag, a.rows(), a.data(), a.rows(), x.data(), 1);
     return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error trsv(MatRef<T> a, MutArrayRef<T> x) noexcept {
+    return trsv(a, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, x);
 }
 
 template <LinalgScalar T>
@@ -540,8 +565,8 @@ template <LinalgScalar T>
 [[nodiscard]] inline Error syr(
     ArrayRef<T> x,
     T alpha,
-    MutMatRef<T> a,
-    MatrixUplo uplo = MatrixUplo::Lower
+    MatrixUplo uplo,
+    MutMatRef<T> a
 ) noexcept {
     if (a.empty() || a.rows() != a.cols() || x.size() != a.rows()) {
         return Error{ErrorCode::InvalidArgument};
@@ -551,17 +576,27 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error syr(ArrayRef<T> x, T alpha, MutMatRef<T> a) noexcept {
+    return syr(x, alpha, MatrixUplo::Lower, a);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error her(
     ArrayRef<T> x,
     RealOf<T> alpha,
-    MutMatRef<T> a,
-    MatrixUplo uplo = MatrixUplo::Lower
+    MatrixUplo uplo,
+    MutMatRef<T> a
 ) noexcept {
     if (a.empty() || a.rows() != a.cols() || x.size() != a.rows()) {
         return Error{ErrorCode::InvalidArgument};
     }
     blas::her(uplo, a.rows(), alpha, x.data(), 1, a.data(), a.rows());
     return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error her(ArrayRef<T> x, RealOf<T> alpha, MutMatRef<T> a) noexcept {
+    return her(x, alpha, MatrixUplo::Lower, a);
 }
 
 } // namespace keel::linalg

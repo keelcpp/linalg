@@ -99,7 +99,7 @@ namespace keel::linalg {
 // ============================================================================
 
 template <LinalgScalar T>
-[[nodiscard]] inline RealOf<T> matrix_norm(
+[[nodiscard]] inline Result<RealOf<T>> matrix_norm(
     MatRef<T> a,
     MatrixNorm norm = MatrixNorm::Frobenius,
     Allocator* alloc = nullptr
@@ -150,12 +150,17 @@ template <LinalgScalar T>
     ArrayRef<i32> piv,
     usize k1,
     usize k2,
-    MutMatRef<T> a,
-    isize incx = 1
+    isize incx,
+    MutMatRef<T> a
 ) noexcept {
     if (a.empty() || k2 > a.rows() || piv.size() < k2) return Error{ErrorCode::InvalidArgument};
     blas::row_permute(a.cols(), a.data(), a.rows(), k1, k2, piv.data(), incx);
     return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error row_permute(ArrayRef<i32> piv, usize k1, usize k2, MutMatRef<T> a) noexcept {
+    return row_permute(piv, k1, k2, isize{1}, a);
 }
 
 template <LinalgScalar T>
@@ -184,8 +189,8 @@ template <LinalgScalar T>
 [[nodiscard]] inline Error lu_solve(
     MatRef<T> lu,
     ArrayRef<i32> piv,
-    MutMatRef<T> b,
-    MatrixTranspose trans = MatrixTranspose::NoTrans
+    MatrixTranspose trans,
+    MutMatRef<T> b
 ) noexcept {
     if (lu.rows() != lu.cols()) return Error{ErrorCode::InvalidArgument};
     const usize n = lu.rows();
@@ -198,11 +203,16 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error lu_solve(MatRef<T> lu, ArrayRef<i32> piv, MutMatRef<T> b) noexcept {
+    return lu_solve(lu, piv, MatrixTranspose::NoTrans, b);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error lu_solve(
     MatRef<T> lu,
     ArrayRef<i32> piv,
-    MutArrayRef<T> b,
-    MatrixTranspose trans = MatrixTranspose::NoTrans
+    MatrixTranspose trans,
+    MutArrayRef<T> b
 ) noexcept {
     if (lu.rows() != lu.cols()) return Error{ErrorCode::InvalidArgument};
     const usize n = lu.rows();
@@ -212,6 +222,11 @@ template <LinalgScalar T>
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error lu_solve(MatRef<T> lu, ArrayRef<i32> piv, MutArrayRef<T> b) noexcept {
+    return lu_solve(lu, piv, MatrixTranspose::NoTrans, b);
 }
 
 template <LinalgScalar T>
@@ -329,16 +344,18 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
-[[nodiscard]] inline Error cholesky_factor(
-    MutMatRef<T> a,
-    MatrixUplo uplo = MatrixUplo::Lower
-) noexcept {
+[[nodiscard]] inline Error cholesky_factor(MatrixUplo uplo, MutMatRef<T> a) noexcept {
     if (a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
     if (a.empty()) return Error::ok();
     if (blas::cholesky_factor(uplo, a.rows(), a.data(), a.rows()) != 0) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error cholesky_factor(MutMatRef<T> a) noexcept {
+    return cholesky_factor(MatrixUplo::Lower, a);
 }
 
 template <LinalgScalar T>
@@ -354,11 +371,7 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
-[[nodiscard]] inline Error cholesky_solve(
-    MatRef<T> factor,
-    MutMatRef<T> b,
-    MatrixUplo uplo = MatrixUplo::Lower
-) noexcept {
+[[nodiscard]] inline Error cholesky_solve(MatRef<T> factor, MatrixUplo uplo, MutMatRef<T> b) noexcept {
     if (factor.rows() != factor.cols()) return Error{ErrorCode::InvalidArgument};
     const usize n = factor.rows();
     if (n == 0 || b.cols() == 0) return Error::ok();
@@ -370,11 +383,12 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
-[[nodiscard]] inline Error cholesky_solve(
-    MatRef<T> factor,
-    MutArrayRef<T> b,
-    MatrixUplo uplo = MatrixUplo::Lower
-) noexcept {
+[[nodiscard]] inline Error cholesky_solve(MatRef<T> factor, MutMatRef<T> b) noexcept {
+    return cholesky_solve(factor, MatrixUplo::Lower, b);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error cholesky_solve(MatRef<T> factor, MatrixUplo uplo, MutArrayRef<T> b) noexcept {
     if (factor.rows() != factor.cols()) return Error{ErrorCode::InvalidArgument};
     const usize n = factor.rows();
     if (n == 0) return Error::ok();
@@ -386,16 +400,23 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
-[[nodiscard]] inline Error cholesky_inv(
-    MutMatRef<T> factor,
-    MatrixUplo uplo = MatrixUplo::Lower
-) noexcept {
+[[nodiscard]] inline Error cholesky_solve(MatRef<T> factor, MutArrayRef<T> b) noexcept {
+    return cholesky_solve(factor, MatrixUplo::Lower, b);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error cholesky_inv(MatrixUplo uplo, MutMatRef<T> factor) noexcept {
     if (factor.rows() != factor.cols()) return Error{ErrorCode::InvalidArgument};
     if (factor.empty()) return Error::ok();
     if (!blas::cholesky_inv(uplo, factor.rows(), factor.data(), factor.rows())) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error cholesky_inv(MutMatRef<T> factor) noexcept {
+    return cholesky_inv(MatrixUplo::Lower, factor);
 }
 
 template <LinalgScalar T>
@@ -416,10 +437,10 @@ template <LinalgScalar T>
 /// Pivoted Cholesky factorization `P^T * A * P = U^H * U` or `L * L^H`; returns numerical rank.
 template <LinalgScalar T>
 [[nodiscard]] inline Result<usize> cholesky_pivoted(
+    MatrixUplo uplo,
+    RealOf<T> tol,
     MutMatRef<T> a,
     MutArrayRef<i32> piv,
-    MatrixUplo uplo = MatrixUplo::Upper,
-    RealOf<T> tol = as<RealOf<T>>(-1),
     Allocator* alloc = nullptr
 ) {
     if (a.rows() != a.cols() || piv.size() < a.rows()) return Error{ErrorCode::InvalidArgument};
@@ -427,6 +448,15 @@ template <LinalgScalar T>
     usize rank = 0;
     (void)blas::cholesky_pivoted(uplo, a.rows(), a.data(), a.rows(), piv.data(), &rank, tol, alloc);
     return rank;
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Result<usize> cholesky_pivoted(
+    MutMatRef<T> a,
+    MutArrayRef<i32> piv,
+    Allocator* alloc = nullptr
+) {
+    return cholesky_pivoted(MatrixUplo::Upper, as<RealOf<T>>(-1), a, piv, alloc);
 }
 
 template <LinalgScalar T>
@@ -447,11 +477,13 @@ template <LinalgScalar T>
     return Error::ok();
 }
 
+/// Bunch-Kaufman factorization with 0-based `ipiv` (`ipiv[k] >= 0` for 1x1 pivot `kp = ipiv[k]`,
+/// `ipiv[k] < 0` for 2x2 pivot `kp = ~ipiv[k]`).
 template <LinalgScalar T>
 [[nodiscard]] inline Error ldl_bunch_kaufman(
+    MatrixUplo uplo,
     MutMatRef<T> a,
     MutArrayRef<i32> ipiv,
-    MatrixUplo uplo = MatrixUplo::Lower,
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
@@ -464,11 +496,20 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error ldl_bunch_kaufman(
+    MutMatRef<T> a,
+    MutArrayRef<i32> ipiv,
+    Allocator* alloc = nullptr
+) {
+    return ldl_bunch_kaufman(MatrixUplo::Lower, a, ipiv, alloc);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error ldl_bunch_kaufman_solve(
     MatRef<T> a,
     ArrayRef<i32> ipiv,
-    MutMatRef<T> b,
-    MatrixUplo uplo = MatrixUplo::Lower
+    MatrixUplo uplo,
+    MutMatRef<T> b
 ) noexcept {
     const usize n = a.rows();
     if (a.cols() != n || ipiv.size() < n || b.rows() != n) return Error{ErrorCode::InvalidArgument};
@@ -480,10 +521,15 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error ldl_bunch_kaufman_solve(MatRef<T> a, ArrayRef<i32> ipiv, MutMatRef<T> b) noexcept {
+    return ldl_bunch_kaufman_solve(a, ipiv, MatrixUplo::Lower, b);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error ldl_bunch_kaufman_inv(
     ArrayRef<i32> ipiv,
+    MatrixUplo uplo,
     MutMatRef<T> a,
-    MatrixUplo uplo = MatrixUplo::Lower,
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
@@ -496,10 +542,15 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error ldl_bunch_kaufman_inv(ArrayRef<i32> ipiv, MutMatRef<T> a, Allocator* alloc = nullptr) {
+    return ldl_bunch_kaufman_inv(ipiv, MatrixUplo::Lower, a, alloc);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error sym_bunch_kaufman(
+    MatrixUplo uplo,
     MutMatRef<T> a,
     MutArrayRef<i32> ipiv,
-    MatrixUplo uplo = MatrixUplo::Lower,
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
@@ -512,11 +563,20 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error sym_bunch_kaufman(
+    MutMatRef<T> a,
+    MutArrayRef<i32> ipiv,
+    Allocator* alloc = nullptr
+) {
+    return sym_bunch_kaufman(MatrixUplo::Lower, a, ipiv, alloc);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error sym_bunch_kaufman_solve(
     MatRef<T> a,
     ArrayRef<i32> ipiv,
-    MutMatRef<T> b,
-    MatrixUplo uplo = MatrixUplo::Lower
+    MatrixUplo uplo,
+    MutMatRef<T> b
 ) noexcept {
     const usize n = a.rows();
     if (a.cols() != n || ipiv.size() < n || b.rows() != n) return Error{ErrorCode::InvalidArgument};
@@ -528,10 +588,15 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error sym_bunch_kaufman_solve(MatRef<T> a, ArrayRef<i32> ipiv, MutMatRef<T> b) noexcept {
+    return sym_bunch_kaufman_solve(a, ipiv, MatrixUplo::Lower, b);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error sym_bunch_kaufman_inv(
     ArrayRef<i32> ipiv,
+    MatrixUplo uplo,
     MutMatRef<T> a,
-    MatrixUplo uplo = MatrixUplo::Lower,
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
@@ -544,12 +609,17 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error sym_bunch_kaufman_inv(ArrayRef<i32> ipiv, MutMatRef<T> a, Allocator* alloc = nullptr) {
+    return sym_bunch_kaufman_inv(ipiv, MatrixUplo::Lower, a, alloc);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error tri_solve(
     MatRef<T> a,
-    MutMatRef<T> b,
-    MatrixUplo uplo = MatrixUplo::Upper,
-    MatrixTranspose trans = MatrixTranspose::NoTrans,
-    MatrixDiag diag = MatrixDiag::NonUnit
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    MatrixDiag diag,
+    MutMatRef<T> b
 ) noexcept {
     const usize n = a.rows();
     if (a.cols() != n || b.rows() != n) return Error{ErrorCode::InvalidArgument};
@@ -561,17 +631,23 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
-[[nodiscard]] inline Error tri_inv(
-    MutMatRef<T> a,
-    MatrixUplo uplo = MatrixUplo::Upper,
-    MatrixDiag diag = MatrixDiag::NonUnit
-) noexcept {
+[[nodiscard]] inline Error tri_solve(MatRef<T> a, MutMatRef<T> b) noexcept {
+    return tri_solve(a, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, b);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error tri_inv(MatrixUplo uplo, MatrixDiag diag, MutMatRef<T> a) noexcept {
     if (a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
     if (a.empty()) return Error::ok();
     if (!blas::tri_inv(uplo, diag, a.rows(), a.data(), a.rows())) {
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error tri_inv(MutMatRef<T> a) noexcept {
+    return tri_inv(MatrixUplo::Upper, MatrixDiag::NonUnit, a);
 }
 
 template <LinalgScalar T>
@@ -682,8 +758,8 @@ template <LinalgScalar T>
     usize kl,
     usize ku,
     ArrayRef<i32> piv,
-    MutMatRef<T> b,
-    MatrixTranspose trans = MatrixTranspose::NoTrans
+    MatrixTranspose trans,
+    MutMatRef<T> b
 ) noexcept {
     const usize n = ab.cols();
     if (n == 0 || b.cols() == 0) return Error::ok();
@@ -697,10 +773,21 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error band_lu_solve(
+    MatRef<T> ab,
+    usize kl,
+    usize ku,
+    ArrayRef<i32> piv,
+    MutMatRef<T> b
+) noexcept {
+    return band_lu_solve(ab, kl, ku, piv, MatrixTranspose::NoTrans, b);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error band_cholesky_factor(
     usize kd,
-    MutMatRef<T> ab,
-    MatrixUplo uplo = MatrixUplo::Upper
+    MatrixUplo uplo,
+    MutMatRef<T> ab
 ) noexcept {
     const usize n = ab.cols();
     if (n == 0) return Error::ok();
@@ -712,11 +799,16 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error band_cholesky_factor(usize kd, MutMatRef<T> ab) noexcept {
+    return band_cholesky_factor(kd, MatrixUplo::Upper, ab);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error band_cholesky_solve(
     MatRef<T> ab,
     usize kd,
-    MutMatRef<T> b,
-    MatrixUplo uplo = MatrixUplo::Upper
+    MatrixUplo uplo,
+    MutMatRef<T> b
 ) noexcept {
     const usize n = ab.cols();
     if (n == 0 || b.cols() == 0) return Error::ok();
@@ -725,6 +817,11 @@ template <LinalgScalar T>
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error band_cholesky_solve(MatRef<T> ab, usize kd, MutMatRef<T> b) noexcept {
+    return band_cholesky_solve(ab, kd, MatrixUplo::Upper, b);
 }
 
 } // namespace keel::linalg

@@ -206,12 +206,12 @@ namespace keel::linalg {
 template <LinalgScalar T>
 [[nodiscard]] inline Error gemm(
     MatRef<T> a,
+    MatrixTranspose trans_a,
     MatRef<T> b,
+    MatrixTranspose trans_b,
     T alpha,
     T beta,
-    MutMatRef<T> c,
-    MatrixTranspose trans_a = MatrixTranspose::NoTrans,
-    MatrixTranspose trans_b = MatrixTranspose::NoTrans
+    MutMatRef<T> c
 ) noexcept {
     if (a.empty() || b.empty() || c.empty()) return Error{ErrorCode::InvalidArgument};
     const usize m = (trans_a == MatrixTranspose::NoTrans) ? a.rows() : a.cols();
@@ -223,27 +223,38 @@ template <LinalgScalar T>
     return Error::ok();
 }
 
+template <LinalgScalar T>
+[[nodiscard]] inline Error gemm(MatRef<T> a, MatRef<T> b, T alpha, T beta, MutMatRef<T> c) noexcept {
+    return gemm(a, MatrixTranspose::NoTrans, b, MatrixTranspose::NoTrans, alpha, beta, c);
+}
+
 /// Matrix-matrix product `C = op(A) * op(B)`.
 template <LinalgScalar T>
 [[nodiscard]] inline Error matmul(
     MatRef<T> a,
+    MatrixTranspose trans_a,
     MatRef<T> b,
-    MutMatRef<T> c,
-    MatrixTranspose trans_a = MatrixTranspose::NoTrans,
-    MatrixTranspose trans_b = MatrixTranspose::NoTrans
+    MatrixTranspose trans_b,
+    MutMatRef<T> c
 ) noexcept {
-    return gemm(a, b, T{1}, T{0}, c, trans_a, trans_b);
+    return gemm(a, trans_a, b, trans_b, T{1}, T{0}, c);
+}
+
+/// Matrix-matrix product `C = A * B`.
+template <LinalgScalar T>
+[[nodiscard]] inline Error matmul(MatRef<T> a, MatRef<T> b, MutMatRef<T> c) noexcept {
+    return gemm(a, MatrixTranspose::NoTrans, b, MatrixTranspose::NoTrans, T{1}, T{0}, c);
 }
 
 template <LinalgScalar T>
 [[nodiscard]] inline Error trsm(
     MatRef<T> a,
+    MatrixSide side,
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    MatrixDiag diag,
     T alpha,
-    MutMatRef<T> b,
-    MatrixSide side = MatrixSide::Left,
-    MatrixUplo uplo = MatrixUplo::Upper,
-    MatrixTranspose trans = MatrixTranspose::NoTrans,
-    MatrixDiag diag = MatrixDiag::NonUnit
+    MutMatRef<T> b
 ) noexcept {
     if (a.empty() || b.empty() || a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
     const usize expected = (side == MatrixSide::Left) ? b.rows() : b.cols();
@@ -253,14 +264,19 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error trsm(MatRef<T> a, T alpha, MutMatRef<T> b) noexcept {
+    return trsm(a, MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, alpha, b);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error trmm(
     MatRef<T> a,
+    MatrixSide side,
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    MatrixDiag diag,
     T alpha,
-    MutMatRef<T> b,
-    MatrixSide side = MatrixSide::Left,
-    MatrixUplo uplo = MatrixUplo::Upper,
-    MatrixTranspose trans = MatrixTranspose::NoTrans,
-    MatrixDiag diag = MatrixDiag::NonUnit
+    MutMatRef<T> b
 ) noexcept {
     if (a.empty() || b.empty() || a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
     const usize expected = (side == MatrixSide::Left) ? b.rows() : b.cols();
@@ -270,13 +286,18 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error trmm(MatRef<T> a, T alpha, MutMatRef<T> b) noexcept {
+    return trmm(a, MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, alpha, b);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error syrk(
     MatRef<T> a,
+    MatrixUplo uplo,
+    MatrixTranspose trans,
     T alpha,
     T beta,
-    MutMatRef<T> c,
-    MatrixUplo uplo = MatrixUplo::Upper,
-    MatrixTranspose trans = MatrixTranspose::NoTrans
+    MutMatRef<T> c
 ) noexcept {
     if (a.empty() || c.empty() || c.rows() != c.cols()) return Error{ErrorCode::InvalidArgument};
     const usize n = (trans == MatrixTranspose::NoTrans) ? a.rows() : a.cols();
@@ -287,13 +308,18 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error syrk(MatRef<T> a, T alpha, T beta, MutMatRef<T> c) noexcept {
+    return syrk(a, MatrixUplo::Upper, MatrixTranspose::NoTrans, alpha, beta, c);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error herk(
     MatRef<T> a,
+    MatrixUplo uplo,
+    MatrixTranspose trans,
     RealOf<T> alpha,
     RealOf<T> beta,
-    MutMatRef<T> c,
-    MatrixUplo uplo = MatrixUplo::Upper,
-    MatrixTranspose trans = MatrixTranspose::NoTrans
+    MutMatRef<T> c
 ) noexcept {
     if (a.empty() || c.empty() || c.rows() != c.cols()) return Error{ErrorCode::InvalidArgument};
     const usize n = (trans == MatrixTranspose::NoTrans) ? a.rows() : a.cols();
@@ -304,14 +330,19 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error herk(MatRef<T> a, RealOf<T> alpha, RealOf<T> beta, MutMatRef<T> c) noexcept {
+    return herk(a, MatrixUplo::Upper, MatrixTranspose::NoTrans, alpha, beta, c);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error symm(
     MatRef<T> a,
     MatRef<T> b,
+    MatrixSide side,
+    MatrixUplo uplo,
     T alpha,
     T beta,
-    MutMatRef<T> c,
-    MatrixSide side = MatrixSide::Left,
-    MatrixUplo uplo = MatrixUplo::Lower
+    MutMatRef<T> c
 ) noexcept {
     if (a.empty() || b.empty() || c.empty() || a.rows() != a.cols()) {
         return Error{ErrorCode::InvalidArgument};
@@ -327,14 +358,19 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error symm(MatRef<T> a, MatRef<T> b, T alpha, T beta, MutMatRef<T> c) noexcept {
+    return symm(a, b, MatrixSide::Left, MatrixUplo::Lower, alpha, beta, c);
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Error hemm(
     MatRef<T> a,
     MatRef<T> b,
+    MatrixSide side,
+    MatrixUplo uplo,
     T alpha,
     T beta,
-    MutMatRef<T> c,
-    MatrixSide side = MatrixSide::Left,
-    MatrixUplo uplo = MatrixUplo::Lower
+    MutMatRef<T> c
 ) noexcept {
     if (a.empty() || b.empty() || c.empty() || a.rows() != a.cols()) {
         return Error{ErrorCode::InvalidArgument};
@@ -347,6 +383,11 @@ template <LinalgScalar T>
     }
     blas::hemm(side, uplo, m, n, alpha, a.data(), a.rows(), b.data(), b.rows(), beta, c.data(), c.rows());
     return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hemm(MatRef<T> a, MatRef<T> b, T alpha, T beta, MutMatRef<T> c) noexcept {
+    return hemm(a, b, MatrixSide::Left, MatrixUplo::Lower, alpha, beta, c);
 }
 
 } // namespace keel::linalg
