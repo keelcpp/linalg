@@ -2281,86 +2281,279 @@ HWY_EXPORT(Zlaqr5SlabC64Kernel);
 
 namespace blas {
 
-void swap(usize n, f32* x, f32* y) noexcept { HWY_DYNAMIC_DISPATCH(SwapF32Kernel)(n, x, y); }
-void swap(usize n, f64* x, f64* y) noexcept { HWY_DYNAMIC_DISPATCH(SwapF64Kernel)(n, x, y); }
-void swap(usize n, c32* x, c32* y) noexcept { HWY_DYNAMIC_DISPATCH(SwapC32Kernel)(n, x, y); }
-void swap(usize n, c64* x, c64* y) noexcept { HWY_DYNAMIC_DISPATCH(SwapC64Kernel)(n, x, y); }
-
-void copy(usize n, const f32* x, f32* y) noexcept { blas1_scalar::copy_unit(n, x, y); }
-void copy(usize n, const f64* x, f64* y) noexcept { blas1_scalar::copy_unit(n, x, y); }
-void copy(usize n, const c32* x, c32* y) noexcept { blas1_scalar::copy_unit(n, x, y); }
-void copy(usize n, const c64* x, c64* y) noexcept { blas1_scalar::copy_unit(n, x, y); }
-
-void scal(usize n, f32 alpha, f32* x) noexcept { HWY_DYNAMIC_DISPATCH(ScalF32Kernel)(n, alpha, x); }
-void scal(usize n, f64 alpha, f64* x) noexcept { HWY_DYNAMIC_DISPATCH(ScalF64Kernel)(n, alpha, x); }
-void scal(usize n, c32 alpha, c32* x) noexcept { HWY_DYNAMIC_DISPATCH(ScalC32Kernel)(n, alpha, x); }
-void scal(usize n, c64 alpha, c64* x) noexcept { HWY_DYNAMIC_DISPATCH(ScalC64Kernel)(n, alpha, x); }
-void scal(usize n, f32 alpha, c32* x) noexcept { HWY_DYNAMIC_DISPATCH(ScalC32RealKernel)(n, alpha, x); }
-void scal(usize n, f64 alpha, c64* x) noexcept { HWY_DYNAMIC_DISPATCH(ScalC64RealKernel)(n, alpha, x); }
-
-void axpy(usize n, f32 alpha, const f32* x, f32* y) noexcept { HWY_DYNAMIC_DISPATCH(AxpyF32Kernel)(n, alpha, x, y); }
-void axpy(usize n, f64 alpha, const f64* x, f64* y) noexcept { HWY_DYNAMIC_DISPATCH(AxpyF64Kernel)(n, alpha, x, y); }
-void axpy(usize n, c32 alpha, const c32* x, c32* y) noexcept { HWY_DYNAMIC_DISPATCH(AxpyC32Kernel)(n, alpha, x, y); }
-void axpy(usize n, c64 alpha, const c64* x, c64* y) noexcept { HWY_DYNAMIC_DISPATCH(AxpyC64Kernel)(n, alpha, x, y); }
-
-void axpyc(usize n, c32 alpha, const c32* x, c32* y) noexcept { HWY_DYNAMIC_DISPATCH(AxpycC32Kernel)(n, alpha, x, y); }
-void axpyc(usize n, c64 alpha, const c64* x, c64* y) noexcept { HWY_DYNAMIC_DISPATCH(AxpycC64Kernel)(n, alpha, x, y); }
-
-void axpby(usize n, f32 alpha, const f32* x, f32 beta, f32* y) noexcept {
-    HWY_DYNAMIC_DISPATCH(AxpbyF32Kernel)(n, alpha, x, beta, y);
-}
-void axpby(usize n, f64 alpha, const f64* x, f64 beta, f64* y) noexcept {
-    HWY_DYNAMIC_DISPATCH(AxpbyF64Kernel)(n, alpha, x, beta, y);
-}
-void axpby(usize n, c32 alpha, const c32* x, c32 beta, c32* y) noexcept {
-    HWY_DYNAMIC_DISPATCH(AxpbyC32Kernel)(n, alpha, x, beta, y);
-}
-void axpby(usize n, c64 alpha, const c64* x, c64 beta, c64* y) noexcept {
-    HWY_DYNAMIC_DISPATCH(AxpbyC64Kernel)(n, alpha, x, beta, y);
+template <LinalgScalar T>
+void swap(usize n, T* x, T* y) noexcept {
+    if constexpr (IsSame<T, f32>) {
+        HWY_DYNAMIC_DISPATCH(SwapF32Kernel)(n, x, y);
+    } else if constexpr (IsSame<T, f64>) {
+        HWY_DYNAMIC_DISPATCH(SwapF64Kernel)(n, x, y);
+    } else if constexpr (IsSame<T, c32>) {
+        HWY_DYNAMIC_DISPATCH(SwapC32Kernel)(n, x, y);
+    } else {
+        HWY_DYNAMIC_DISPATCH(SwapC64Kernel)(n, x, y);
+    }
 }
 
-f32 dot(usize n, const f32* x, const f32* y) noexcept { return HWY_DYNAMIC_DISPATCH(DotF32Kernel)(n, x, y); }
-f64 dot(usize n, const f64* x, const f64* y) noexcept { return HWY_DYNAMIC_DISPATCH(DotF64Kernel)(n, x, y); }
+template <LinalgScalar T>
+void copy(usize n, const T* x, T* y) noexcept {
+    blas1_scalar::copy_unit(n, x, y);
+}
+
+template <LinalgScalar T>
+void scal(usize n, T alpha, T* x) noexcept {
+    if constexpr (IsSame<T, f32>) {
+        HWY_DYNAMIC_DISPATCH(ScalF32Kernel)(n, alpha, x);
+    } else if constexpr (IsSame<T, f64>) {
+        HWY_DYNAMIC_DISPATCH(ScalF64Kernel)(n, alpha, x);
+    } else if constexpr (IsSame<T, c32>) {
+        HWY_DYNAMIC_DISPATCH(ScalC32Kernel)(n, alpha, x);
+    } else {
+        HWY_DYNAMIC_DISPATCH(ScalC64Kernel)(n, alpha, x);
+    }
+}
+
+template <ComplexScalar C>
+void scal(usize n, RealOf<C> alpha, C* x) noexcept {
+    if constexpr (IsSame<C, c32>) {
+        HWY_DYNAMIC_DISPATCH(ScalC32RealKernel)(n, alpha, x);
+    } else {
+        HWY_DYNAMIC_DISPATCH(ScalC64RealKernel)(n, alpha, x);
+    }
+}
+
+template <LinalgScalar T>
+void axpy(usize n, ScalarOf<T> alpha, const T* x, T* y) noexcept {
+    if constexpr (IsSame<T, f32>) {
+        HWY_DYNAMIC_DISPATCH(AxpyF32Kernel)(n, alpha, x, y);
+    } else if constexpr (IsSame<T, f64>) {
+        HWY_DYNAMIC_DISPATCH(AxpyF64Kernel)(n, alpha, x, y);
+    } else if constexpr (IsSame<T, c32>) {
+        HWY_DYNAMIC_DISPATCH(AxpyC32Kernel)(n, alpha, x, y);
+    } else {
+        HWY_DYNAMIC_DISPATCH(AxpyC64Kernel)(n, alpha, x, y);
+    }
+}
+
+template <ComplexScalar C>
+void axpyc(usize n, ScalarOf<C> alpha, const C* x, C* y) noexcept {
+    if constexpr (IsSame<C, c32>) {
+        HWY_DYNAMIC_DISPATCH(AxpycC32Kernel)(n, alpha, x, y);
+    } else {
+        HWY_DYNAMIC_DISPATCH(AxpycC64Kernel)(n, alpha, x, y);
+    }
+}
+
+template <LinalgScalar T>
+void axpby(usize n, ScalarOf<T> alpha, const T* x, ScalarOf<T> beta, T* y) noexcept {
+    if constexpr (IsSame<T, f32>) {
+        HWY_DYNAMIC_DISPATCH(AxpbyF32Kernel)(n, alpha, x, beta, y);
+    } else if constexpr (IsSame<T, f64>) {
+        HWY_DYNAMIC_DISPATCH(AxpbyF64Kernel)(n, alpha, x, beta, y);
+    } else if constexpr (IsSame<T, c32>) {
+        HWY_DYNAMIC_DISPATCH(AxpbyC32Kernel)(n, alpha, x, beta, y);
+    } else {
+        HWY_DYNAMIC_DISPATCH(AxpbyC64Kernel)(n, alpha, x, beta, y);
+    }
+}
+
+template <RealScalar R>
+R dot(usize n, const R* x, const R* y) noexcept {
+    if constexpr (IsSame<R, f32>) {
+        return HWY_DYNAMIC_DISPATCH(DotF32Kernel)(n, x, y);
+    } else {
+        return HWY_DYNAMIC_DISPATCH(DotF64Kernel)(n, x, y);
+    }
+}
+
 f64 dsdot(usize n, const f32* x, const f32* y) noexcept { return HWY_DYNAMIC_DISPATCH(DsdotKernel)(n, x, y); }
-c32 dotc(usize n, const c32* x, const c32* y) noexcept { return HWY_DYNAMIC_DISPATCH(DotcC32Kernel)(n, x, y); }
-c64 dotc(usize n, const c64* x, const c64* y) noexcept { return HWY_DYNAMIC_DISPATCH(DotcC64Kernel)(n, x, y); }
-c32 dotu(usize n, const c32* x, const c32* y) noexcept { return HWY_DYNAMIC_DISPATCH(DotuC32Kernel)(n, x, y); }
-c64 dotu(usize n, const c64* x, const c64* y) noexcept { return HWY_DYNAMIC_DISPATCH(DotuC64Kernel)(n, x, y); }
 
-f32 nrm2(usize n, const f32* x) noexcept { return HWY_DYNAMIC_DISPATCH(Nrm2F32Kernel)(n, x); }
-f64 nrm2(usize n, const f64* x) noexcept { return HWY_DYNAMIC_DISPATCH(Nrm2F64Kernel)(n, x); }
-f32 nrm2(usize n, const c32* x) noexcept { return HWY_DYNAMIC_DISPATCH(Nrm2C32Kernel)(n, x); }
-f64 nrm2(usize n, const c64* x) noexcept { return HWY_DYNAMIC_DISPATCH(Nrm2C64Kernel)(n, x); }
+template <ComplexScalar C>
+C dotc(usize n, const C* x, const C* y) noexcept {
+    if constexpr (IsSame<C, c32>) {
+        return HWY_DYNAMIC_DISPATCH(DotcC32Kernel)(n, x, y);
+    } else {
+        return HWY_DYNAMIC_DISPATCH(DotcC64Kernel)(n, x, y);
+    }
+}
 
-f32 asum(usize n, const f32* x) noexcept { return HWY_DYNAMIC_DISPATCH(AsumF32Kernel)(n, x); }
-f64 asum(usize n, const f64* x) noexcept { return HWY_DYNAMIC_DISPATCH(AsumF64Kernel)(n, x); }
-f32 asum(usize n, const c32* x) noexcept { return HWY_DYNAMIC_DISPATCH(AsumC32Kernel)(n, x); }
-f64 asum(usize n, const c64* x) noexcept { return HWY_DYNAMIC_DISPATCH(AsumC64Kernel)(n, x); }
+template <ComplexScalar C>
+C dotu(usize n, const C* x, const C* y) noexcept {
+    if constexpr (IsSame<C, c32>) {
+        return HWY_DYNAMIC_DISPATCH(DotuC32Kernel)(n, x, y);
+    } else {
+        return HWY_DYNAMIC_DISPATCH(DotuC64Kernel)(n, x, y);
+    }
+}
 
-f32 sum(usize n, const f32* x) noexcept { return HWY_DYNAMIC_DISPATCH(SumF32Kernel)(n, x); }
-f64 sum(usize n, const f64* x) noexcept { return HWY_DYNAMIC_DISPATCH(SumF64Kernel)(n, x); }
-f32 sum(usize n, const c32* x) noexcept { return HWY_DYNAMIC_DISPATCH(SumC32Kernel)(n, x); }
-f64 sum(usize n, const c64* x) noexcept { return HWY_DYNAMIC_DISPATCH(SumC64Kernel)(n, x); }
+template <LinalgScalar T>
+RealOf<T> nrm2(usize n, const T* x) noexcept {
+    if constexpr (IsSame<T, f32>) {
+        return HWY_DYNAMIC_DISPATCH(Nrm2F32Kernel)(n, x);
+    } else if constexpr (IsSame<T, f64>) {
+        return HWY_DYNAMIC_DISPATCH(Nrm2F64Kernel)(n, x);
+    } else if constexpr (IsSame<T, c32>) {
+        return HWY_DYNAMIC_DISPATCH(Nrm2C32Kernel)(n, x);
+    } else {
+        return HWY_DYNAMIC_DISPATCH(Nrm2C64Kernel)(n, x);
+    }
+}
 
-usize iamax(usize n, const f32* x) noexcept { return HWY_DYNAMIC_DISPATCH(IamaxF32Kernel)(n, x); }
-usize iamax(usize n, const f64* x) noexcept { return HWY_DYNAMIC_DISPATCH(IamaxF64Kernel)(n, x); }
-usize iamax(usize n, const c32* x) noexcept { return HWY_DYNAMIC_DISPATCH(IamaxC32Kernel)(n, x); }
-usize iamax(usize n, const c64* x) noexcept { return HWY_DYNAMIC_DISPATCH(IamaxC64Kernel)(n, x); }
+template <LinalgScalar T>
+RealOf<T> asum(usize n, const T* x) noexcept {
+    if constexpr (IsSame<T, f32>) {
+        return HWY_DYNAMIC_DISPATCH(AsumF32Kernel)(n, x);
+    } else if constexpr (IsSame<T, f64>) {
+        return HWY_DYNAMIC_DISPATCH(AsumF64Kernel)(n, x);
+    } else if constexpr (IsSame<T, c32>) {
+        return HWY_DYNAMIC_DISPATCH(AsumC32Kernel)(n, x);
+    } else {
+        return HWY_DYNAMIC_DISPATCH(AsumC64Kernel)(n, x);
+    }
+}
 
-usize iamin(usize n, const f32* x) noexcept { return HWY_DYNAMIC_DISPATCH(IaminF32Kernel)(n, x); }
-usize iamin(usize n, const f64* x) noexcept { return HWY_DYNAMIC_DISPATCH(IaminF64Kernel)(n, x); }
-usize iamin(usize n, const c32* x) noexcept { return HWY_DYNAMIC_DISPATCH(IaminC32Kernel)(n, x); }
-usize iamin(usize n, const c64* x) noexcept { return HWY_DYNAMIC_DISPATCH(IaminC64Kernel)(n, x); }
+template <LinalgScalar T>
+RealOf<T> sum(usize n, const T* x) noexcept {
+    if constexpr (IsSame<T, f32>) {
+        return HWY_DYNAMIC_DISPATCH(SumF32Kernel)(n, x);
+    } else if constexpr (IsSame<T, f64>) {
+        return HWY_DYNAMIC_DISPATCH(SumF64Kernel)(n, x);
+    } else if constexpr (IsSame<T, c32>) {
+        return HWY_DYNAMIC_DISPATCH(SumC32Kernel)(n, x);
+    } else {
+        return HWY_DYNAMIC_DISPATCH(SumC64Kernel)(n, x);
+    }
+}
 
-void rot(usize n, f32* x, f32* y, f32 c, f32 s) noexcept { HWY_DYNAMIC_DISPATCH(RotF32Kernel)(n, x, y, c, s); }
-void rot(usize n, f64* x, f64* y, f64 c, f64 s) noexcept { HWY_DYNAMIC_DISPATCH(RotF64Kernel)(n, x, y, c, s); }
-void rot(usize n, c32* x, c32* y, f32 c, f32 s) noexcept { HWY_DYNAMIC_DISPATCH(RotCsKernel)(n, x, y, c, s); }
-void rot(usize n, c64* x, c64* y, f64 c, f64 s) noexcept { HWY_DYNAMIC_DISPATCH(RotZdKernel)(n, x, y, c, s); }
-void rot(usize n, c32* x, c32* y, f32 c, c32 s) noexcept { HWY_DYNAMIC_DISPATCH(RotC32Kernel)(n, x, y, c, s); }
-void rot(usize n, c64* x, c64* y, f64 c, c64 s) noexcept { HWY_DYNAMIC_DISPATCH(RotC64Kernel)(n, x, y, c, s); }
+template <LinalgScalar T>
+usize iamax(usize n, const T* x) noexcept {
+    if constexpr (IsSame<T, f32>) {
+        return HWY_DYNAMIC_DISPATCH(IamaxF32Kernel)(n, x);
+    } else if constexpr (IsSame<T, f64>) {
+        return HWY_DYNAMIC_DISPATCH(IamaxF64Kernel)(n, x);
+    } else if constexpr (IsSame<T, c32>) {
+        return HWY_DYNAMIC_DISPATCH(IamaxC32Kernel)(n, x);
+    } else {
+        return HWY_DYNAMIC_DISPATCH(IamaxC64Kernel)(n, x);
+    }
+}
 
-void rotm(usize n, f32* x, f32* y, const f32* param) noexcept { HWY_DYNAMIC_DISPATCH(RotmF32Kernel)(n, x, y, param); }
-void rotm(usize n, f64* x, f64* y, const f64* param) noexcept { HWY_DYNAMIC_DISPATCH(RotmF64Kernel)(n, x, y, param); }
+template <LinalgScalar T>
+usize iamin(usize n, const T* x) noexcept {
+    if constexpr (IsSame<T, f32>) {
+        return HWY_DYNAMIC_DISPATCH(IaminF32Kernel)(n, x);
+    } else if constexpr (IsSame<T, f64>) {
+        return HWY_DYNAMIC_DISPATCH(IaminF64Kernel)(n, x);
+    } else if constexpr (IsSame<T, c32>) {
+        return HWY_DYNAMIC_DISPATCH(IaminC32Kernel)(n, x);
+    } else {
+        return HWY_DYNAMIC_DISPATCH(IaminC64Kernel)(n, x);
+    }
+}
+
+template <LinalgScalar T>
+void rot(usize n, T* x, T* y, RealOf<T> c, T s) noexcept {
+    if constexpr (IsSame<T, f32>) {
+        HWY_DYNAMIC_DISPATCH(RotF32Kernel)(n, x, y, c, s);
+    } else if constexpr (IsSame<T, f64>) {
+        HWY_DYNAMIC_DISPATCH(RotF64Kernel)(n, x, y, c, s);
+    } else if constexpr (IsSame<T, c32>) {
+        HWY_DYNAMIC_DISPATCH(RotC32Kernel)(n, x, y, c, s);
+    } else {
+        HWY_DYNAMIC_DISPATCH(RotC64Kernel)(n, x, y, c, s);
+    }
+}
+
+template <ComplexScalar C>
+void rot(usize n, C* x, C* y, RealOf<C> c, RealOf<C> s) noexcept {
+    if constexpr (IsSame<C, c32>) {
+        HWY_DYNAMIC_DISPATCH(RotCsKernel)(n, x, y, c, s);
+    } else {
+        HWY_DYNAMIC_DISPATCH(RotZdKernel)(n, x, y, c, s);
+    }
+}
+
+template <RealScalar R>
+void rotm(usize n, R* x, R* y, const R* param) noexcept {
+    if constexpr (IsSame<R, f32>) {
+        HWY_DYNAMIC_DISPATCH(RotmF32Kernel)(n, x, y, param);
+    } else {
+        HWY_DYNAMIC_DISPATCH(RotmF64Kernel)(n, x, y, param);
+    }
+}
+
+template void swap<f32>(usize, f32*, f32*) noexcept;
+template void swap<f64>(usize, f64*, f64*) noexcept;
+template void swap<c32>(usize, c32*, c32*) noexcept;
+template void swap<c64>(usize, c64*, c64*) noexcept;
+
+template void copy<f32>(usize, const f32*, f32*) noexcept;
+template void copy<f64>(usize, const f64*, f64*) noexcept;
+template void copy<c32>(usize, const c32*, c32*) noexcept;
+template void copy<c64>(usize, const c64*, c64*) noexcept;
+
+template void scal<f32>(usize, f32, f32*) noexcept;
+template void scal<f64>(usize, f64, f64*) noexcept;
+template void scal<c32>(usize, c32, c32*) noexcept;
+template void scal<c64>(usize, c64, c64*) noexcept;
+template void scal<c32>(usize, f32, c32*) noexcept;
+template void scal<c64>(usize, f64, c64*) noexcept;
+
+template void axpy<f32>(usize, f32, const f32*, f32*) noexcept;
+template void axpy<f64>(usize, f64, const f64*, f64*) noexcept;
+template void axpy<c32>(usize, c32, const c32*, c32*) noexcept;
+template void axpy<c64>(usize, c64, const c64*, c64*) noexcept;
+
+template void axpyc<c32>(usize, c32, const c32*, c32*) noexcept;
+template void axpyc<c64>(usize, c64, const c64*, c64*) noexcept;
+
+template void axpby<f32>(usize, f32, const f32*, f32, f32*) noexcept;
+template void axpby<f64>(usize, f64, const f64*, f64, f64*) noexcept;
+template void axpby<c32>(usize, c32, const c32*, c32, c32*) noexcept;
+template void axpby<c64>(usize, c64, const c64*, c64, c64*) noexcept;
+
+template f32 dot<f32>(usize, const f32*, const f32*) noexcept;
+template f64 dot<f64>(usize, const f64*, const f64*) noexcept;
+
+template c32 dotc<c32>(usize, const c32*, const c32*) noexcept;
+template c64 dotc<c64>(usize, const c64*, const c64*) noexcept;
+
+template c32 dotu<c32>(usize, const c32*, const c32*) noexcept;
+template c64 dotu<c64>(usize, const c64*, const c64*) noexcept;
+
+template f32 nrm2<f32>(usize, const f32*) noexcept;
+template f64 nrm2<f64>(usize, const f64*) noexcept;
+template f32 nrm2<c32>(usize, const c32*) noexcept;
+template f64 nrm2<c64>(usize, const c64*) noexcept;
+
+template f32 asum<f32>(usize, const f32*) noexcept;
+template f64 asum<f64>(usize, const f64*) noexcept;
+template f32 asum<c32>(usize, const c32*) noexcept;
+template f64 asum<c64>(usize, const c64*) noexcept;
+
+template f32 sum<f32>(usize, const f32*) noexcept;
+template f64 sum<f64>(usize, const f64*) noexcept;
+template f32 sum<c32>(usize, const c32*) noexcept;
+template f64 sum<c64>(usize, const c64*) noexcept;
+
+template usize iamax<f32>(usize, const f32*) noexcept;
+template usize iamax<f64>(usize, const f64*) noexcept;
+template usize iamax<c32>(usize, const c32*) noexcept;
+template usize iamax<c64>(usize, const c64*) noexcept;
+
+template usize iamin<f32>(usize, const f32*) noexcept;
+template usize iamin<f64>(usize, const f64*) noexcept;
+template usize iamin<c32>(usize, const c32*) noexcept;
+template usize iamin<c64>(usize, const c64*) noexcept;
+
+template void rot<f32>(usize, f32*, f32*, f32, f32) noexcept;
+template void rot<f64>(usize, f64*, f64*, f64, f64) noexcept;
+template void rot<c32>(usize, c32*, c32*, f32, c32) noexcept;
+template void rot<c64>(usize, c64*, c64*, f64, c64) noexcept;
+template void rot<c32>(usize, c32*, c32*, f32, f32) noexcept;
+template void rot<c64>(usize, c64*, c64*, f64, f64) noexcept;
+
+template void rotm<f32>(usize, f32*, f32*, const f32*) noexcept;
+template void rotm<f64>(usize, f64*, f64*, const f64*) noexcept;
 
 } // namespace blas
 

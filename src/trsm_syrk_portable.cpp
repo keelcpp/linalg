@@ -312,7 +312,9 @@ void trsm_portable(MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, Matr
     if (alpha != T(1)) {
         for (usize j = 0; j < n; ++j) keel::linalg::blas::scal(m, alpha, B + j * ldb);
     }
-    if (RealScalar<T> && trans == MatrixTranspose::ConjTrans) trans = MatrixTranspose::Trans;
+    if constexpr (RealScalar<T>) {
+        if (trans == MatrixTranspose::ConjTrans) trans = MatrixTranspose::Trans;
+    }
     const bool op_upper = (uplo == MatrixUplo::Upper) == (trans == MatrixTranspose::NoTrans);
     constexpr usize kNb = 32;
 
@@ -371,185 +373,513 @@ void trsm_portable(MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, Matr
 
 namespace blas {
 
-#define KEEL_DEFINE_BLAS3_PORTABLE_SET(T, R)                                                                           \
-    void trsm(MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize m, usize n, T alpha,     \
-              const T* A, usize lda, T* B, usize ldb) noexcept {                                                       \
-        const usize tdim = (side == MatrixSide::Left) ? m : n;                                                         \
-        const usize odim = (side == MatrixSide::Left) ? n : m;                                                         \
-        const usize work = linalg_detail::gemm_work_units<T>(tdim, tdim, odim) / 2;                                    \
-        const u32 max_t = (odim >= 32) ? as<u32>(odim / 16) : 1u;                                                      \
-        const u32 nt = (odim >= 32) ? linalg_detail::effective_threads(work, 4500000, max_t) : 1u;                      \
-        if (nt > 1u && alpha != T(0)) {                                                                                \
-            const usize calign = (side == MatrixSide::Left) ? 8 : 16;                                                  \
-            linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {       \
-                usize beg = 0;                                                                                         \
-                usize end = 0;                                                                                         \
-                linalg_detail::split_aligned_range(odim, tid, actual_nt, calign, beg, end);                            \
-                if (beg < end) {                                                                                       \
-                    const usize cnt = end - beg;                                                                       \
-                    if (side == MatrixSide::Left) {                                                                    \
-                        trsm_portable(side, uplo, trans, diag, m, cnt, alpha, A, lda, B + beg * ldb, ldb);             \
-                    } else {                                                                                           \
-                        trsm_portable(side, uplo, trans, diag, cnt, n, alpha, A, lda, B + beg, ldb);                   \
-                    }                                                                                                  \
-                }                                                                                                      \
-            });                                                                                                        \
-            return;                                                                                                    \
-        }                                                                                                              \
-        trsm_portable(side, uplo, trans, diag, m, n, alpha, A, lda, B, ldb);                                           \
-    }                                                                                                                  \
-    void trsm(MatrixLayout layout, MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize m,  \
-              usize n, T alpha, const T* A, usize lda, T* B, usize ldb) noexcept {                                     \
-        if (layout == MatrixLayout::ColMajor) {                                                                        \
-            trsm(side, uplo, trans, diag, m, n, alpha, A, lda, B, ldb);                                                \
-        } else {                                                                                                       \
-            trsm(blas3_detail::flip_side(side), blas3_detail::flip_uplo(uplo), trans, diag, n, m, alpha, A, lda, B,    \
-                 ldb);                                                                                                 \
-        }                                                                                                              \
-    }                                                                                                                  \
-    void trmm(MatrixSide side, MatrixUplo uplo, MatrixTranspose transa, MatrixDiag diag, usize m, usize n, T alpha,    \
-              const T* A, usize lda, T* B, usize ldb) noexcept {                                                       \
-        const usize tdim = (side == MatrixSide::Left) ? m : n;                                                         \
-        const usize odim = (side == MatrixSide::Left) ? n : m;                                                         \
-        const usize work = linalg_detail::gemm_work_units<T>(tdim, tdim, odim) / 2;                                    \
-        const u32 max_t = (odim >= 32) ? as<u32>(odim / 16) : 1u;                                                      \
-        const u32 nt = (odim >= 32) ? linalg_detail::effective_threads(work, 4500000, max_t) : 1u;                      \
-        if (nt > 1u && alpha != T(0)) {                                                                                \
-            const usize calign = (side == MatrixSide::Left) ? 8 : 16;                                                  \
-            linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {       \
-                usize beg = 0;                                                                                         \
-                usize end = 0;                                                                                         \
-                linalg_detail::split_aligned_range(odim, tid, actual_nt, calign, beg, end);                            \
-                if (beg < end) {                                                                                       \
-                    const usize cnt = end - beg;                                                                       \
-                    if (side == MatrixSide::Left) {                                                                    \
-                        trmm_portable(side, uplo, transa, diag, m, cnt, alpha, A, lda, B + beg * ldb, ldb);            \
-                    } else {                                                                                           \
-                        trmm_portable(side, uplo, transa, diag, cnt, n, alpha, A, lda, B + beg, ldb);                  \
-                    }                                                                                                  \
-                }                                                                                                      \
-            });                                                                                                        \
-            return;                                                                                                    \
-        }                                                                                                              \
-        trmm_portable(side, uplo, transa, diag, m, n, alpha, A, lda, B, ldb);                                          \
-    }                                                                                                                  \
-    void trmm(MatrixLayout layout, MatrixSide side, MatrixUplo uplo, MatrixTranspose transa, MatrixDiag diag, usize m, \
-              usize n, T alpha, const T* A, usize lda, T* B, usize ldb) noexcept {                                     \
-        if (layout == MatrixLayout::ColMajor) {                                                                        \
-            trmm(side, uplo, transa, diag, m, n, alpha, A, lda, B, ldb);                                               \
-        } else {                                                                                                       \
-            trmm(blas3_detail::flip_side(side), blas3_detail::flip_uplo(uplo), transa, diag, n, m, alpha, A, lda, B,   \
-                 ldb);                                                                                                 \
-        }                                                                                                              \
-    }                                                                                                                  \
-    void syrk(MatrixUplo uplo, MatrixTranspose trans, usize n, usize k, T alpha, const T* A, usize lda, T beta, T* C,  \
-              usize ldc) noexcept {                                                                                    \
-        syrk_portable(uplo, trans, n, k, alpha, A, lda, beta, C, ldc);                                                 \
-    }                                                                                                                  \
-    void syrk(MatrixLayout layout, MatrixUplo uplo, MatrixTranspose trans, usize n, usize k, T alpha, const T* A,      \
-              usize lda, T beta, T* C, usize ldc) noexcept {                                                           \
-        if (layout == MatrixLayout::ColMajor) {                                                                        \
-            syrk(uplo, trans, n, k, alpha, A, lda, beta, C, ldc);                                                      \
-        } else {                                                                                                       \
-            const MatrixUplo fu = blas3_detail::flip_uplo(uplo);                                                       \
-            if (trans == MatrixTranspose::NoTrans) {                                                                   \
-                syrk(fu, MatrixTranspose::Trans, n, k, alpha, A, lda, beta, C, ldc);                                   \
-            } else if (RealScalar<T> || trans == MatrixTranspose::Trans) {                                             \
-                syrk(fu, MatrixTranspose::NoTrans, n, k, alpha, A, lda, beta, C, ldc);                                 \
-            } else {                                                                                                   \
-                gemmt(fu, MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, n, k, alpha, A, lda, A, lda, beta, C,  \
-                      ldc);                                                                                            \
-            }                                                                                                          \
-        }                                                                                                              \
-    }                                                                                                                  \
-    void herk(MatrixUplo uplo, MatrixTranspose trans, usize n, usize k, R alpha, const T* A, usize lda, R beta, T* C,  \
-              usize ldc) noexcept {                                                                                    \
-        herk_portable(uplo, trans, n, k, alpha, A, lda, beta, C, ldc);                                                 \
-    }                                                                                                                  \
-    void herk(MatrixLayout layout, MatrixUplo uplo, MatrixTranspose trans, usize n, usize k, R alpha, const T* A,      \
-              usize lda, R beta, T* C, usize ldc) noexcept {                                                           \
-        if (layout == MatrixLayout::ColMajor) {                                                                        \
-            herk(uplo, trans, n, k, alpha, A, lda, beta, C, ldc);                                                      \
-        } else {                                                                                                       \
-            const MatrixTranspose ft =                                                                                 \
-                (trans == MatrixTranspose::NoTrans) ? MatrixTranspose::ConjTrans : MatrixTranspose::NoTrans;          \
-            herk(blas3_detail::flip_uplo(uplo), ft, n, k, alpha, A, lda, beta, C, ldc);                                \
-        }                                                                                                              \
-    }                                                                                                                  \
-    void syr2k(MatrixUplo uplo, MatrixTranspose trans, usize n, usize k, T alpha, const T* A, usize lda, const T* B,   \
-               usize ldb, T beta, T* C, usize ldc) noexcept {                                                          \
-        syr2k_portable(uplo, trans, n, k, alpha, A, lda, B, ldb, beta, C, ldc);                                        \
-    }                                                                                                                  \
-    void syr2k(MatrixLayout layout, MatrixUplo uplo, MatrixTranspose trans, usize n, usize k, T alpha, const T* A,     \
-               usize lda, const T* B, usize ldb, T beta, T* C, usize ldc) noexcept {                                   \
-        if (layout == MatrixLayout::ColMajor) {                                                                        \
-            syr2k(uplo, trans, n, k, alpha, A, lda, B, ldb, beta, C, ldc);                                             \
-        } else {                                                                                                       \
-            const MatrixTranspose ft =                                                                                 \
-                (trans == MatrixTranspose::NoTrans) ? MatrixTranspose::Trans : MatrixTranspose::NoTrans;              \
-            syr2k(blas3_detail::flip_uplo(uplo), ft, n, k, alpha, A, lda, B, ldb, beta, C, ldc);                       \
-        }                                                                                                              \
-    }                                                                                                                  \
-    void her2k(MatrixUplo uplo, MatrixTranspose trans, usize n, usize k, T alpha, const T* A, usize lda, const T* B,   \
-               usize ldb, R beta, T* C, usize ldc) noexcept {                                                          \
-        her2k_portable(uplo, trans, n, k, alpha, A, lda, B, ldb, beta, C, ldc);                                        \
-    }                                                                                                                  \
-    void her2k(MatrixLayout layout, MatrixUplo uplo, MatrixTranspose trans, usize n, usize k, T alpha, const T* A,     \
-               usize lda, const T* B, usize ldb, R beta, T* C, usize ldc) noexcept {                                   \
-        if (layout == MatrixLayout::ColMajor) {                                                                        \
-            her2k(uplo, trans, n, k, alpha, A, lda, B, ldb, beta, C, ldc);                                             \
-        } else {                                                                                                       \
-            const MatrixTranspose ft =                                                                                 \
-                (trans == MatrixTranspose::NoTrans) ? MatrixTranspose::ConjTrans : MatrixTranspose::NoTrans;          \
-            her2k(blas3_detail::flip_uplo(uplo), ft, n, k, conj_if_needed(alpha, ComplexScalar<T>), A, lda, B, ldb,    \
-                  beta, C, ldc);                                                                                       \
-        }                                                                                                              \
-    }                                                                                                                  \
-    void symm(MatrixSide side, MatrixUplo uplo, usize m, usize n, T alpha, const T* A, usize lda, const T* B,          \
-              usize ldb, T beta, T* C, usize ldc) noexcept {                                                           \
-        symm_hemm_portable(side, uplo, m, n, alpha, A, lda, B, ldb, beta, C, ldc, false);                              \
-    }                                                                                                                  \
-    void symm(MatrixLayout layout, MatrixSide side, MatrixUplo uplo, usize m, usize n, T alpha, const T* A, usize lda, \
-              const T* B, usize ldb, T beta, T* C, usize ldc) noexcept {                                               \
-        if (layout == MatrixLayout::ColMajor) {                                                                        \
-            symm(side, uplo, m, n, alpha, A, lda, B, ldb, beta, C, ldc);                                               \
-        } else {                                                                                                       \
-            symm(blas3_detail::flip_side(side), blas3_detail::flip_uplo(uplo), n, m, alpha, A, lda, B, ldb, beta, C,   \
-                 ldc);                                                                                                 \
-        }                                                                                                              \
-    }                                                                                                                  \
-    void hemm(MatrixSide side, MatrixUplo uplo, usize m, usize n, T alpha, const T* A, usize lda, const T* B,          \
-              usize ldb, T beta, T* C, usize ldc) noexcept {                                                           \
-        symm_hemm_portable(side, uplo, m, n, alpha, A, lda, B, ldb, beta, C, ldc, ComplexScalar<T>);                   \
-    }                                                                                                                  \
-    void hemm(MatrixLayout layout, MatrixSide side, MatrixUplo uplo, usize m, usize n, T alpha, const T* A, usize lda, \
-              const T* B, usize ldb, T beta, T* C, usize ldc) noexcept {                                               \
-        if (layout == MatrixLayout::ColMajor) {                                                                        \
-            hemm(side, uplo, m, n, alpha, A, lda, B, ldb, beta, C, ldc);                                               \
-        } else {                                                                                                       \
-            hemm(blas3_detail::flip_side(side), blas3_detail::flip_uplo(uplo), n, m, alpha, A, lda, B, ldb, beta, C,   \
-                 ldc);                                                                                                 \
-        }                                                                                                              \
-    }                                                                                                                  \
-    void gemmt(MatrixUplo uplo, MatrixTranspose transa, MatrixTranspose transb, usize n, usize k, T alpha, const T* A, \
-               usize lda, const T* B, usize ldb, T beta, T* C, usize ldc) noexcept {                                   \
-        gemmt_portable(uplo, transa, transb, n, k, alpha, A, lda, B, ldb, beta, C, ldc);                               \
-    }                                                                                                                  \
-    void gemmt(MatrixLayout layout, MatrixUplo uplo, MatrixTranspose transa, MatrixTranspose transb, usize n, usize k, \
-               T alpha, const T* A, usize lda, const T* B, usize ldb, T beta, T* C, usize ldc) noexcept {              \
-        if (layout == MatrixLayout::ColMajor) {                                                                        \
-            gemmt(uplo, transa, transb, n, k, alpha, A, lda, B, ldb, beta, C, ldc);                                    \
-        } else {                                                                                                       \
-            gemmt(blas3_detail::flip_uplo(uplo), transb, transa, n, k, alpha, B, ldb, A, lda, beta, C, ldc);           \
-        }                                                                                                              \
+template <LinalgScalar T>
+void trsm(
+    MatrixSide side,
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    MatrixDiag diag,
+    usize m,
+    usize n,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    T* b,
+    usize ldb
+) noexcept {
+    const usize tdim = (side == MatrixSide::Left) ? m : n;
+    const usize odim = (side == MatrixSide::Left) ? n : m;
+    const usize work = linalg_detail::gemm_work_units<T>(tdim, tdim, odim) / 2;
+    const u32 max_t = (odim >= 32) ? as<u32>(odim / 16) : 1u;
+    const u32 nt = (odim >= 32) ? linalg_detail::effective_threads(work, 4500000, max_t) : 1u;
+    if (nt > 1u && alpha != T(0)) {
+        const usize calign = (side == MatrixSide::Left) ? 8 : 16;
+        linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+            usize beg = 0;
+            usize end = 0;
+            linalg_detail::split_aligned_range(odim, tid, actual_nt, calign, beg, end);
+            if (beg < end) {
+                const usize cnt = end - beg;
+                if (side == MatrixSide::Left) {
+                    trsm_portable(side, uplo, trans, diag, m, cnt, alpha, a, lda, b + beg * ldb, ldb);
+                } else {
+                    trsm_portable(side, uplo, trans, diag, cnt, n, alpha, a, lda, b + beg, ldb);
+                }
+            }
+        });
+        return;
     }
+    trsm_portable(side, uplo, trans, diag, m, n, alpha, a, lda, b, ldb);
+}
 
-KEEL_DEFINE_BLAS3_PORTABLE_SET(f32, f32)
-KEEL_DEFINE_BLAS3_PORTABLE_SET(f64, f64)
-KEEL_DEFINE_BLAS3_PORTABLE_SET(c32, f32)
-KEEL_DEFINE_BLAS3_PORTABLE_SET(c64, f64)
+template <LinalgScalar T>
+void trsm(
+    MatrixLayout layout,
+    MatrixSide side,
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    MatrixDiag diag,
+    usize m,
+    usize n,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    T* b,
+    usize ldb
+) noexcept {
+    if (layout == MatrixLayout::ColMajor) {
+        trsm(side, uplo, trans, diag, m, n, alpha, a, lda, b, ldb);
+    } else {
+        trsm(blas3_detail::flip_side(side), blas3_detail::flip_uplo(uplo), trans, diag, n, m, alpha, a, lda, b, ldb);
+    }
+}
 
-#undef KEEL_DEFINE_BLAS3_PORTABLE_SET
+template <LinalgScalar T>
+void trmm(
+    MatrixSide side,
+    MatrixUplo uplo,
+    MatrixTranspose trans_a,
+    MatrixDiag diag,
+    usize m,
+    usize n,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    T* b,
+    usize ldb
+) noexcept {
+    const usize tdim = (side == MatrixSide::Left) ? m : n;
+    const usize odim = (side == MatrixSide::Left) ? n : m;
+    const usize work = linalg_detail::gemm_work_units<T>(tdim, tdim, odim) / 2;
+    const u32 max_t = (odim >= 32) ? as<u32>(odim / 16) : 1u;
+    const u32 nt = (odim >= 32) ? linalg_detail::effective_threads(work, 4500000, max_t) : 1u;
+    if (nt > 1u && alpha != T(0)) {
+        const usize calign = (side == MatrixSide::Left) ? 8 : 16;
+        linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+            usize beg = 0;
+            usize end = 0;
+            linalg_detail::split_aligned_range(odim, tid, actual_nt, calign, beg, end);
+            if (beg < end) {
+                const usize cnt = end - beg;
+                if (side == MatrixSide::Left) {
+                    trmm_portable(side, uplo, trans_a, diag, m, cnt, alpha, a, lda, b + beg * ldb, ldb);
+                } else {
+                    trmm_portable(side, uplo, trans_a, diag, cnt, n, alpha, a, lda, b + beg, ldb);
+                }
+            }
+        });
+        return;
+    }
+    trmm_portable(side, uplo, trans_a, diag, m, n, alpha, a, lda, b, ldb);
+}
+
+template <LinalgScalar T>
+void trmm(
+    MatrixLayout layout,
+    MatrixSide side,
+    MatrixUplo uplo,
+    MatrixTranspose trans_a,
+    MatrixDiag diag,
+    usize m,
+    usize n,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    T* b,
+    usize ldb
+) noexcept {
+    if (layout == MatrixLayout::ColMajor) {
+        trmm(side, uplo, trans_a, diag, m, n, alpha, a, lda, b, ldb);
+    } else {
+        trmm(blas3_detail::flip_side(side), blas3_detail::flip_uplo(uplo), trans_a, diag, n, m, alpha, a, lda, b, ldb);
+    }
+}
+
+template <LinalgScalar T>
+void syrk(
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    usize n,
+    usize k,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    syrk_portable(uplo, trans, n, k, alpha, a, lda, beta, c, ldc);
+}
+
+template <LinalgScalar T>
+void syrk(
+    MatrixLayout layout,
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    usize n,
+    usize k,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    if (layout == MatrixLayout::ColMajor) {
+        syrk(uplo, trans, n, k, alpha, a, lda, beta, c, ldc);
+    } else {
+        const MatrixUplo fu = blas3_detail::flip_uplo(uplo);
+        if (trans == MatrixTranspose::NoTrans) {
+            syrk(fu, MatrixTranspose::Trans, n, k, alpha, a, lda, beta, c, ldc);
+        } else if constexpr (RealScalar<T>) {
+            syrk(fu, MatrixTranspose::NoTrans, n, k, alpha, a, lda, beta, c, ldc);
+        } else if (trans == MatrixTranspose::Trans) {
+            syrk(fu, MatrixTranspose::NoTrans, n, k, alpha, a, lda, beta, c, ldc);
+        } else {
+            gemmt(fu, MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, n, k, alpha, a, lda, a, lda, beta, c, ldc);
+        }
+    }
+}
+
+template <LinalgScalar T>
+void herk(
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    usize n,
+    usize k,
+    RealOf<T> alpha,
+    const T* a,
+    usize lda,
+    RealOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    herk_portable(uplo, trans, n, k, alpha, a, lda, beta, c, ldc);
+}
+
+template <LinalgScalar T>
+void herk(
+    MatrixLayout layout,
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    usize n,
+    usize k,
+    RealOf<T> alpha,
+    const T* a,
+    usize lda,
+    RealOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    if (layout == MatrixLayout::ColMajor) {
+        herk(uplo, trans, n, k, alpha, a, lda, beta, c, ldc);
+    } else {
+        const MatrixTranspose ft =
+            (trans == MatrixTranspose::NoTrans) ? MatrixTranspose::ConjTrans : MatrixTranspose::NoTrans;
+        herk(blas3_detail::flip_uplo(uplo), ft, n, k, alpha, a, lda, beta, c, ldc);
+    }
+}
+
+template <LinalgScalar T>
+void syr2k(
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    usize n,
+    usize k,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    syr2k_portable(uplo, trans, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+}
+
+template <LinalgScalar T>
+void syr2k(
+    MatrixLayout layout,
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    usize n,
+    usize k,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    if (layout == MatrixLayout::ColMajor) {
+        syr2k(uplo, trans, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+    } else {
+        const MatrixTranspose ft =
+            (trans == MatrixTranspose::NoTrans) ? MatrixTranspose::Trans : MatrixTranspose::NoTrans;
+        syr2k(blas3_detail::flip_uplo(uplo), ft, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+    }
+}
+
+template <LinalgScalar T>
+void her2k(
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    usize n,
+    usize k,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    RealOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    her2k_portable(uplo, trans, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+}
+
+template <LinalgScalar T>
+void her2k(
+    MatrixLayout layout,
+    MatrixUplo uplo,
+    MatrixTranspose trans,
+    usize n,
+    usize k,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    RealOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    if (layout == MatrixLayout::ColMajor) {
+        her2k(uplo, trans, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+    } else {
+        const MatrixTranspose ft =
+            (trans == MatrixTranspose::NoTrans) ? MatrixTranspose::ConjTrans : MatrixTranspose::NoTrans;
+        her2k(blas3_detail::flip_uplo(uplo), ft, n, k, conj_if_needed(alpha, ComplexScalar<T>), a, lda, b, ldb, beta, c, ldc);
+    }
+}
+
+template <LinalgScalar T>
+void symm(
+    MatrixSide side,
+    MatrixUplo uplo,
+    usize m,
+    usize n,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    symm_hemm_portable(side, uplo, m, n, alpha, a, lda, b, ldb, beta, c, ldc, false);
+}
+
+template <LinalgScalar T>
+void symm(
+    MatrixLayout layout,
+    MatrixSide side,
+    MatrixUplo uplo,
+    usize m,
+    usize n,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    if (layout == MatrixLayout::ColMajor) {
+        symm(side, uplo, m, n, alpha, a, lda, b, ldb, beta, c, ldc);
+    } else {
+        symm(blas3_detail::flip_side(side), blas3_detail::flip_uplo(uplo), n, m, alpha, a, lda, b, ldb, beta, c, ldc);
+    }
+}
+
+template <LinalgScalar T>
+void hemm(
+    MatrixSide side,
+    MatrixUplo uplo,
+    usize m,
+    usize n,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    symm_hemm_portable(side, uplo, m, n, alpha, a, lda, b, ldb, beta, c, ldc, ComplexScalar<T>);
+}
+
+template <LinalgScalar T>
+void hemm(
+    MatrixLayout layout,
+    MatrixSide side,
+    MatrixUplo uplo,
+    usize m,
+    usize n,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    if (layout == MatrixLayout::ColMajor) {
+        hemm(side, uplo, m, n, alpha, a, lda, b, ldb, beta, c, ldc);
+    } else {
+        hemm(blas3_detail::flip_side(side), blas3_detail::flip_uplo(uplo), n, m, alpha, a, lda, b, ldb, beta, c, ldc);
+    }
+}
+
+template <LinalgScalar T>
+void gemmt(
+    MatrixUplo uplo,
+    MatrixTranspose trans_a,
+    MatrixTranspose trans_b,
+    usize n,
+    usize k,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    gemmt_portable(uplo, trans_a, trans_b, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+}
+
+template <LinalgScalar T>
+void gemmt(
+    MatrixLayout layout,
+    MatrixUplo uplo,
+    MatrixTranspose trans_a,
+    MatrixTranspose trans_b,
+    usize n,
+    usize k,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    if (layout == MatrixLayout::ColMajor) {
+        gemmt(uplo, trans_a, trans_b, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+    } else {
+        gemmt(blas3_detail::flip_uplo(uplo), trans_b, trans_a, n, k, alpha, b, ldb, a, lda, beta, c, ldc);
+    }
+}
+
+template void trsm<f32>(MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, f32, const f32*, usize, f32*, usize) noexcept;
+template void trsm<f64>(MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, f64, const f64*, usize, f64*, usize) noexcept;
+template void trsm<c32>(MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, c32, const c32*, usize, c32*, usize) noexcept;
+template void trsm<c64>(MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, c64, const c64*, usize, c64*, usize) noexcept;
+
+template void trsm<f32>(MatrixLayout, MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, f32, const f32*, usize, f32*, usize) noexcept;
+template void trsm<f64>(MatrixLayout, MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, f64, const f64*, usize, f64*, usize) noexcept;
+template void trsm<c32>(MatrixLayout, MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, c32, const c32*, usize, c32*, usize) noexcept;
+template void trsm<c64>(MatrixLayout, MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, c64, const c64*, usize, c64*, usize) noexcept;
+
+template void trmm<f32>(MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, f32, const f32*, usize, f32*, usize) noexcept;
+template void trmm<f64>(MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, f64, const f64*, usize, f64*, usize) noexcept;
+template void trmm<c32>(MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, c32, const c32*, usize, c32*, usize) noexcept;
+template void trmm<c64>(MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, c64, const c64*, usize, c64*, usize) noexcept;
+
+template void trmm<f32>(MatrixLayout, MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, f32, const f32*, usize, f32*, usize) noexcept;
+template void trmm<f64>(MatrixLayout, MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, f64, const f64*, usize, f64*, usize) noexcept;
+template void trmm<c32>(MatrixLayout, MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, c32, const c32*, usize, c32*, usize) noexcept;
+template void trmm<c64>(MatrixLayout, MatrixSide, MatrixUplo, MatrixTranspose, MatrixDiag, usize, usize, c64, const c64*, usize, c64*, usize) noexcept;
+
+template void syrk<f32>(MatrixUplo, MatrixTranspose, usize, usize, f32, const f32*, usize, f32, f32*, usize) noexcept;
+template void syrk<f64>(MatrixUplo, MatrixTranspose, usize, usize, f64, const f64*, usize, f64, f64*, usize) noexcept;
+template void syrk<c32>(MatrixUplo, MatrixTranspose, usize, usize, c32, const c32*, usize, c32, c32*, usize) noexcept;
+template void syrk<c64>(MatrixUplo, MatrixTranspose, usize, usize, c64, const c64*, usize, c64, c64*, usize) noexcept;
+
+template void syrk<f32>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, f32, const f32*, usize, f32, f32*, usize) noexcept;
+template void syrk<f64>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, f64, const f64*, usize, f64, f64*, usize) noexcept;
+template void syrk<c32>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, c32, const c32*, usize, c32, c32*, usize) noexcept;
+template void syrk<c64>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, c64, const c64*, usize, c64, c64*, usize) noexcept;
+
+template void herk<f32>(MatrixUplo, MatrixTranspose, usize, usize, f32, const f32*, usize, f32, f32*, usize) noexcept;
+template void herk<f64>(MatrixUplo, MatrixTranspose, usize, usize, f64, const f64*, usize, f64, f64*, usize) noexcept;
+template void herk<c32>(MatrixUplo, MatrixTranspose, usize, usize, f32, const c32*, usize, f32, c32*, usize) noexcept;
+template void herk<c64>(MatrixUplo, MatrixTranspose, usize, usize, f64, const c64*, usize, f64, c64*, usize) noexcept;
+
+template void herk<f32>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, f32, const f32*, usize, f32, f32*, usize) noexcept;
+template void herk<f64>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, f64, const f64*, usize, f64, f64*, usize) noexcept;
+template void herk<c32>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, f32, const c32*, usize, f32, c32*, usize) noexcept;
+template void herk<c64>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, f64, const c64*, usize, f64, c64*, usize) noexcept;
+
+template void syr2k<f32>(MatrixUplo, MatrixTranspose, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize) noexcept;
+template void syr2k<f64>(MatrixUplo, MatrixTranspose, usize, usize, f64, const f64*, usize, const f64*, usize, f64, f64*, usize) noexcept;
+template void syr2k<c32>(MatrixUplo, MatrixTranspose, usize, usize, c32, const c32*, usize, const c32*, usize, c32, c32*, usize) noexcept;
+template void syr2k<c64>(MatrixUplo, MatrixTranspose, usize, usize, c64, const c64*, usize, const c64*, usize, c64, c64*, usize) noexcept;
+
+template void syr2k<f32>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize) noexcept;
+template void syr2k<f64>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, f64, const f64*, usize, const f64*, usize, f64, f64*, usize) noexcept;
+template void syr2k<c32>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, c32, const c32*, usize, const c32*, usize, c32, c32*, usize) noexcept;
+template void syr2k<c64>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, c64, const c64*, usize, const c64*, usize, c64, c64*, usize) noexcept;
+
+template void her2k<f32>(MatrixUplo, MatrixTranspose, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize) noexcept;
+template void her2k<f64>(MatrixUplo, MatrixTranspose, usize, usize, f64, const f64*, usize, const f64*, usize, f64, f64*, usize) noexcept;
+template void her2k<c32>(MatrixUplo, MatrixTranspose, usize, usize, c32, const c32*, usize, const c32*, usize, f32, c32*, usize) noexcept;
+template void her2k<c64>(MatrixUplo, MatrixTranspose, usize, usize, c64, const c64*, usize, const c64*, usize, f64, c64*, usize) noexcept;
+
+template void her2k<f32>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize) noexcept;
+template void her2k<f64>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, f64, const f64*, usize, const f64*, usize, f64, f64*, usize) noexcept;
+template void her2k<c32>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, c32, const c32*, usize, const c32*, usize, f32, c32*, usize) noexcept;
+template void her2k<c64>(MatrixLayout, MatrixUplo, MatrixTranspose, usize, usize, c64, const c64*, usize, const c64*, usize, f64, c64*, usize) noexcept;
+
+template void symm<f32>(MatrixSide, MatrixUplo, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize) noexcept;
+template void symm<f64>(MatrixSide, MatrixUplo, usize, usize, f64, const f64*, usize, const f64*, usize, f64, f64*, usize) noexcept;
+template void symm<c32>(MatrixSide, MatrixUplo, usize, usize, c32, const c32*, usize, const c32*, usize, c32, c32*, usize) noexcept;
+template void symm<c64>(MatrixSide, MatrixUplo, usize, usize, c64, const c64*, usize, const c64*, usize, c64, c64*, usize) noexcept;
+
+template void symm<f32>(MatrixLayout, MatrixSide, MatrixUplo, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize) noexcept;
+template void symm<f64>(MatrixLayout, MatrixSide, MatrixUplo, usize, usize, f64, const f64*, usize, const f64*, usize, f64, f64*, usize) noexcept;
+template void symm<c32>(MatrixLayout, MatrixSide, MatrixUplo, usize, usize, c32, const c32*, usize, const c32*, usize, c32, c32*, usize) noexcept;
+template void symm<c64>(MatrixLayout, MatrixSide, MatrixUplo, usize, usize, c64, const c64*, usize, const c64*, usize, c64, c64*, usize) noexcept;
+
+template void hemm<f32>(MatrixSide, MatrixUplo, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize) noexcept;
+template void hemm<f64>(MatrixSide, MatrixUplo, usize, usize, f64, const f64*, usize, const f64*, usize, f64, f64*, usize) noexcept;
+template void hemm<c32>(MatrixSide, MatrixUplo, usize, usize, c32, const c32*, usize, const c32*, usize, c32, c32*, usize) noexcept;
+template void hemm<c64>(MatrixSide, MatrixUplo, usize, usize, c64, const c64*, usize, const c64*, usize, c64, c64*, usize) noexcept;
+
+template void hemm<f32>(MatrixLayout, MatrixSide, MatrixUplo, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize) noexcept;
+template void hemm<f64>(MatrixLayout, MatrixSide, MatrixUplo, usize, usize, f64, const f64*, usize, const f64*, usize, f64, f64*, usize) noexcept;
+template void hemm<c32>(MatrixLayout, MatrixSide, MatrixUplo, usize, usize, c32, const c32*, usize, const c32*, usize, c32, c32*, usize) noexcept;
+template void hemm<c64>(MatrixLayout, MatrixSide, MatrixUplo, usize, usize, c64, const c64*, usize, const c64*, usize, c64, c64*, usize) noexcept;
+
+template void gemmt<f32>(MatrixUplo, MatrixTranspose, MatrixTranspose, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize) noexcept;
+template void gemmt<f64>(MatrixUplo, MatrixTranspose, MatrixTranspose, usize, usize, f64, const f64*, usize, const f64*, usize, f64, f64*, usize) noexcept;
+template void gemmt<c32>(MatrixUplo, MatrixTranspose, MatrixTranspose, usize, usize, c32, const c32*, usize, const c32*, usize, c32, c32*, usize) noexcept;
+template void gemmt<c64>(MatrixUplo, MatrixTranspose, MatrixTranspose, usize, usize, c64, const c64*, usize, const c64*, usize, c64, c64*, usize) noexcept;
+
+template void gemmt<f32>(MatrixLayout, MatrixUplo, MatrixTranspose, MatrixTranspose, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize) noexcept;
+template void gemmt<f64>(MatrixLayout, MatrixUplo, MatrixTranspose, MatrixTranspose, usize, usize, f64, const f64*, usize, const f64*, usize, f64, f64*, usize) noexcept;
+template void gemmt<c32>(MatrixLayout, MatrixUplo, MatrixTranspose, MatrixTranspose, usize, usize, c32, const c32*, usize, const c32*, usize, c32, c32*, usize) noexcept;
+template void gemmt<c64>(MatrixLayout, MatrixUplo, MatrixTranspose, MatrixTranspose, usize, usize, c64, const c64*, usize, const c64*, usize, c64, c64*, usize) noexcept;
 
 } // namespace blas
 

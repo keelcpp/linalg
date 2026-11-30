@@ -423,7 +423,7 @@ template <LinalgScalar T>
     MutMatRef<T> a,
     MutArrayRef<RealOf<T>> d,
     MutArrayRef<RealOf<T>> e,
-    MutArrayRef<T> tau,
+    MutArrayRef<ScalarOf<T>> tau,
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
@@ -435,12 +435,33 @@ template <LinalgScalar T>
     return Error::ok();
 }
 
+template <LinalgScalar T>
+[[nodiscard]] inline Error tridiag_factor(
+    MatrixUplo uplo,
+    MutStridedMatRef<T> a,
+    MutArrayRef<RealOf<T>> d,
+    MutArrayRef<RealOf<T>> e,
+    MutArrayRef<ScalarOf<T>> tau,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return Error::ok();
+    const usize sub = (n > 1) ? (n - 1) : 0;
+    usize lda = 1;
+    if (d.size() < n || e.size() < sub || tau.size() < sub || !detail::extract_col_major_lda(a.as_ref(), lda)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    lapack::tridiag_factor(uplo, n, a.data(), lda, d.data(), e.data(), tau.data(), alloc);
+    return Error::ok();
+}
+
 template <RealScalar R>
 [[nodiscard]] inline Error tridiag_eig(
     EigJob job,
     MutArrayRef<R> d,
-    MutArrayRef<R> e,
-    MutMatRef<R> z = {},
+    MutArrayRef<ScalarOf<R>> e,
+    MutMatRef<ScalarOf<R>> z = {},
     Allocator* alloc = nullptr
 ) {
     const usize n = d.size();
@@ -454,12 +475,36 @@ template <RealScalar R>
     return Error::ok();
 }
 
+template <RealScalar R>
+[[nodiscard]] inline Error tridiag_eig(
+    EigJob job,
+    MutArrayRef<R> d,
+    MutArrayRef<ScalarOf<R>> e,
+    MutStridedMatRef<ScalarOf<R>> z,
+    Allocator* alloc = nullptr
+) {
+    const usize n = d.size();
+    if (n == 0) return Error::ok();
+    if (e.size() < (n - 1)) return Error{ErrorCode::InvalidArgument};
+    usize ldz = 1;
+    if (job == EigJob::Vec) {
+        if (z.rows() != n || z.cols() != n || !detail::extract_col_major_lda(z.as_ref(), ldz)) {
+            return Error{ErrorCode::InvalidArgument};
+        }
+    }
+    R* z_ptr = (job == EigJob::Vec) ? z.data() : nullptr;
+    if (!lapack::tridiag_eig(job, n, d.data(), e.data(), z_ptr, ldz, alloc)) {
+        return Error{ErrorCode::NotConverged};
+    }
+    return Error::ok();
+}
+
 /// Real symmetric eigenvalue decomposition `A = V * diag(D) * V^T` (ascending eigenvalues).
 template <RealScalar R>
 [[nodiscard]] inline Error eig_sym(
     MatRef<R> a,
-    MutMatRef<R> v_out,
-    MutArrayRef<R> d_out,
+    MutMatRef<ScalarOf<R>> v_out,
+    MutArrayRef<ScalarOf<R>> d_out,
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
@@ -474,19 +519,75 @@ template <RealScalar R>
     return Error::ok();
 }
 
+template <RealScalar R>
+[[nodiscard]] inline Error eig_sym(
+    StridedMatRef<R> a,
+    MutStridedMatRef<ScalarOf<R>> v_out,
+    MutArrayRef<ScalarOf<R>> d_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n || v_out.rows() != n || v_out.cols() != n || d_out.size() < n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    usize ldv = 1;
+    if (!detail::extract_col_major_lda(v_out.as_ref(), ldv)) return Error{ErrorCode::InvalidArgument};
+    for (usize j = 0; j < n; ++j) {
+        for (usize i = 0; i < n; ++i) v_out(i, j) = a(i, j);
+    }
+    if (!lapack::eig_sym(EigJob::Vec, MatrixUplo::Lower, n, v_out.data(), ldv, d_out.data(), alloc)) {
+        return Error{ErrorCode::NotConverged};
+    }
+    return Error::ok();
+}
+
+template <AnyMatView MA, AnyMutMatView MV>
+    requires RealScalar<MatScalarOf<MA>> && IsSame<MatScalarOf<MA>, MatScalarOf<MV>> &&
+             (!(IsSame<MA, MatRef<MatScalarOf<MA>>> && IsSame<MV, MutMatRef<MatScalarOf<MA>>>)) &&
+             (!IsSame<MA, StridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error eig_sym(
+    MA a,
+    MV v_out,
+    MutArrayRef<MatScalarOf<MA>> d_out,
+    Allocator* alloc = nullptr
+) {
+    using R = MatScalarOf<MA>;
+    return eig_sym<R>(StridedMatRef<R>(a), MutStridedMatRef<R>(v_out), d_out, alloc);
+}
+
 /// In-place real symmetric eigensolver (`EigJob::Vec` overwrites `a` with eigenvectors; `EigJob::NoVec` computes `d_out`).
 template <RealScalar R>
 [[nodiscard]] inline Error eig_sym(
     EigJob job,
     MatrixUplo uplo,
     MutMatRef<R> a,
-    MutArrayRef<R> d_out,
+    MutArrayRef<ScalarOf<R>> d_out,
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
     if (a.cols() != n || d_out.size() < n) return Error{ErrorCode::InvalidArgument};
     if (n == 0) return Error::ok();
     if (!lapack::eig_sym(job, uplo, n, a.data(), n, d_out.data(), alloc)) {
+        return Error{ErrorCode::NotConverged};
+    }
+    return Error::ok();
+}
+
+template <RealScalar R>
+[[nodiscard]] inline Error eig_sym(
+    EigJob job,
+    MatrixUplo uplo,
+    MutStridedMatRef<R> a,
+    MutArrayRef<ScalarOf<R>> d_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n || d_out.size() < n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return Error::ok();
+    usize lda = 1;
+    if (!detail::extract_col_major_lda(a.as_ref(), lda)) return Error{ErrorCode::InvalidArgument};
+    if (!lapack::eig_sym(job, uplo, n, a.data(), lda, d_out.data(), alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
@@ -499,13 +600,13 @@ template <RealScalar R>
     EigJob job,
     EigRange range,
     MatrixUplo uplo,
-    R vl,
-    R vu,
+    ScalarOf<R> vl,
+    ScalarOf<R> vu,
     usize il,
     usize iu,
-    R abstol,
-    MutArrayRef<R> d_out,
-    MutMatRef<R> v_out = {},
+    ScalarOf<R> abstol,
+    MutArrayRef<ScalarOf<R>> d_out,
+    MutMatRef<ScalarOf<R>> v_out = {},
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
@@ -527,11 +628,49 @@ template <RealScalar R>
     return m_found;
 }
 
+template <RealScalar R>
+[[nodiscard]] inline Result<usize> eig_sym_select(
+    StridedMatRef<R> a,
+    EigJob job,
+    EigRange range,
+    MatrixUplo uplo,
+    ScalarOf<R> vl,
+    ScalarOf<R> vu,
+    usize il,
+    usize iu,
+    ScalarOf<R> abstol,
+    MutArrayRef<ScalarOf<R>> d_out,
+    MutStridedMatRef<ScalarOf<R>> v_out = {},
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return usize{0};
+    if (range == EigRange::Index && (il > iu || iu >= n)) return Error{ErrorCode::InvalidArgument};
+    const usize req = (range == EigRange::Index) ? (iu - il + 1) : n;
+    usize lda = 1;
+    usize ldv = n;
+    if (d_out.size() < req || !detail::extract_col_major_lda(a, lda)) return Error{ErrorCode::InvalidArgument};
+    if (job == EigJob::Vec) {
+        if (v_out.rows() != n || v_out.cols() < req || !detail::extract_col_major_lda(v_out.as_ref(), ldv)) {
+            return Error{ErrorCode::InvalidArgument};
+        }
+    }
+    usize m_found = 0;
+    R* v_ptr = (job == EigJob::Vec) ? v_out.data() : nullptr;
+    if (!lapack::eig_sym_select(
+            job, range, uplo, n, a.data(), lda, vl, vu, il, iu, abstol, &m_found, d_out.data(), v_ptr, ldv, alloc
+        )) {
+        return Error{ErrorCode::NotConverged};
+    }
+    return m_found;
+}
+
 /// Hermitian / real symmetric eigenvalue decomposition `A = V * diag(D) * V^H` (ascending real eigenvalues).
 template <LinalgScalar T>
 [[nodiscard]] inline Error eig_herm(
     MatRef<T> a,
-    MutMatRef<T> v_out,
+    MutMatRef<ScalarOf<T>> v_out,
     MutArrayRef<RealOf<T>> d_out,
     Allocator* alloc = nullptr
 ) {
@@ -545,6 +684,43 @@ template <LinalgScalar T>
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error eig_herm(
+    StridedMatRef<T> a,
+    MutStridedMatRef<ScalarOf<T>> v_out,
+    MutArrayRef<RealOf<T>> d_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n || v_out.rows() != n || v_out.cols() != n || d_out.size() < n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    usize ldv = 1;
+    if (!detail::extract_col_major_lda(v_out.as_ref(), ldv)) return Error{ErrorCode::InvalidArgument};
+    for (usize j = 0; j < n; ++j) {
+        for (usize i = 0; i < n; ++i) v_out(i, j) = a(i, j);
+    }
+    if (!lapack::eig_herm(EigJob::Vec, MatrixUplo::Lower, n, v_out.data(), ldv, d_out.data(), alloc)) {
+        return Error{ErrorCode::NotConverged};
+    }
+    return Error::ok();
+}
+
+template <AnyMatView MA, AnyMutMatView MV>
+    requires IsSame<MatScalarOf<MA>, MatScalarOf<MV>> &&
+             (!(IsSame<MA, MatRef<MatScalarOf<MA>>> && IsSame<MV, MutMatRef<MatScalarOf<MA>>>)) &&
+             (!IsSame<MA, StridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error eig_herm(
+    MA a,
+    MV v_out,
+    MutArrayRef<RealOf<MatScalarOf<MA>>> d_out,
+    Allocator* alloc = nullptr
+) {
+    using T = MatScalarOf<MA>;
+    return eig_herm<T>(StridedMatRef<T>(a), MutStridedMatRef<T>(v_out), d_out, alloc);
 }
 
 template <LinalgScalar T>
@@ -565,6 +741,25 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Error eig_herm(
+    EigJob job,
+    MatrixUplo uplo,
+    MutStridedMatRef<T> a,
+    MutArrayRef<RealOf<T>> d_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n || d_out.size() < n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return Error::ok();
+    usize lda = 1;
+    if (!detail::extract_col_major_lda(a.as_ref(), lda)) return Error{ErrorCode::InvalidArgument};
+    if (!lapack::eig_herm(job, uplo, n, a.data(), lda, d_out.data(), alloc)) {
+        return Error{ErrorCode::NotConverged};
+    }
+    return Error::ok();
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Result<usize> eig_herm_select(
     MatRef<T> a,
     EigJob job,
@@ -576,7 +771,7 @@ template <LinalgScalar T>
     usize iu,
     RealOf<T> abstol,
     MutArrayRef<RealOf<T>> d_out,
-    MutMatRef<T> v_out = {},
+    MutMatRef<ScalarOf<T>> v_out = {},
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
@@ -598,12 +793,50 @@ template <LinalgScalar T>
     return m_found;
 }
 
+template <LinalgScalar T>
+[[nodiscard]] inline Result<usize> eig_herm_select(
+    StridedMatRef<T> a,
+    EigJob job,
+    EigRange range,
+    MatrixUplo uplo,
+    RealOf<T> vl,
+    RealOf<T> vu,
+    usize il,
+    usize iu,
+    RealOf<T> abstol,
+    MutArrayRef<RealOf<T>> d_out,
+    MutStridedMatRef<ScalarOf<T>> v_out = {},
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return usize{0};
+    if (range == EigRange::Index && (il > iu || iu >= n)) return Error{ErrorCode::InvalidArgument};
+    const usize req = (range == EigRange::Index) ? (iu - il + 1) : n;
+    usize lda = 1;
+    usize ldv = n;
+    if (d_out.size() < req || !detail::extract_col_major_lda(a, lda)) return Error{ErrorCode::InvalidArgument};
+    if (job == EigJob::Vec) {
+        if (v_out.rows() != n || v_out.cols() < req || !detail::extract_col_major_lda(v_out.as_ref(), ldv)) {
+            return Error{ErrorCode::InvalidArgument};
+        }
+    }
+    usize m_found = 0;
+    T* v_ptr = (job == EigJob::Vec) ? v_out.data() : nullptr;
+    if (!lapack::eig_herm_select(
+            job, range, uplo, n, a.data(), lda, vl, vu, il, iu, abstol, &m_found, d_out.data(), v_ptr, ldv, alloc
+        )) {
+        return Error{ErrorCode::NotConverged};
+    }
+    return m_found;
+}
+
 template <RealScalar R>
 [[nodiscard]] inline Error eig_sym_generalized(
     MatRef<R> a,
-    MatRef<R> b,
-    MutMatRef<R> v_out,
-    MutArrayRef<R> d_out,
+    MatRef<ScalarOf<R>> b,
+    MutMatRef<ScalarOf<R>> v_out,
+    MutArrayRef<ScalarOf<R>> d_out,
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
@@ -623,7 +856,7 @@ template <LinalgScalar T>
     EigJob job,
     MatrixUplo uplo,
     MutMatRef<T> a,
-    MutMatRef<T> b,
+    MutMatRef<ScalarOf<T>> b,
     MutArrayRef<RealOf<T>> d_out,
     Allocator* alloc = nullptr
 ) {
@@ -638,13 +871,39 @@ template <LinalgScalar T>
     return Error::ok();
 }
 
+template <LinalgScalar T>
+[[nodiscard]] inline Error eig_herm_generalized(
+    GenEigType itype,
+    EigJob job,
+    MatrixUplo uplo,
+    MutStridedMatRef<T> a,
+    MutStridedMatRef<ScalarOf<T>> b,
+    MutArrayRef<RealOf<T>> d_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n || b.rows() != n || b.cols() != n || d_out.size() < n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    usize lda = 1;
+    usize ldb = 1;
+    if (!detail::extract_col_major_lda(a.as_ref(), lda) || !detail::extract_col_major_lda(b.as_ref(), ldb)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (!lapack::eig_herm_generalized(itype, job, uplo, n, a.data(), lda, b.data(), ldb, d_out.data(), alloc)) {
+        return Error{ErrorCode::Singular};
+    }
+    return Error::ok();
+}
+
 template <RealScalar R>
 [[nodiscard]] inline Error eigs_sym_generalized_smallest_abs(
     MatRef<R> a,
-    MatRef<R> b,
+    MatRef<ScalarOf<R>> b,
     usize k,
-    MutMatRef<R> v_out,
-    MutArrayRef<R> d_out,
+    MutMatRef<ScalarOf<R>> v_out,
+    MutArrayRef<ScalarOf<R>> d_out,
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
@@ -659,7 +918,238 @@ template <RealScalar R>
 }
 
 template <LinalgScalar T>
-[[nodiscard]] inline Error hess_reduce(MutMatRef<T> h, MutMatRef<T> p_out, Allocator* alloc = nullptr) {
+[[nodiscard]] inline Error hess_factor(
+    usize ilo,
+    usize ihi,
+    MutMatRef<T> a,
+    MutArrayRef<ScalarOf<T>> tau,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return Error::ok();
+    const usize req_tau = (n > 1) ? (n - 1) : 0;
+    if (ilo > ihi || ihi >= n || tau.size() < req_tau) return Error{ErrorCode::InvalidArgument};
+    lapack::hess_factor(n, ilo, ihi, a.data(), n, tau.data(), alloc);
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hess_factor(
+    MutMatRef<T> a,
+    MutArrayRef<ScalarOf<T>> tau,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return Error::ok();
+    return hess_factor(usize{0}, n - 1, a, tau, alloc);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hess_factor(
+    usize ilo,
+    usize ihi,
+    MutStridedMatRef<T> a,
+    MutArrayRef<ScalarOf<T>> tau,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return Error::ok();
+    const usize req_tau = (n > 1) ? (n - 1) : 0;
+    usize lda = 1;
+    if (ilo > ihi || ihi >= n || tau.size() < req_tau || !detail::extract_col_major_lda(a.as_ref(), lda)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    lapack::hess_factor(n, ilo, ihi, a.data(), lda, tau.data(), alloc);
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hess_factor(
+    MutStridedMatRef<T> a,
+    MutArrayRef<ScalarOf<T>> tau,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return Error::ok();
+    return hess_factor(usize{0}, n - 1, a, tau, alloc);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hess_generate(
+    ArrayRef<ScalarOf<T>> tau,
+    usize ilo,
+    usize ihi,
+    MutMatRef<T> a,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return Error::ok();
+    const usize req_tau = (n > 1) ? (n - 1) : 0;
+    if (ilo > ihi || ihi >= n || tau.size() < req_tau) return Error{ErrorCode::InvalidArgument};
+    lapack::hess_generate(n, ilo, ihi, a.data(), n, tau.data(), alloc);
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hess_generate(
+    ArrayRef<ScalarOf<T>> tau,
+    MutMatRef<T> a,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return Error::ok();
+    return hess_generate(tau, usize{0}, n - 1, a, alloc);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hess_generate(
+    ArrayRef<ScalarOf<T>> tau,
+    usize ilo,
+    usize ihi,
+    MutStridedMatRef<T> a,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return Error::ok();
+    const usize req_tau = (n > 1) ? (n - 1) : 0;
+    usize lda = 1;
+    if (ilo > ihi || ihi >= n || tau.size() < req_tau || !detail::extract_col_major_lda(a.as_ref(), lda)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    lapack::hess_generate(n, ilo, ihi, a.data(), lda, tau.data(), alloc);
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hess_generate(
+    ArrayRef<ScalarOf<T>> tau,
+    MutStridedMatRef<T> a,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return Error::ok();
+    return hess_generate(tau, usize{0}, n - 1, a, alloc);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hess_multiply(
+    MatRef<T> a,
+    ArrayRef<ScalarOf<T>> tau,
+    usize ilo,
+    usize ihi,
+    MatrixSide side,
+    MatrixTranspose trans,
+    MutMatRef<ScalarOf<T>> c,
+    Allocator* alloc = nullptr
+) {
+    if (c.empty()) return Error::ok();
+    const usize q_dim = (side == MatrixSide::Left) ? c.rows() : c.cols();
+    const usize req_tau = (q_dim > 1) ? (q_dim - 1) : 0;
+    if (a.rows() != q_dim || a.cols() != q_dim || ilo > ihi || ihi >= q_dim || tau.size() < req_tau) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    lapack::hess_multiply(
+        side, trans, c.rows(), c.cols(), ilo, ihi, a.data(), a.rows(), tau.data(), c.data(), c.rows(), alloc
+    );
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hess_multiply(
+    MatRef<T> a,
+    ArrayRef<ScalarOf<T>> tau,
+    MatrixSide side,
+    MatrixTranspose trans,
+    MutMatRef<ScalarOf<T>> c,
+    Allocator* alloc = nullptr
+) {
+    if (c.empty()) return Error::ok();
+    const usize q_dim = (side == MatrixSide::Left) ? c.rows() : c.cols();
+    return hess_multiply(a, tau, usize{0}, q_dim - 1, side, trans, c, alloc);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hess_multiply(
+    StridedMatRef<T> a,
+    ArrayRef<ScalarOf<T>> tau,
+    usize ilo,
+    usize ihi,
+    MatrixSide side,
+    MatrixTranspose trans,
+    MutStridedMatRef<ScalarOf<T>> c,
+    Allocator* alloc = nullptr
+) {
+    if (c.empty()) return Error::ok();
+    const usize q_dim = (side == MatrixSide::Left) ? c.rows() : c.cols();
+    const usize req_tau = (q_dim > 1) ? (q_dim - 1) : 0;
+    usize lda = 1;
+    usize ldc = 1;
+    if (a.rows() != q_dim || a.cols() != q_dim || ilo > ihi || ihi >= q_dim || tau.size() < req_tau ||
+        !detail::extract_col_major_lda(a, lda) || !detail::extract_col_major_lda(c.as_ref(), ldc)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    lapack::hess_multiply(side, trans, c.rows(), c.cols(), ilo, ihi, a.data(), lda, tau.data(), c.data(), ldc, alloc);
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hess_multiply(
+    StridedMatRef<T> a,
+    ArrayRef<ScalarOf<T>> tau,
+    MatrixSide side,
+    MatrixTranspose trans,
+    MutStridedMatRef<ScalarOf<T>> c,
+    Allocator* alloc = nullptr
+) {
+    if (c.empty()) return Error::ok();
+    const usize q_dim = (side == MatrixSide::Left) ? c.rows() : c.cols();
+    return hess_multiply(a, tau, usize{0}, q_dim - 1, side, trans, c, alloc);
+}
+
+template <AnyMatView MA, AnyMutMatView MC>
+    requires IsSame<MatScalarOf<MA>, MatScalarOf<MC>> &&
+             (!(IsSame<MA, MatRef<MatScalarOf<MA>>> && IsSame<MC, MutMatRef<MatScalarOf<MA>>>)) &&
+             (!IsSame<MA, StridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error hess_multiply(
+    MA a,
+    ArrayRef<MatScalarOf<MA>> tau,
+    usize ilo,
+    usize ihi,
+    MatrixSide side,
+    MatrixTranspose trans,
+    MC c,
+    Allocator* alloc = nullptr
+) {
+    using T = MatScalarOf<MA>;
+    return hess_multiply<T>(StridedMatRef<T>(a), tau, ilo, ihi, side, trans, MutStridedMatRef<T>(c), alloc);
+}
+
+template <AnyMatView MA, AnyMutMatView MC>
+    requires IsSame<MatScalarOf<MA>, MatScalarOf<MC>> &&
+             (!(IsSame<MA, MatRef<MatScalarOf<MA>>> && IsSame<MC, MutMatRef<MatScalarOf<MA>>>)) &&
+             (!IsSame<MA, StridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error hess_multiply(
+    MA a,
+    ArrayRef<MatScalarOf<MA>> tau,
+    MatrixSide side,
+    MatrixTranspose trans,
+    MC c,
+    Allocator* alloc = nullptr
+) {
+    using T = MatScalarOf<MA>;
+    return hess_multiply<T>(StridedMatRef<T>(a), tau, side, trans, MutStridedMatRef<T>(c), alloc);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hess_reduce(MutMatRef<T> h, MutMatRef<ScalarOf<T>> p_out, Allocator* alloc = nullptr) {
     const usize n = h.rows();
     if (h.cols() != n || p_out.rows() != n || p_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
@@ -672,8 +1162,8 @@ template <LinalgScalar T>
 template <RealScalar R>
 [[nodiscard]] inline Error schur_real(
     MatRef<R> a,
-    MutMatRef<R> u_out,
-    MutMatRef<R> t_out,
+    MutMatRef<ScalarOf<R>> u_out,
+    MutMatRef<ScalarOf<R>> t_out,
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
@@ -691,10 +1181,49 @@ template <RealScalar R>
 }
 
 template <RealScalar R>
+[[nodiscard]] inline Error schur_real(
+    StridedMatRef<R> a,
+    MutStridedMatRef<ScalarOf<R>> u_out,
+    MutStridedMatRef<ScalarOf<R>> t_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n || u_out.rows() != n || u_out.cols() != n || t_out.rows() != n || t_out.cols() != n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    usize ldu = 1;
+    usize ldt = 1;
+    if (!detail::extract_col_major_lda(u_out.as_ref(), ldu) || !detail::extract_col_major_lda(t_out.as_ref(), ldt)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    for (usize j = 0; j < n; ++j) {
+        for (usize i = 0; i < n; ++i) t_out(i, j) = a(i, j);
+    }
+    if (!lapack::schur_real(
+            EigJob::Vec, n, t_out.data(), ldt, u_out.data(), ldu, static_cast<ComplexOf<R>*>(nullptr), alloc
+        )) {
+        return Error{ErrorCode::NotConverged};
+    }
+    return Error::ok();
+}
+
+template <AnyMatView MA, AnyMutMatView MU, AnyMutMatView MT>
+    requires RealScalar<MatScalarOf<MA>> && IsSame<MatScalarOf<MA>, MatScalarOf<MU>> &&
+             IsSame<MatScalarOf<MA>, MatScalarOf<MT>> &&
+             (!(IsSame<MA, MatRef<MatScalarOf<MA>>> && IsSame<MU, MutMatRef<MatScalarOf<MA>>> &&
+                IsSame<MT, MutMatRef<MatScalarOf<MA>>>)) &&
+             (!IsSame<MA, StridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error schur_real(MA a, MU u_out, MT t_out, Allocator* alloc = nullptr) {
+    using R = MatScalarOf<MA>;
+    return schur_real<R>(StridedMatRef<R>(a), MutStridedMatRef<R>(u_out), MutStridedMatRef<R>(t_out), alloc);
+}
+
+template <RealScalar R>
 [[nodiscard]] inline Error ordschur_real(
     ArrayRef<u8> select,
     MutMatRef<R> u,
-    MutMatRef<R> t,
+    MutMatRef<ScalarOf<R>> t,
     Allocator* alloc = nullptr
 ) {
     const usize n = u.rows();
@@ -708,7 +1237,7 @@ template <RealScalar R>
 template <RealScalar R>
 [[nodiscard]] inline Error schur_eigenvectors_real(
     MatRef<R> u,
-    MatRef<R> t,
+    MatRef<ScalarOf<R>> t,
     MutArrayRef<ComplexOf<R>> evals,
     MutMatRef<ComplexOf<R>> vl_out = {},
     MutMatRef<ComplexOf<R>> vr_out = {},
@@ -735,7 +1264,7 @@ template <RealScalar R>
 template <RealScalar R>
 [[nodiscard]] inline Error rsf2csf(
     MatRef<R> ur,
-    MatRef<R> tr,
+    MatRef<ScalarOf<R>> tr,
     MutMatRef<ComplexOf<R>> uc,
     MutMatRef<ComplexOf<R>> tc
 ) noexcept {
@@ -753,7 +1282,7 @@ template <RealScalar R>
     MatRef<ComplexOf<R>> v,
     MatRef<ComplexOf<R>> d,
     MutMatRef<R> vr,
-    MutMatRef<R> dr
+    MutMatRef<ScalarOf<R>> dr
 ) noexcept {
     const usize n = v.rows();
     if (v.cols() != n || d.rows() != n || d.cols() != n || vr.rows() != n || vr.cols() != n || dr.rows() != n ||
@@ -770,8 +1299,8 @@ template <RealScalar R>
 template <ComplexScalar C>
 [[nodiscard]] inline Error schur_complex(
     MatRef<C> a,
-    MutMatRef<C> u_out,
-    MutMatRef<C> t_out,
+    MutMatRef<ScalarOf<C>> u_out,
+    MutMatRef<ScalarOf<C>> t_out,
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
@@ -787,10 +1316,47 @@ template <ComplexScalar C>
 }
 
 template <ComplexScalar C>
+[[nodiscard]] inline Error schur_complex(
+    StridedMatRef<C> a,
+    MutStridedMatRef<ScalarOf<C>> u_out,
+    MutStridedMatRef<ScalarOf<C>> t_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n || u_out.rows() != n || u_out.cols() != n || t_out.rows() != n || t_out.cols() != n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    usize ldu = 1;
+    usize ldt = 1;
+    if (!detail::extract_col_major_lda(u_out.as_ref(), ldu) || !detail::extract_col_major_lda(t_out.as_ref(), ldt)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    for (usize j = 0; j < n; ++j) {
+        for (usize i = 0; i < n; ++i) t_out(i, j) = a(i, j);
+    }
+    if (!lapack::schur_complex(EigJob::Vec, n, t_out.data(), ldt, u_out.data(), ldu, static_cast<C*>(nullptr), alloc)) {
+        return Error{ErrorCode::NotConverged};
+    }
+    return Error::ok();
+}
+
+template <AnyMatView MA, AnyMutMatView MU, AnyMutMatView MT>
+    requires ComplexScalar<MatScalarOf<MA>> && IsSame<MatScalarOf<MA>, MatScalarOf<MU>> &&
+             IsSame<MatScalarOf<MA>, MatScalarOf<MT>> &&
+             (!(IsSame<MA, MatRef<MatScalarOf<MA>>> && IsSame<MU, MutMatRef<MatScalarOf<MA>>> &&
+                IsSame<MT, MutMatRef<MatScalarOf<MA>>>)) &&
+             (!IsSame<MA, StridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error schur_complex(MA a, MU u_out, MT t_out, Allocator* alloc = nullptr) {
+    using C = MatScalarOf<MA>;
+    return schur_complex<C>(StridedMatRef<C>(a), MutStridedMatRef<C>(u_out), MutStridedMatRef<C>(t_out), alloc);
+}
+
+template <ComplexScalar C>
 [[nodiscard]] inline Error ordschur_complex(
     ArrayRef<u8> select,
     MutMatRef<C> u,
-    MutMatRef<C> t,
+    MutMatRef<ScalarOf<C>> t,
     Allocator* alloc = nullptr
 ) {
     const usize n = u.rows();
@@ -804,10 +1370,10 @@ template <ComplexScalar C>
 template <ComplexScalar C>
 [[nodiscard]] inline Error schur_eigenvectors_complex(
     MatRef<C> u,
-    MatRef<C> t,
-    MutArrayRef<C> evals,
-    MutMatRef<C> vl_out = {},
-    MutMatRef<C> vr_out = {},
+    MatRef<ScalarOf<C>> t,
+    MutArrayRef<ScalarOf<C>> evals,
+    MutMatRef<ScalarOf<C>> vl_out = {},
+    MutMatRef<ScalarOf<C>> vr_out = {},
     Allocator* alloc = nullptr
 ) {
     const usize n = u.rows();
@@ -853,11 +1419,11 @@ template <LinalgScalar T>
 template <RealScalar R>
 [[nodiscard]] inline Error qz_real(
     MatRef<R> a,
-    MatRef<R> b,
-    MutMatRef<R> aa_out,
-    MutMatRef<R> bb_out,
-    MutMatRef<R> q_out,
-    MutMatRef<R> z_out,
+    MatRef<ScalarOf<R>> b,
+    MutMatRef<ScalarOf<R>> aa_out,
+    MutMatRef<ScalarOf<R>> bb_out,
+    MutMatRef<ScalarOf<R>> q_out,
+    MutMatRef<ScalarOf<R>> z_out,
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
@@ -876,9 +1442,9 @@ template <RealScalar R>
 [[nodiscard]] inline Error ordqz_real(
     ArrayRef<u8> select,
     MutMatRef<R> aa,
-    MutMatRef<R> bb,
-    MutMatRef<R> q,
-    MutMatRef<R> z,
+    MutMatRef<ScalarOf<R>> bb,
+    MutMatRef<ScalarOf<R>> q,
+    MutMatRef<ScalarOf<R>> z,
     Allocator* alloc = nullptr
 ) {
     const usize n = aa.rows();
@@ -893,8 +1459,8 @@ template <RealScalar R>
 template <RealScalar R>
 [[nodiscard]] inline Error qz_real_eigenvectors(
     MatRef<R> aa,
-    MatRef<R> bb,
-    MatRef<R> z,
+    MatRef<ScalarOf<R>> bb,
+    MatRef<ScalarOf<R>> z,
     MutMatRef<ComplexOf<R>> v_out,
     MutArrayRef<ComplexOf<R>> evals_out,
     Allocator* alloc = nullptr
@@ -911,11 +1477,11 @@ template <RealScalar R>
 template <ComplexScalar C>
 [[nodiscard]] inline Error qz_complex(
     MatRef<C> a,
-    MatRef<C> b,
-    MutMatRef<C> aa_out,
-    MutMatRef<C> bb_out,
-    MutMatRef<C> q_out,
-    MutMatRef<C> z_out,
+    MatRef<ScalarOf<C>> b,
+    MutMatRef<ScalarOf<C>> aa_out,
+    MutMatRef<ScalarOf<C>> bb_out,
+    MutMatRef<ScalarOf<C>> q_out,
+    MutMatRef<ScalarOf<C>> z_out,
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
@@ -934,9 +1500,9 @@ template <ComplexScalar C>
 [[nodiscard]] inline Error ordqz_complex(
     ArrayRef<u8> select,
     MutMatRef<C> aa,
-    MutMatRef<C> bb,
-    MutMatRef<C> q,
-    MutMatRef<C> z,
+    MutMatRef<ScalarOf<C>> bb,
+    MutMatRef<ScalarOf<C>> q,
+    MutMatRef<ScalarOf<C>> z,
     Allocator* alloc = nullptr
 ) {
     const usize n = aa.rows();
@@ -951,10 +1517,10 @@ template <ComplexScalar C>
 template <ComplexScalar C>
 [[nodiscard]] inline Error qz_complex_eigenvectors(
     MatRef<C> aa,
-    MatRef<C> bb,
-    MatRef<C> z,
-    MutMatRef<C> v_out,
-    MutArrayRef<C> evals_out,
+    MatRef<ScalarOf<C>> bb,
+    MatRef<ScalarOf<C>> z,
+    MutMatRef<ScalarOf<C>> v_out,
+    MutArrayRef<ScalarOf<C>> evals_out,
     Allocator* alloc = nullptr
 ) {
     const usize n = aa.rows();

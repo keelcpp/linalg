@@ -389,132 +389,50 @@ namespace blas {
 // BLAS Level 1: Strided Dispatch & Givens Generators
 // ============================================================================
 
-void swap(usize n, f32* x, isize incx, f32* y, isize incy) noexcept {
+template <LinalgScalar T>
+void swap(usize n, T* x, isize incx, T* y, isize incy) noexcept {
     if (incx == 1 && incy == 1) { swap(n, x, y); return; }
     blas1_scalar::swap_strided(n, x, incx, y, incy);
 }
 
-void swap(usize n, f64* x, isize incx, f64* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) { swap(n, x, y); return; }
-    blas1_scalar::swap_strided(n, x, incx, y, incy);
-}
-
-void swap(usize n, c32* x, isize incx, c32* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) { swap(n, x, y); return; }
-    blas1_scalar::swap_strided(n, x, incx, y, incy);
-}
-
-void swap(usize n, c64* x, isize incx, c64* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) { swap(n, x, y); return; }
-    blas1_scalar::swap_strided(n, x, incx, y, incy);
-}
-
-void copy(usize n, const f32* x, isize incx, f32* y, isize incy) noexcept {
+template <LinalgScalar T>
+void copy(usize n, const T* x, isize incx, T* y, isize incy) noexcept {
     if (incx == 1 && incy == 1) { copy(n, x, y); return; }
     blas1_scalar::copy_strided(n, x, incx, y, incy);
 }
 
-void copy(usize n, const f64* x, isize incx, f64* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) { copy(n, x, y); return; }
-    blas1_scalar::copy_strided(n, x, incx, y, incy);
-}
-
-void copy(usize n, const c32* x, isize incx, c32* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) { copy(n, x, y); return; }
-    blas1_scalar::copy_strided(n, x, incx, y, incy);
-}
-
-void copy(usize n, const c64* x, isize incx, c64* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) { copy(n, x, y); return; }
-    blas1_scalar::copy_strided(n, x, incx, y, incy);
-}
-
-void scal(usize n, f32 alpha, f32* x, isize incx) noexcept {
+template <LinalgScalar T>
+void scal(usize n, T alpha, T* x, isize incx) noexcept {
     if (incx == 1) { scal(n, alpha, x); return; }
     blas1_scalar::scal_strided(n, alpha, x, incx);
 }
 
-void scal(usize n, f64 alpha, f64* x, isize incx) noexcept {
+template <ComplexScalar C>
+void scal(usize n, RealOf<C> alpha, C* x, isize incx) noexcept {
     if (incx == 1) { scal(n, alpha, x); return; }
     blas1_scalar::scal_strided(n, alpha, x, incx);
 }
 
-void scal(usize n, c32 alpha, c32* x, isize incx) noexcept {
-    if (incx == 1) { scal(n, alpha, x); return; }
-    blas1_scalar::scal_strided(n, alpha, x, incx);
-}
-
-void scal(usize n, c64 alpha, c64* x, isize incx) noexcept {
-    if (incx == 1) { scal(n, alpha, x); return; }
-    blas1_scalar::scal_strided(n, alpha, x, incx);
-}
-
-void scal(usize n, f32 alpha, c32* x, isize incx) noexcept {
-    if (incx == 1) { scal(n, alpha, x); return; }
-    blas1_scalar::scal_strided(n, alpha, x, incx);
-}
-
-void scal(usize n, f64 alpha, c64* x, isize incx) noexcept {
-    if (incx == 1) { scal(n, alpha, x); return; }
-    blas1_scalar::scal_strided(n, alpha, x, incx);
-}
-
-void axpy(usize n, f32 alpha, const f32* x, isize incx, f32* y, isize incy) noexcept {
+template <LinalgScalar T>
+void axpy(usize n, ScalarOf<T> alpha, const T* x, isize incx, T* y, isize incy) noexcept {
     if (incx == 1 && incy == 1) { axpy(n, alpha, x, y); return; }
     blas1_scalar::axpy_strided(n, alpha, x, incx, y, incy);
 }
 
-void axpy(usize n, f64 alpha, const f64* x, isize incx, f64* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) { axpy(n, alpha, x, y); return; }
-    blas1_scalar::axpy_strided(n, alpha, x, incx, y, incy);
-}
-
-void axpy(usize n, c32 alpha, const c32* x, isize incx, c32* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) { axpy(n, alpha, x, y); return; }
-    blas1_scalar::axpy_strided(n, alpha, x, incx, y, incy);
-}
-
-void axpy(usize n, c64 alpha, const c64* x, isize incx, c64* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) { axpy(n, alpha, x, y); return; }
-    blas1_scalar::axpy_strided(n, alpha, x, incx, y, incy);
-}
-
-void axpyc(usize n, c32 alpha, const c32* x, isize incx, c32* y, isize incy) noexcept {
+template <ComplexScalar C>
+void axpyc(usize n, ScalarOf<C> alpha, const C* x, isize incx, C* y, isize incy) noexcept {
     if (incx == 1 && incy == 1) { axpyc(n, alpha, x, y); return; }
     blas1_scalar::axpyc_strided(n, alpha, x, incx, y, incy);
 }
 
-void axpyc(usize n, c64 alpha, const c64* x, isize incx, c64* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) { axpyc(n, alpha, x, y); return; }
-    blas1_scalar::axpyc_strided(n, alpha, x, incx, y, incy);
-}
-
-void axpby(usize n, f32 alpha, const f32* x, isize incx, f32 beta, f32* y, isize incy) noexcept {
+template <LinalgScalar T>
+void axpby(usize n, ScalarOf<T> alpha, const T* x, isize incx, ScalarOf<T> beta, T* y, isize incy) noexcept {
     if (incx == 1 && incy == 1) { axpby(n, alpha, x, beta, y); return; }
     blas1_scalar::axpby_strided(n, alpha, x, incx, beta, y, incy);
 }
 
-void axpby(usize n, f64 alpha, const f64* x, isize incx, f64 beta, f64* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) { axpby(n, alpha, x, beta, y); return; }
-    blas1_scalar::axpby_strided(n, alpha, x, incx, beta, y, incy);
-}
-
-void axpby(usize n, c32 alpha, const c32* x, isize incx, c32 beta, c32* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) { axpby(n, alpha, x, beta, y); return; }
-    blas1_scalar::axpby_strided(n, alpha, x, incx, beta, y, incy);
-}
-
-void axpby(usize n, c64 alpha, const c64* x, isize incx, c64 beta, c64* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) { axpby(n, alpha, x, beta, y); return; }
-    blas1_scalar::axpby_strided(n, alpha, x, incx, beta, y, incy);
-}
-
-f32 dot(usize n, const f32* x, isize incx, const f32* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) return dot(n, x, y);
-    return blas1_scalar::dot_strided(n, x, incx, y, incy);
-}
-
-f64 dot(usize n, const f64* x, isize incx, const f64* y, isize incy) noexcept {
+template <RealScalar R>
+R dot(usize n, const R* x, isize incx, const R* y, isize incy) noexcept {
     if (incx == 1 && incy == 1) return dot(n, x, y);
     return blas1_scalar::dot_strided(n, x, incx, y, incy);
 }
@@ -532,261 +450,204 @@ f32 sdsdot(usize n, f32 sb, const f32* x, isize incx, const f32* y, isize incy) 
     return as<f32>(as<f64>(sb) + dsdot(n, x, incx, y, incy));
 }
 
-c32 dotc(usize n, const c32* x, isize incx, const c32* y, isize incy) noexcept {
+template <ComplexScalar C>
+C dotc(usize n, const C* x, isize incx, const C* y, isize incy) noexcept {
     if (incx == 1 && incy == 1) return dotc(n, x, y);
-    return blas1_scalar::dot_complex_strided<c32, true>(n, x, incx, y, incy);
+    return blas1_scalar::dot_complex_strided<C, true>(n, x, incx, y, incy);
 }
 
-c64 dotc(usize n, const c64* x, isize incx, const c64* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) return dotc(n, x, y);
-    return blas1_scalar::dot_complex_strided<c64, true>(n, x, incx, y, incy);
-}
-
-c32 dotu(usize n, const c32* x, isize incx, const c32* y, isize incy) noexcept {
+template <ComplexScalar C>
+C dotu(usize n, const C* x, isize incx, const C* y, isize incy) noexcept {
     if (incx == 1 && incy == 1) return dotu(n, x, y);
-    return blas1_scalar::dot_complex_strided<c32, false>(n, x, incx, y, incy);
+    return blas1_scalar::dot_complex_strided<C, false>(n, x, incx, y, incy);
 }
 
-c64 dotu(usize n, const c64* x, isize incx, const c64* y, isize incy) noexcept {
-    if (incx == 1 && incy == 1) return dotu(n, x, y);
-    return blas1_scalar::dot_complex_strided<c64, false>(n, x, incx, y, incy);
-}
-
-f32 nrm2(usize n, const f32* x, isize incx) noexcept {
+template <LinalgScalar T>
+RealOf<T> nrm2(usize n, const T* x, isize incx) noexcept {
     if (incx == 1) return nrm2(n, x);
     return blas1_scalar::nrm2_strided(n, x, incx);
 }
 
-f64 nrm2(usize n, const f64* x, isize incx) noexcept {
-    if (incx == 1) return nrm2(n, x);
-    return blas1_scalar::nrm2_strided(n, x, incx);
-}
-
-f32 nrm2(usize n, const c32* x, isize incx) noexcept {
-    if (incx == 1) return nrm2(n, x);
-    return blas1_scalar::nrm2_strided(n, x, incx);
-}
-
-f64 nrm2(usize n, const c64* x, isize incx) noexcept {
-    if (incx == 1) return nrm2(n, x);
-    return blas1_scalar::nrm2_strided(n, x, incx);
-}
-
-f32 asum(usize n, const f32* x, isize incx) noexcept {
+template <LinalgScalar T>
+RealOf<T> asum(usize n, const T* x, isize incx) noexcept {
     if (incx == 1) return asum(n, x);
     return blas1_scalar::asum_strided(n, x, incx);
 }
 
-f64 asum(usize n, const f64* x, isize incx) noexcept {
-    if (incx == 1) return asum(n, x);
-    return blas1_scalar::asum_strided(n, x, incx);
-}
-
-f32 asum(usize n, const c32* x, isize incx) noexcept {
-    if (incx == 1) return asum(n, x);
-    return blas1_scalar::asum_strided(n, x, incx);
-}
-
-f64 asum(usize n, const c64* x, isize incx) noexcept {
-    if (incx == 1) return asum(n, x);
-    return blas1_scalar::asum_strided(n, x, incx);
-}
-
-f32 sum(usize n, const f32* x, isize incx) noexcept {
+template <LinalgScalar T>
+RealOf<T> sum(usize n, const T* x, isize incx) noexcept {
     if (incx == 1) return sum(n, x);
     return blas1_scalar::sum_strided(n, x, incx);
 }
 
-f64 sum(usize n, const f64* x, isize incx) noexcept {
-    if (incx == 1) return sum(n, x);
-    return blas1_scalar::sum_strided(n, x, incx);
-}
-
-f32 sum(usize n, const c32* x, isize incx) noexcept {
-    if (incx == 1) return sum(n, x);
-    return blas1_scalar::sum_strided(n, x, incx);
-}
-
-f64 sum(usize n, const c64* x, isize incx) noexcept {
-    if (incx == 1) return sum(n, x);
-    return blas1_scalar::sum_strided(n, x, incx);
-}
-
-usize iamax(usize n, const f32* x, isize incx) noexcept {
+template <LinalgScalar T>
+usize iamax(usize n, const T* x, isize incx) noexcept {
     if (incx == 1) return iamax(n, x);
     return blas1_scalar::iamax_strided(n, x, incx);
 }
 
-usize iamax(usize n, const f64* x, isize incx) noexcept {
-    if (incx == 1) return iamax(n, x);
-    return blas1_scalar::iamax_strided(n, x, incx);
-}
-
-usize iamax(usize n, const c32* x, isize incx) noexcept {
-    if (incx == 1) return iamax(n, x);
-    return blas1_scalar::iamax_strided(n, x, incx);
-}
-
-usize iamax(usize n, const c64* x, isize incx) noexcept {
-    if (incx == 1) return iamax(n, x);
-    return blas1_scalar::iamax_strided(n, x, incx);
-}
-
-usize iamin(usize n, const f32* x, isize incx) noexcept {
+template <LinalgScalar T>
+usize iamin(usize n, const T* x, isize incx) noexcept {
     if (incx == 1) return iamin(n, x);
     return blas1_scalar::iamin_strided(n, x, incx);
 }
 
-usize iamin(usize n, const f64* x, isize incx) noexcept {
-    if (incx == 1) return iamin(n, x);
-    return blas1_scalar::iamin_strided(n, x, incx);
+template <LinalgScalar T>
+RealOf<T> amax(usize n, const T* x) noexcept {
+    return (n == 0) ? RealOf<T>{0} : blas1_scalar::norm1(x[iamax(n, x)]);
 }
 
-usize iamin(usize n, const c32* x, isize incx) noexcept {
-    if (incx == 1) return iamin(n, x);
-    return blas1_scalar::iamin_strided(n, x, incx);
-}
-
-usize iamin(usize n, const c64* x, isize incx) noexcept {
-    if (incx == 1) return iamin(n, x);
-    return blas1_scalar::iamin_strided(n, x, incx);
-}
-
-f32 amax(usize n, const f32* x) noexcept {
-    return (n == 0) ? 0.0f : blas1_scalar::norm1(x[iamax(n, x)]);
-}
-
-f64 amax(usize n, const f64* x) noexcept {
-    return (n == 0) ? 0.0 : blas1_scalar::norm1(x[iamax(n, x)]);
-}
-
-f32 amax(usize n, const c32* x) noexcept {
-    return (n == 0) ? 0.0f : blas1_scalar::norm1(x[iamax(n, x)]);
-}
-
-f64 amax(usize n, const c64* x) noexcept {
-    return (n == 0) ? 0.0 : blas1_scalar::norm1(x[iamax(n, x)]);
-}
-
-f32 amax(usize n, const f32* x, isize incx) noexcept {
-    if (n == 0 || incx <= 0) return 0.0f;
+template <LinalgScalar T>
+RealOf<T> amax(usize n, const T* x, isize incx) noexcept {
+    if (n == 0 || incx <= 0) return RealOf<T>{0};
     return blas1_scalar::norm1(x[as<isize>(iamax(n, x, incx)) * incx]);
 }
 
-f64 amax(usize n, const f64* x, isize incx) noexcept {
-    if (n == 0 || incx <= 0) return 0.0;
-    return blas1_scalar::norm1(x[as<isize>(iamax(n, x, incx)) * incx]);
+template <LinalgScalar T>
+RealOf<T> amin(usize n, const T* x) noexcept {
+    return (n == 0) ? RealOf<T>{0} : blas1_scalar::norm1(x[iamin(n, x)]);
 }
 
-f32 amax(usize n, const c32* x, isize incx) noexcept {
-    if (n == 0 || incx <= 0) return 0.0f;
-    return blas1_scalar::norm1(x[as<isize>(iamax(n, x, incx)) * incx]);
-}
-
-f64 amax(usize n, const c64* x, isize incx) noexcept {
-    if (n == 0 || incx <= 0) return 0.0;
-    return blas1_scalar::norm1(x[as<isize>(iamax(n, x, incx)) * incx]);
-}
-
-f32 amin(usize n, const f32* x) noexcept {
-    return (n == 0) ? 0.0f : blas1_scalar::norm1(x[iamin(n, x)]);
-}
-
-f64 amin(usize n, const f64* x) noexcept {
-    return (n == 0) ? 0.0 : blas1_scalar::norm1(x[iamin(n, x)]);
-}
-
-f32 amin(usize n, const c32* x) noexcept {
-    return (n == 0) ? 0.0f : blas1_scalar::norm1(x[iamin(n, x)]);
-}
-
-f64 amin(usize n, const c64* x) noexcept {
-    return (n == 0) ? 0.0 : blas1_scalar::norm1(x[iamin(n, x)]);
-}
-
-f32 amin(usize n, const f32* x, isize incx) noexcept {
-    if (n == 0 || incx <= 0) return 0.0f;
+template <LinalgScalar T>
+RealOf<T> amin(usize n, const T* x, isize incx) noexcept {
+    if (n == 0 || incx <= 0) return RealOf<T>{0};
     return blas1_scalar::norm1(x[as<isize>(iamin(n, x, incx)) * incx]);
 }
 
-f64 amin(usize n, const f64* x, isize incx) noexcept {
-    if (n == 0 || incx <= 0) return 0.0;
-    return blas1_scalar::norm1(x[as<isize>(iamin(n, x, incx)) * incx]);
-}
-
-f32 amin(usize n, const c32* x, isize incx) noexcept {
-    if (n == 0 || incx <= 0) return 0.0f;
-    return blas1_scalar::norm1(x[as<isize>(iamin(n, x, incx)) * incx]);
-}
-
-f64 amin(usize n, const c64* x, isize incx) noexcept {
-    if (n == 0 || incx <= 0) return 0.0;
-    return blas1_scalar::norm1(x[as<isize>(iamin(n, x, incx)) * incx]);
-}
-
-void rotg(f32& a, f32& b, f32& c, f32& s) noexcept {
+template <RealScalar R>
+void rotg(R& a, R& b, R& c, R& s) noexcept {
     blas1_scalar::rotg_real(a, b, c, s);
 }
 
-void rotg(f64& a, f64& b, f64& c, f64& s) noexcept {
-    blas1_scalar::rotg_real(a, b, c, s);
-}
-
-void rotg(c32& a, c32 b, f32& c, c32& s) noexcept {
+template <ComplexScalar C>
+void rotg(C& a, C b, RealOf<C>& c, C& s) noexcept {
     blas1_scalar::rotg_complex(a, b, c, s);
 }
 
-void rotg(c64& a, c64 b, f64& c, c64& s) noexcept {
-    blas1_scalar::rotg_complex(a, b, c, s);
-}
-
-void rot(usize n, f32* x, isize incx, f32* y, isize incy, f32 c, f32 s) noexcept {
+template <LinalgScalar T>
+void rot(usize n, T* x, isize incx, T* y, isize incy, RealOf<T> c, T s) noexcept {
     if (incx == 1 && incy == 1) { rot(n, x, y, c, s); return; }
     blas1_scalar::rot_strided(n, x, incx, y, incy, c, s);
 }
 
-void rot(usize n, f64* x, isize incx, f64* y, isize incy, f64 c, f64 s) noexcept {
+template <ComplexScalar C>
+void rot(usize n, C* x, isize incx, C* y, isize incy, RealOf<C> c, RealOf<C> s) noexcept {
     if (incx == 1 && incy == 1) { rot(n, x, y, c, s); return; }
     blas1_scalar::rot_strided(n, x, incx, y, incy, c, s);
 }
 
-void rot(usize n, c32* x, isize incx, c32* y, isize incy, f32 c, f32 s) noexcept {
-    if (incx == 1 && incy == 1) { rot(n, x, y, c, s); return; }
-    blas1_scalar::rot_strided(n, x, incx, y, incy, c, s);
-}
-
-void rot(usize n, c64* x, isize incx, c64* y, isize incy, f64 c, f64 s) noexcept {
-    if (incx == 1 && incy == 1) { rot(n, x, y, c, s); return; }
-    blas1_scalar::rot_strided(n, x, incx, y, incy, c, s);
-}
-
-void rot(usize n, c32* x, isize incx, c32* y, isize incy, f32 c, c32 s) noexcept {
-    if (incx == 1 && incy == 1) { rot(n, x, y, c, s); return; }
-    blas1_scalar::rot_strided(n, x, incx, y, incy, c, s);
-}
-
-void rot(usize n, c64* x, isize incx, c64* y, isize incy, f64 c, c64 s) noexcept {
-    if (incx == 1 && incy == 1) { rot(n, x, y, c, s); return; }
-    blas1_scalar::rot_strided(n, x, incx, y, incy, c, s);
-}
-
-void rotmg(f32& d1, f32& d2, f32& x1, f32 y1, f32* param) noexcept {
+template <RealScalar R>
+void rotmg(R& d1, R& d2, R& x1, R y1, R* param) noexcept {
     blas1_scalar::rotmg_real(d1, d2, x1, y1, param);
 }
 
-void rotmg(f64& d1, f64& d2, f64& x1, f64 y1, f64* param) noexcept {
-    blas1_scalar::rotmg_real(d1, d2, x1, y1, param);
-}
-
-void rotm(usize n, f32* x, isize incx, f32* y, isize incy, const f32* param) noexcept {
+template <RealScalar R>
+void rotm(usize n, R* x, isize incx, R* y, isize incy, const R* param) noexcept {
     if (incx == 1 && incy == 1) { rotm(n, x, y, param); return; }
     blas1_scalar::rotm_strided(n, x, incx, y, incy, param);
 }
 
-void rotm(usize n, f64* x, isize incx, f64* y, isize incy, const f64* param) noexcept {
-    if (incx == 1 && incy == 1) { rotm(n, x, y, param); return; }
-    blas1_scalar::rotm_strided(n, x, incx, y, incy, param);
-}
+template void swap<f32>(usize, f32*, isize, f32*, isize) noexcept;
+template void swap<f64>(usize, f64*, isize, f64*, isize) noexcept;
+template void swap<c32>(usize, c32*, isize, c32*, isize) noexcept;
+template void swap<c64>(usize, c64*, isize, c64*, isize) noexcept;
+
+template void copy<f32>(usize, const f32*, isize, f32*, isize) noexcept;
+template void copy<f64>(usize, const f64*, isize, f64*, isize) noexcept;
+template void copy<c32>(usize, const c32*, isize, c32*, isize) noexcept;
+template void copy<c64>(usize, const c64*, isize, c64*, isize) noexcept;
+
+template void scal<f32>(usize, f32, f32*, isize) noexcept;
+template void scal<f64>(usize, f64, f64*, isize) noexcept;
+template void scal<c32>(usize, c32, c32*, isize) noexcept;
+template void scal<c64>(usize, c64, c64*, isize) noexcept;
+template void scal<c32>(usize, f32, c32*, isize) noexcept;
+template void scal<c64>(usize, f64, c64*, isize) noexcept;
+
+template void axpy<f32>(usize, f32, const f32*, isize, f32*, isize) noexcept;
+template void axpy<f64>(usize, f64, const f64*, isize, f64*, isize) noexcept;
+template void axpy<c32>(usize, c32, const c32*, isize, c32*, isize) noexcept;
+template void axpy<c64>(usize, c64, const c64*, isize, c64*, isize) noexcept;
+
+template void axpyc<c32>(usize, c32, const c32*, isize, c32*, isize) noexcept;
+template void axpyc<c64>(usize, c64, const c64*, isize, c64*, isize) noexcept;
+
+template void axpby<f32>(usize, f32, const f32*, isize, f32, f32*, isize) noexcept;
+template void axpby<f64>(usize, f64, const f64*, isize, f64, f64*, isize) noexcept;
+template void axpby<c32>(usize, c32, const c32*, isize, c32, c32*, isize) noexcept;
+template void axpby<c64>(usize, c64, const c64*, isize, c64, c64*, isize) noexcept;
+
+template f32 dot<f32>(usize, const f32*, isize, const f32*, isize) noexcept;
+template f64 dot<f64>(usize, const f64*, isize, const f64*, isize) noexcept;
+
+template c32 dotc<c32>(usize, const c32*, isize, const c32*, isize) noexcept;
+template c64 dotc<c64>(usize, const c64*, isize, const c64*, isize) noexcept;
+
+template c32 dotu<c32>(usize, const c32*, isize, const c32*, isize) noexcept;
+template c64 dotu<c64>(usize, const c64*, isize, const c64*, isize) noexcept;
+
+template f32 nrm2<f32>(usize, const f32*, isize) noexcept;
+template f64 nrm2<f64>(usize, const f64*, isize) noexcept;
+template f32 nrm2<c32>(usize, const c32*, isize) noexcept;
+template f64 nrm2<c64>(usize, const c64*, isize) noexcept;
+
+template f32 asum<f32>(usize, const f32*, isize) noexcept;
+template f64 asum<f64>(usize, const f64*, isize) noexcept;
+template f32 asum<c32>(usize, const c32*, isize) noexcept;
+template f64 asum<c64>(usize, const c64*, isize) noexcept;
+
+template f32 sum<f32>(usize, const f32*, isize) noexcept;
+template f64 sum<f64>(usize, const f64*, isize) noexcept;
+template f32 sum<c32>(usize, const c32*, isize) noexcept;
+template f64 sum<c64>(usize, const c64*, isize) noexcept;
+
+template usize iamax<f32>(usize, const f32*, isize) noexcept;
+template usize iamax<f64>(usize, const f64*, isize) noexcept;
+template usize iamax<c32>(usize, const c32*, isize) noexcept;
+template usize iamax<c64>(usize, const c64*, isize) noexcept;
+
+template usize iamin<f32>(usize, const f32*, isize) noexcept;
+template usize iamin<f64>(usize, const f64*, isize) noexcept;
+template usize iamin<c32>(usize, const c32*, isize) noexcept;
+template usize iamin<c64>(usize, const c64*, isize) noexcept;
+
+template f32 amax<f32>(usize, const f32*) noexcept;
+template f64 amax<f64>(usize, const f64*) noexcept;
+template f32 amax<c32>(usize, const c32*) noexcept;
+template f64 amax<c64>(usize, const c64*) noexcept;
+
+template f32 amax<f32>(usize, const f32*, isize) noexcept;
+template f64 amax<f64>(usize, const f64*, isize) noexcept;
+template f32 amax<c32>(usize, const c32*, isize) noexcept;
+template f64 amax<c64>(usize, const c64*, isize) noexcept;
+
+template f32 amin<f32>(usize, const f32*) noexcept;
+template f64 amin<f64>(usize, const f64*) noexcept;
+template f32 amin<c32>(usize, const c32*) noexcept;
+template f64 amin<c64>(usize, const c64*) noexcept;
+
+template f32 amin<f32>(usize, const f32*, isize) noexcept;
+template f64 amin<f64>(usize, const f64*, isize) noexcept;
+template f32 amin<c32>(usize, const c32*, isize) noexcept;
+template f64 amin<c64>(usize, const c64*, isize) noexcept;
+
+template void rotg<f32>(f32&, f32&, f32&, f32&) noexcept;
+template void rotg<f64>(f64&, f64&, f64&, f64&) noexcept;
+template void rotg<c32>(c32&, c32, f32&, c32&) noexcept;
+template void rotg<c64>(c64&, c64, f64&, c64&) noexcept;
+
+template void rot<f32>(usize, f32*, isize, f32*, isize, f32, f32) noexcept;
+template void rot<f64>(usize, f64*, isize, f64*, isize, f64, f64) noexcept;
+template void rot<c32>(usize, c32*, isize, c32*, isize, f32, c32) noexcept;
+template void rot<c64>(usize, c64*, isize, c64*, isize, f64, c64) noexcept;
+template void rot<c32>(usize, c32*, isize, c32*, isize, f32, f32) noexcept;
+template void rot<c64>(usize, c64*, isize, c64*, isize, f64, f64) noexcept;
+
+template void rotmg<f32>(f32&, f32&, f32&, f32, f32*) noexcept;
+template void rotmg<f64>(f64&, f64&, f64&, f64, f64*) noexcept;
+
+template void rotm<f32>(usize, f32*, isize, f32*, isize, const f32*) noexcept;
+template void rotm<f64>(usize, f64*, isize, f64*, isize, const f64*) noexcept;
 
 } // namespace blas
 

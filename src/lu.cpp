@@ -79,7 +79,7 @@ bool lu_recursive_impl(T* A, usize lda, i32* piv, usize m, usize n, usize offset
 
     const usize base_n = kIsComplex<T> ? ((m >= 128) ? 16 : 16) : ((m >= 256) ? 32 : 48);
     if (n <= base_n) {
-        return lu_panel(A, lda, piv, m, n, offset_row);
+        return lapack::lu_panel(m, n, A, lda, piv, offset_row);
     }
 
     const usize n1 = n / 2;

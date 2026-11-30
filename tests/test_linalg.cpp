@@ -5984,6 +5984,301 @@ void test_api_v1_safe_wrappers() {
     }
 }
 
+void test_api_v1_2_strided_and_new_wrappers() {
+    using keel::Array;
+    using keel::ArrayRef;
+    using keel::c64;
+    using keel::ErrorCode;
+    using keel::f32;
+    using keel::f64;
+    using keel::i32;
+    using keel::MatRef;
+    using keel::MutArrayRef;
+    using keel::MutMatRef;
+    using keel::MutRowMatRef;
+    using keel::RowMatRef;
+    using keel::usize;
+
+    // 1. Explicit template instantiations on blas::* and lapack::lu_panel
+    {
+        f64 x[3] = {1.0, 2.0, 3.0};
+        f64 y[3] = {4.0, 5.0, 6.0};
+        CHECK(keel::abs(keel::linalg::blas::dot<f64>(3, x, y) - 32.0) < 1e-12);
+
+        f64 a_lu[4] = {2.0, 4.0, 1.0, 5.0};
+        i32 piv[2] = {};
+        CHECK(keel::linalg::lapack::lu_panel<f64>(2, 2, a_lu, 2, piv, 0));
+    }
+
+    // 2. Complete StridedVecRef / MutStridedVecRef BLAS-1 suite on MatRef::row(i) and MatRef::diag()
+    {
+        f64 m_buf[9] = {
+            1.0, 2.0, 3.0, // col 0
+            4.0, 5.0, 6.0, // col 1
+            7.0, 8.0, 9.0  // col 2
+        };
+        MutMatRef<f64> m(m_buf, 3, 3);
+        // Trace via sum(m.diag()) directly on MutMatRef without .as_ref()!
+        CHECK(keel::abs(keel::linalg::sum(m.diag()) - 15.0) < 1e-12);
+        CHECK(keel::abs(keel::linalg::asum(m.row(0)) - 12.0) < 1e-12);
+        CHECK(keel::linalg::iamax(m.row(0)) == usize{2});
+        CHECK(keel::linalg::iamin(m.row(0)) == usize{0});
+        CHECK(keel::abs(keel::linalg::amax(m.row(0)) - 7.0) < 1e-12);
+        CHECK(keel::abs(keel::linalg::amin(m.row(0)) - 1.0) < 1e-12);
+
+        const auto row_dot = keel::linalg::dot(m.row(0), m.row(1));
+        // [1, 4, 7] . [2, 5, 8] = 2 + 20 + 56 = 78
+        CHECK(row_dot.is_ok() && keel::abs(*row_dot - 78.0) < 1e-12);
+
+        f64 contig_v[3] = {1.0, -1.0, 2.0};
+        const auto mixed_dot = keel::linalg::dot(m.row(0), ArrayRef<f64>(contig_v, 3));
+        // 1*1 + 4*(-1) + 7*2 = 11
+        CHECK(mixed_dot.is_ok() && keel::abs(*mixed_dot - 11.0) < 1e-12);
+
+        CHECK(keel::linalg::axpby(2.0, m.row(0), 0.5, m.row(2)).is_ok());
+        // row 2 was [3, 6, 9] -> 2*[1,4,7] + 0.5*[3,6,9] = [3.5, 11.0, 18.5]
+        CHECK(keel::abs(m(2, 0) - 3.5) < 1e-12 && keel::abs(m(2, 2) - 18.5) < 1e-12);
+
+        const auto giv = keel::linalg::rotg(3.0, 4.0);
+        CHECK(keel::linalg::rot(giv.c, giv.s, m.row(0), m.row(1)).is_ok());
+        const auto mg = keel::linalg::rotmg(2.0, 3.0, 4.0, 1.5);
+        CHECK(keel::linalg::rotm(mg.param, m.row(0), m.row(1)).is_ok());
+
+        f32 mf_buf[6] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
+        MatRef<f32> mf(mf_buf, 2, 3);
+        const auto dsd = keel::linalg::dsdot(mf.row(0), mf.row(1));
+        const auto sds = keel::linalg::sdsdot(10.0f, mf.row(0), mf.row(1));
+        // [1, 3, 5] . [2, 4, 6] = 2 + 12 + 30 = 44
+        CHECK(dsd.is_ok() && keel::abs(*dsd - 44.0) < 1e-12);
+        CHECK(sds.is_ok() && keel::abs(*sds - 54.0f) < 1e-5f);
+
+        c64 mc_buf[4] = {c64(1.0, 2.0), c64(0.0, 1.0), c64(3.0, -1.0), c64(2.0, 0.0)};
+        MutMatRef<c64> mc(mc_buf, 2, 2);
+        keel::linalg::scal(2.0, mc.row(0)); // real-on-complex strided scal
+        CHECK(keel::abs(mc(0, 0) - c64(2.0, 4.0)) < 1e-12 && keel::abs(mc(0, 1) - c64(6.0, -2.0)) < 1e-12);
+        const auto dc = keel::linalg::dotc(mc.row(0), mc.row(1));
+        const auto du = keel::linalg::dotu(mc.row(0), mc.row(1));
+        CHECK(dc.is_ok() && du.is_ok());
+        CHECK(keel::linalg::axpyc(c64(1.0, -1.0), mc.row(0), mc.row(1)).is_ok());
+    }
+
+    // 3. Zero-sized empty BLAS-2 & BLAS-3 no-op vs dimension mismatch
+    {
+        MatRef<f64> empty_m{};
+        MutMatRef<f64> empty_mut{};
+        ArrayRef<f64> empty_v{};
+        MutArrayRef<f64> empty_mv{};
+        f64 one = 1.0;
+        CHECK(keel::linalg::gemv(empty_m, empty_v, empty_mv).is_ok());
+        CHECK(keel::linalg::gemv(empty_m, ArrayRef<f64>(&one, 1), empty_mv).code == ErrorCode::InvalidArgument);
+        CHECK(keel::linalg::matmul(empty_m, empty_m, empty_mut).is_ok());
+        CHECK(keel::linalg::syrk(empty_m, 1.0, 0.0, empty_mut).is_ok());
+        CHECK(keel::linalg::gemmt(empty_m, empty_m, keel::linalg::MatrixUplo::Lower, 1.0, 0.0, empty_mut).is_ok());
+    }
+
+    // 4. Zero-copy submatrix BLAS-2/3 + syr2, her2, syr2k, her2k, gemmt + RowMajor matmul
+    {
+        Array<f64> big_a(36, 0.0), big_b(36, 0.0), big_c(36, -99.0);
+        MutMatRef<f64> A(big_a, 6, 6), B(big_b, 6, 6), C(big_c, 6, 6);
+        for (usize j = 0; j < 6; ++j) {
+            for (usize i = 0; i < 6; ++i) {
+                A(i, j) = det_val(i, j, 910);
+                B(i, j) = det_val(i, j, 911);
+            }
+        }
+        auto a_sub = A.submatrix(1, 2, 3, 2); // 3x2 inside 6x6
+        auto b_sub = B.submatrix(2, 1, 2, 3); // 2x3 inside 6x6
+        auto c_sub = C.submatrix(1, 1, 3, 3); // 3x3 inside 6x6
+        CHECK(keel::linalg::matmul(a_sub, b_sub, c_sub).is_ok());
+        for (usize j = 0; j < 3; ++j) {
+            for (usize i = 0; i < 3; ++i) {
+                f64 expected = 0.0;
+                for (usize p = 0; p < 2; ++p) expected += a_sub(i, p) * b_sub(p, j);
+                CHECK(keel::abs(c_sub(i, j) - expected) < 1e-12);
+            }
+        }
+        CHECK(C(0, 0) == -99.0 && C(5, 5) == -99.0); // Surrounding padding untouched!
+
+        // RowMajor submatrix matmul & mixed RowMatRef x MatRef -> MutMatRef
+        f64 rm_a_buf[6] = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0}; // 2x3 row-major: row0=[1,2,3], row1=[4,5,6]
+        f64 rm_b_buf[6] = {1.0, 0.0, 0.0, 1.0, 2.0, -1.0}; // 3x2 row-major: row0=[1,0], row1=[0,1], row2=[2,-1]
+        f64 rm_c_buf[4] = {};
+        RowMatRef<f64> rma(rm_a_buf, 2, 3);
+        RowMatRef<f64> rmb(rm_b_buf, 3, 2);
+        MutRowMatRef<f64> rmc(rm_c_buf, 2, 2);
+        CHECK(keel::linalg::matmul(rma, rmb, rmc).is_ok());
+        // rmc(0,0) = 1*1 + 2*0 + 3*2 = 7; rmc(0,1) = 1*0 + 2*1 + 3*(-1) = -1
+        CHECK(keel::abs(rmc(0, 0) - 7.0) < 1e-12 && keel::abs(rmc(0, 1) + 1.0) < 1e-12);
+
+        // syr2, syr2k, gemmt on submatrices
+        c_sub.fill(0.0);
+        CHECK(keel::linalg::syr2(A.row(0).slice(0, 3), B.col(0).slice(0, 3), 1.5, keel::linalg::MatrixUplo::Lower, c_sub).is_ok());
+        CHECK(keel::abs(c_sub(2, 0) - 1.5 * (A(0, 2) * B(0, 0) + B(2, 0) * A(0, 0))) < 1e-12);
+        CHECK(c_sub(0, 2) == 0.0);
+
+        auto b_same = B.submatrix(1, 2, 3, 2);
+        c_sub.fill(0.0);
+        CHECK(keel::linalg::syr2k(a_sub, b_same, keel::linalg::MatrixUplo::Lower, keel::linalg::MatrixTranspose::NoTrans, 1.0, 0.0, c_sub).is_ok());
+        f64 s2k_20 = 0.0;
+        for (usize p = 0; p < 2; ++p) s2k_20 += a_sub(2, p) * b_same(0, p) + b_same(2, p) * a_sub(0, p);
+        CHECK(keel::abs(c_sub(2, 0) - s2k_20) < 1e-12 && c_sub(0, 2) == 0.0);
+
+        c_sub.fill(-7.0);
+        CHECK(keel::linalg::gemmt(a_sub, b_sub, keel::linalg::MatrixUplo::Upper, 1.0, 0.0, c_sub).is_ok());
+        CHECK(c_sub(2, 0) == -7.0); // Lower triangle untouched!
+        CHECK(keel::abs(c_sub(0, 2) - (a_sub(0, 0) * b_sub(0, 2) + a_sub(0, 1) * b_sub(1, 2))) < 1e-12);
+
+        // Complex her2 & her2k
+        Array<c64> hc_a(9), hc_b(9), hc_c(9, c64(0.0, 0.0));
+        for (usize i = 0; i < 9; ++i) {
+            hc_a[i] = det_cval(i, 0, 920);
+            hc_b[i] = det_cval(i, 1, 921);
+        }
+        MutMatRef<c64> hca(hc_a, 3, 3), hcb(hc_b, 3, 3), hcc(hc_c, 3, 3);
+        CHECK(keel::linalg::her2(hca.col(0), hcb.col(0), c64(1.0, 0.5), hcc).is_ok());
+        CHECK(keel::abs(hcc(0, 0).imag()) < 1e-12);
+        CHECK(keel::linalg::her2k(hca, hcb, c64(0.5, -0.25), 1.0, hcc).is_ok());
+    }
+
+    // 5. LAPACK submatrix solvers & new orthogonal / Hessenberg / single-RHS wrappers
+    {
+        // LU, Cholesky, solve, SVD, eig_sym, schur_real on submatrices
+        Array<f64> pad_spd(36, -55.0), pad_rhs(30, -55.0), pad_x(30, -55.0);
+        MutMatRef<f64> M_spd(pad_spd, 6, 6), M_rhs(pad_rhs, 6, 5), M_x(pad_x, 6, 5);
+        auto spd = M_spd.submatrix(1, 1, 3, 3);
+        spd(0, 0) = 10.0; spd(0, 1) = 2.0;  spd(0, 2) = 1.0;
+        spd(1, 0) = 2.0;  spd(1, 1) = 8.0;  spd(1, 2) = -1.0;
+        spd(2, 0) = 1.0;  spd(2, 1) = -1.0; spd(2, 2) = 7.0;
+        auto rhs = M_rhs.submatrix(1, 1, 3, 2);
+        auto x_sol = M_x.submatrix(2, 1, 3, 2);
+        for (usize r = 0; r < 3; ++r) {
+            rhs(r, 0) = spd(r, 0) + 2.0 * spd(r, 1) + 3.0 * spd(r, 2);
+            rhs(r, 1) = -spd(r, 0) + spd(r, 2);
+        }
+        CHECK(keel::linalg::solve(spd, rhs, x_sol).is_ok());
+        CHECK(keel::abs(x_sol(0, 0) - 1.0) < 1e-11 && keel::abs(x_sol(1, 0) - 2.0) < 1e-11 && keel::abs(x_sol(2, 0) - 3.0) < 1e-11);
+        CHECK(keel::abs(x_sol(0, 1) + 1.0) < 1e-11 && keel::abs(x_sol(1, 1)) < 1e-11 && keel::abs(x_sol(2, 1) - 1.0) < 1e-11);
+
+        // SVD, eig_sym, schur_real on spd submatrix
+        Array<f64> pad_u(36, 0.0), pad_v(36, 0.0), pad_t(36, 0.0);
+        MutMatRef<f64> U_big(pad_u, 6, 6), V_big(pad_v, 6, 6), T_big(pad_t, 6, 6);
+        f64 s_vals[3] = {}, d_vals[3] = {};
+        CHECK(keel::linalg::svd_full(spd, U_big.submatrix(1, 1, 3, 3), MutArrayRef<f64>(s_vals, 3), V_big.submatrix(1, 1, 3, 3)).is_ok());
+        CHECK(s_vals[0] >= s_vals[1] && s_vals[1] >= s_vals[2] && s_vals[2] > 0.0);
+        CHECK(keel::linalg::eig_sym(spd, U_big.submatrix(1, 1, 3, 3), MutArrayRef<f64>(d_vals, 3)).is_ok());
+        CHECK(keel::abs(d_vals[2] - s_vals[0]) < 1e-11);
+        CHECK(keel::linalg::schur_real(spd, U_big.submatrix(1, 1, 3, 3), T_big.submatrix(1, 1, 3, 3)).is_ok());
+        CHECK(keel::abs(keel::linalg::sum(T_big.submatrix(1, 1, 3, 3).diag()) - 25.0) < 1e-11);
+
+        // In-place cholesky_factor + cholesky_solve on submatrix
+        CHECK(keel::linalg::cholesky_factor(spd).is_ok());
+        CHECK(keel::linalg::cholesky_solve(spd, rhs).is_ok());
+        CHECK(keel::abs(rhs(2, 0) - 3.0) < 1e-11 && keel::abs(rhs(2, 1) - 1.0) < 1e-11);
+
+        // Single-RHS ldl_bunch_kaufman_solve, sym_bunch_kaufman_solve, tri_solve
+        f64 bk_a[9] = {0.0, 2.0, 1.0, 2.0, 0.0, -1.0, 1.0, -1.0, 4.0};
+        f64 bk_b1[3] = {3.0, 1.0, 4.0}; // exact x = [1, 1, 1]
+        f64 bk_b2[3] = {3.0, 1.0, 4.0};
+        i32 ipiv[3] = {};
+        f64 bk_a2[9];
+        for (usize i = 0; i < 9; ++i) bk_a2[i] = bk_a[i];
+        MutMatRef<f64> mbk1(bk_a, 3, 3), mbk2(bk_a2, 3, 3);
+        CHECK(keel::linalg::ldl_bunch_kaufman(mbk1, MutArrayRef<i32>(ipiv, 3)).is_ok());
+        CHECK(keel::linalg::ldl_bunch_kaufman_solve(mbk1, ArrayRef<i32>(ipiv, 3), MutArrayRef<f64>(bk_b1, 3)).is_ok());
+        for (usize i = 0; i < 3; ++i) CHECK(keel::abs(bk_b1[i] - 1.0) < 1e-12);
+
+        CHECK(keel::linalg::sym_bunch_kaufman(mbk2, MutArrayRef<i32>(ipiv, 3)).is_ok());
+        CHECK(keel::linalg::sym_bunch_kaufman_solve(mbk2, ArrayRef<i32>(ipiv, 3), MutArrayRef<f64>(bk_b2, 3)).is_ok());
+        for (usize i = 0; i < 3; ++i) CHECK(keel::abs(bk_b2[i] - 1.0) < 1e-12);
+
+        f64 tri_a[4] = {2.0, 0.0, 3.0, 4.0}; // Upper [2, 3; 0, 4]
+        f64 tri_b[2] = {8.0, 8.0}; // 4*x1 = 8 => x1 = 2; 2*x0 + 6 = 8 => x0 = 1
+        CHECK(keel::linalg::tri_solve(MatRef<f64>(tri_a, 2, 2), MutArrayRef<f64>(tri_b, 2)).is_ok());
+        CHECK(keel::abs(tri_b[0] - 1.0) < 1e-12 && keel::abs(tri_b[1] - 2.0) < 1e-12);
+
+        // QL, RQ, RZ, bidiag_factor, hess_factor / hess_generate / hess_multiply
+        {
+            f64 ql_orig[12] = {}, ql_work[12] = {}, ql_c[16] = {}, ql_tau[3] = {};
+            for (usize i = 0; i < 12; ++i) ql_orig[i] = ql_work[i] = det_val(i, 3, 930);
+            MutMatRef<f64> mql(ql_work, 4, 3);
+            CHECK(keel::linalg::ql_factor(mql, MutArrayRef<f64>(ql_tau, 3)).is_ok());
+            MutMatRef<f64> qc(ql_c, 4, 4);
+            qc.fill(0.0);
+            qc.diag().fill(1.0);
+            CHECK(keel::linalg::ql_multiply(mql, ArrayRef<f64>(ql_tau, 3), keel::linalg::MatrixSide::Left, keel::linalg::MatrixTranspose::NoTrans, qc).is_ok());
+            CHECK(keel::linalg::ql_generate(ArrayRef<f64>(ql_tau, 3), 3, mql).is_ok());
+            for (usize j = 0; j < 3; ++j)
+                for (usize i = 0; i < 4; ++i) CHECK(keel::abs(mql(i, j) - qc(i, j + 1)) < 1e-12);
+        }
+        {
+            f64 rq_work[12] = {}, rq_c[16] = {}, rq_tau[3] = {};
+            for (usize i = 0; i < 12; ++i) rq_work[i] = det_val(i, 4, 931);
+            MutMatRef<f64> mrq(rq_work, 3, 4);
+            CHECK(keel::linalg::rq_factor(mrq, MutArrayRef<f64>(rq_tau, 3)).is_ok());
+            MutMatRef<f64> qc(rq_c, 4, 4);
+            qc.fill(0.0);
+            qc.diag().fill(1.0);
+            CHECK(keel::linalg::rq_multiply(mrq, ArrayRef<f64>(rq_tau, 3), keel::linalg::MatrixSide::Left, keel::linalg::MatrixTranspose::NoTrans, qc).is_ok());
+            CHECK(keel::linalg::rq_generate(ArrayRef<f64>(rq_tau, 3), 3, mrq).is_ok());
+            for (usize j = 0; j < 4; ++j)
+                for (usize i = 0; i < 3; ++i) CHECK(keel::abs(mrq(i, j) - qc(i + 1, j)) < 1e-12);
+        }
+        {
+            // RZ: upper trapezoidal 2x4 -> R * Z
+            f64 rz_orig[8] = {3.0, 0.0, 1.0, 4.0, -2.0, 1.0, 0.5, -1.5};
+            f64 rz_work[8];
+            for (usize i = 0; i < 8; ++i) rz_work[i] = rz_orig[i];
+            f64 rz_tau[2] = {};
+            MutMatRef<f64> mrz(rz_work, 2, 4);
+            CHECK(keel::linalg::rz_factor(mrz, MutArrayRef<f64>(rz_tau, 2)).is_ok());
+            f64 z_mat[16] = {};
+            MutMatRef<f64> mz(z_mat, 4, 4);
+            mz.diag().fill(1.0);
+            CHECK(keel::linalg::rz_multiply(mrz, ArrayRef<f64>(rz_tau, 2), keel::linalg::MatrixSide::Left, keel::linalg::MatrixTranspose::NoTrans, mz).is_ok());
+            // Check Z * Z^T = I
+            f64 zzt[16] = {};
+            MutMatRef<f64> mzzt(zzt, 4, 4);
+            CHECK(keel::linalg::matmul(mz, keel::linalg::MatrixTranspose::NoTrans, mz, keel::linalg::MatrixTranspose::Trans, mzzt).is_ok());
+            mzzt.diag().fill(0.0);
+            CHECK(keel::linalg::matrix_norm(mzzt).value() < 1e-12);
+        }
+        {
+            f64 bd_a[12] = {}, bd_d[3] = {}, bd_e[2] = {}, bd_tq[3] = {}, bd_tp[3] = {};
+            for (usize i = 0; i < 12; ++i) bd_a[i] = det_val(i, 5, 932);
+            CHECK(keel::linalg::bidiag_factor(
+                      MutMatRef<f64>(bd_a, 4, 3), MutArrayRef<f64>(bd_d, 3), MutArrayRef<f64>(bd_e, 2),
+                      MutArrayRef<f64>(bd_tq, 3), MutArrayRef<f64>(bd_tp, 3)
+                  )
+                      .is_ok());
+        }
+        {
+            // Hessenberg factor + generate + multiply: Q^T * A * Q = H
+            f64 ha_orig[16] = {}, ha_work[16] = {}, hq_buf[16] = {}, htau[3] = {};
+            for (usize i = 0; i < 16; ++i) ha_orig[i] = ha_work[i] = det_val(i, 6, 933);
+            MutMatRef<f64> mha(ha_work, 4, 4);
+            CHECK(keel::linalg::hess_factor(mha, MutArrayRef<f64>(htau, 3)).is_ok());
+
+            // Apply Q^T from left and Q from right to copy of A via hess_multiply
+            f64 hm_buf[16];
+            for (usize i = 0; i < 16; ++i) hm_buf[i] = ha_orig[i];
+            MutMatRef<f64> mhm(hm_buf, 4, 4);
+            CHECK(keel::linalg::hess_multiply(mha, ArrayRef<f64>(htau, 3), keel::linalg::MatrixSide::Left, keel::linalg::MatrixTranspose::Trans, mhm).is_ok());
+            CHECK(keel::linalg::hess_multiply(mha, ArrayRef<f64>(htau, 3), keel::linalg::MatrixSide::Right, keel::linalg::MatrixTranspose::NoTrans, mhm).is_ok());
+            // Lower Hessenberg zeros below subdiagonal: mhm(2,0), mhm(3,0), mhm(3,1) == 0
+            CHECK(keel::abs(mhm(2, 0)) < 1e-12 && keel::abs(mhm(3, 0)) < 1e-12 && keel::abs(mhm(3, 1)) < 1e-12);
+
+            for (usize i = 0; i < 16; ++i) hq_buf[i] = ha_work[i];
+            MutMatRef<f64> mhq(hq_buf, 4, 4);
+            CHECK(keel::linalg::hess_generate(ArrayRef<f64>(htau, 3), mhq).is_ok());
+            f64 qqt[16] = {};
+            MutMatRef<f64> mqqt(qqt, 4, 4);
+            CHECK(keel::linalg::matmul(mhq, keel::linalg::MatrixTranspose::NoTrans, mhq, keel::linalg::MatrixTranspose::Trans, mqqt).is_ok());
+            mqqt.diag().fill(0.0);
+            CHECK(keel::linalg::matrix_norm(mqqt).value() < 1e-12);
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -6015,6 +6310,7 @@ int main(int argc, char** argv) {
     test_matrix_functions_and_solvers();
     test_stage8_multithreading();
     test_api_v1_safe_wrappers();
+    test_api_v1_2_strided_and_new_wrappers();
 
     if (g_failures == 0) {
         keel::println("All keel::linalg::linalg tests passed.");

@@ -413,7 +413,7 @@ bool la_solve_small_fastpath(const T* A, usize lda, const T* B, usize ldb, T* X,
     for (usize col = 0; col < n; ++col) keel::mem_copy(LU_stack + col * n, A + col * lda, n * sizeof(T));
     for (usize col = 0; col < nrhs; ++col) keel::mem_copy(X + col * ldx, B + col * ldb, n * sizeof(T));
 
-    if (!lu_panel(LU_stack, n, piv_stack, n, n, 0)) return false;
+    if (!lapack::lu_panel(n, n, LU_stack, n, piv_stack, 0)) return false;
 
     row_permute(nrhs, X, ldx, 0, n, piv_stack, 1);
 

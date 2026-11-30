@@ -1588,27 +1588,29 @@ void solve_lu_tiny_complex(usize n, usize nrhs, const c64 *LU, const c64 *inv_di
 
 } // namespace linalg_detail
 
+namespace lapack {
+
+template <LinalgScalar T>
+bool lu_panel(usize m, usize n, T* a, usize lda, i32* piv, usize offset_row) noexcept {
+    if constexpr (IsSame<T, f32>) {
+        return HWY_DYNAMIC_DISPATCH(LuPanelFloatKernel)(a, lda, piv, m, n, offset_row);
+    } else if constexpr (IsSame<T, f64>) {
+        return HWY_DYNAMIC_DISPATCH(LuPanelDoubleKernel)(a, lda, piv, m, n, offset_row);
+    } else if constexpr (IsSame<T, c32>) {
+        return HWY_DYNAMIC_DISPATCH(LuPanelComplexFloatKernel)(a, lda, piv, m, n, offset_row);
+    } else {
+        return HWY_DYNAMIC_DISPATCH(LuPanelComplexDoubleKernel)(a, lda, piv, m, n, offset_row);
+    }
+}
+
+template bool lu_panel<f32>(usize, usize, f32*, usize, i32*, usize) noexcept;
+template bool lu_panel<f64>(usize, usize, f64*, usize, i32*, usize) noexcept;
+template bool lu_panel<c32>(usize, usize, c32*, usize, i32*, usize) noexcept;
+template bool lu_panel<c64>(usize, usize, c64*, usize, i32*, usize) noexcept;
+
+} // namespace lapack
+
 namespace blas {
-
-bool lu_panel(keel::f32 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
-{
-    return HWY_DYNAMIC_DISPATCH(LuPanelFloatKernel)(A, lda, piv, m, n, offset_row);
-}
-
-bool lu_panel(keel::f64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
-{
-    return HWY_DYNAMIC_DISPATCH(LuPanelDoubleKernel)(A, lda, piv, m, n, offset_row);
-}
-
-bool lu_panel(keel::c32 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
-{
-    return HWY_DYNAMIC_DISPATCH(LuPanelComplexFloatKernel)(A, lda, piv, m, n, offset_row);
-}
-
-bool lu_panel(keel::c64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
-{
-    return HWY_DYNAMIC_DISPATCH(LuPanelComplexDoubleKernel)(A, lda, piv, m, n, offset_row);
-}
 
 template <typename T>
 static void gemm_vec_n1_blas1(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize k, T alpha,
@@ -1673,157 +1675,116 @@ static void gemm_vec_n1_blas1(MatrixTranspose transa, MatrixTranspose transb, ke
     }
 }
 
-void gemm(MatrixTranspose transa, MatrixTranspose transb,
-          keel::usize m, keel::usize n, keel::usize k,
-          keel::f32 alpha, const keel::f32 *A, keel::usize lda,
-          const keel::f32 *B, keel::usize ldb,
-          keel::f32 beta, keel::f32 *C, keel::usize ldc) noexcept
-{
-    if (m == 0 || n == 0)
-        return;
-
-    if (n == 1) {
-        gemm_vec_n1_blas1(transa, transb, m, k, alpha, A, lda, B, ldb, beta, C);
-        keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
-        return;
-    }
-
-    HWY_DYNAMIC_DISPATCH(GemmFloatKernel)(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
-
-void gemm(MatrixTranspose transa, MatrixTranspose transb,
-          keel::usize m, keel::usize n, keel::usize k,
-          keel::f64 alpha, const keel::f64 *A, keel::usize lda,
-          const keel::f64 *B, keel::usize ldb,
-          keel::f64 beta, keel::f64 *C, keel::usize ldc) noexcept
-{
-    if (m == 0 || n == 0)
-        return;
-
-    // Fast GEMV dispatch for single-column RHS (avoids BLIS packing overhead).
-    if (n == 1) {
-        const keel::isize incx = (transb == MatrixTranspose::NoTrans) ? keel::isize(1) : keel::as<keel::isize>(ldb);
-        const keel::usize a_rows = (transa == MatrixTranspose::NoTrans) ? m : k;
-        const keel::usize a_cols = (transa == MatrixTranspose::NoTrans) ? k : m;
-        gemv(transa, a_rows, a_cols, alpha, A, lda, B, incx, beta, C, 1);
-        keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+template <LinalgScalar T>
+void gemm(
+    MatrixTranspose trans_a,
+    MatrixTranspose trans_b,
+    usize m,
+    usize n,
+    usize k,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    if (m == 0 || n == 0) {
         return;
     }
 
-    HWY_DYNAMIC_DISPATCH(GemmDoubleKernel)(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
-
-void gemm(MatrixTranspose transa, MatrixTranspose transb,
-          keel::usize m, keel::usize n, keel::usize k,
-          keel::c32 alpha, const keel::c32 *A, keel::usize lda,
-          const keel::c32 *B, keel::usize ldb,
-          keel::c32 beta, keel::c32 *C, keel::usize ldc) noexcept
-{
-    if (m == 0 || n == 0)
-        return;
-
-    if (n == 1) {
-        gemm_vec_n1_blas1(transa, transb, m, k, alpha, A, lda, B, ldb, beta, C);
-        keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
-        return;
-    }
-
-    HWY_DYNAMIC_DISPATCH(GemmComplexFloatKernel)(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
-
-void gemm(MatrixTranspose transa, MatrixTranspose transb,
-          keel::usize m, keel::usize n, keel::usize k,
-          keel::c64 alpha, const keel::c64 *A, keel::usize lda,
-          const keel::c64 *B, keel::usize ldb,
-          keel::c64 beta, keel::c64 *C, keel::usize ldc) noexcept
-{
-    if (m == 0 || n == 0)
-        return;
-
-    // Fast Highway GEMV dispatch for complex matrix-vector multiply (n == 1) and skinny tall-A x B (m > 4, n <= 4).
-    if (n == 1) {
-        const keel::usize a_rows = (transa == MatrixTranspose::NoTrans) ? m : k;
-        const keel::usize a_cols = (transa == MatrixTranspose::NoTrans) ? k : m;
-        if (transb == MatrixTranspose::NoTrans) {
-            gemv(transa, a_rows, a_cols, alpha, A, lda, B, 1, beta, C, 1);
-        } else if (transb == MatrixTranspose::Trans) {
-            gemv(transa, a_rows, a_cols, alpha, A, lda, B, keel::as<keel::isize>(ldb), beta, C, 1);
-        } else {
-            // ConjTrans on a 1 x k row vector B: conjugate into contiguous scratch buffer.
-            keel::ArenaTemp scratch = keel::get_scratch(nullptr);
-            auto x_buf = scratch.alloc_slice<keel::c64>(k, 64);
-            keel::c64 *x_ptr = x_buf.data();
-            for (keel::usize p = 0; p < k; ++p) {
-                x_ptr[p] = keel::conj(B[p * ldb]);
-            }
-            gemv(transa, a_rows, a_cols, alpha, A, lda, x_ptr, 1, beta, C, 1);
+    if constexpr (IsSame<T, f32>) {
+        if (n == 1) {
+            gemm_vec_n1_blas1(trans_a, trans_b, m, k, alpha, a, lda, b, ldb, beta, c);
+            keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+            return;
         }
-        keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
-        return;
-    }
-
-    if (m > 4 && n <= 4 && transb == MatrixTranspose::NoTrans) {
-        const keel::usize a_rows = (transa == MatrixTranspose::NoTrans) ? m : k;
-        const keel::usize a_cols = (transa == MatrixTranspose::NoTrans) ? k : m;
-        for (keel::usize j = 0; j < n; ++j) {
-            gemv(transa, a_rows, a_cols, alpha, A, lda, B + j * ldb, 1, beta, C + j * ldc, 1);
+        HWY_DYNAMIC_DISPATCH(GemmFloatKernel)(trans_a, trans_b, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+    } else if constexpr (IsSame<T, f64>) {
+        if (n == 1) {
+            const isize incx = (trans_b == MatrixTranspose::NoTrans) ? isize(1) : as<isize>(ldb);
+            const usize a_rows = (trans_a == MatrixTranspose::NoTrans) ? m : k;
+            const usize a_cols = (trans_a == MatrixTranspose::NoTrans) ? k : m;
+            gemv(trans_a, a_rows, a_cols, alpha, a, lda, b, incx, beta, c, 1);
+            keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+            return;
         }
-        keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
-        return;
-    }
-
-    HWY_DYNAMIC_DISPATCH(GemmComplexDoubleKernel)(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
-
-template <typename T>
-static void gemm_layout_dispatch(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb,
-                                 keel::usize m, keel::usize n, keel::usize k,
-                                 T alpha, const T *A, keel::usize lda,
-                                 const T *B, keel::usize ldb,
-                                 T beta, T *C, keel::usize ldc) noexcept
-{
-    if (layout == MatrixLayout::ColMajor) {
-        gemm(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+        HWY_DYNAMIC_DISPATCH(GemmDoubleKernel)(trans_a, trans_b, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+    } else if constexpr (IsSame<T, c32>) {
+        if (n == 1) {
+            gemm_vec_n1_blas1(trans_a, trans_b, m, k, alpha, a, lda, b, ldb, beta, c);
+            keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+            return;
+        }
+        HWY_DYNAMIC_DISPATCH(GemmComplexFloatKernel)(trans_a, trans_b, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
     } else {
-        gemm(transb, transa, n, m, k, alpha, B, ldb, A, lda, beta, C, ldc);
+        if (n == 1) {
+            const usize a_rows = (trans_a == MatrixTranspose::NoTrans) ? m : k;
+            const usize a_cols = (trans_a == MatrixTranspose::NoTrans) ? k : m;
+            if (trans_b == MatrixTranspose::NoTrans) {
+                gemv(trans_a, a_rows, a_cols, alpha, a, lda, b, 1, beta, c, 1);
+            } else if (trans_b == MatrixTranspose::Trans) {
+                gemv(trans_a, a_rows, a_cols, alpha, a, lda, b, as<isize>(ldb), beta, c, 1);
+            } else {
+                ArenaTemp scratch = get_scratch(nullptr);
+                auto x_buf = scratch.alloc_slice<c64>(k, 64);
+                c64* x_ptr = x_buf.data();
+                for (usize p = 0; p < k; ++p) {
+                    x_ptr[p] = conj(b[p * ldb]);
+                }
+                gemv(trans_a, a_rows, a_cols, alpha, a, lda, x_ptr, 1, beta, c, 1);
+            }
+            keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+            return;
+        }
+        if (m > 4 && n <= 4 && trans_b == MatrixTranspose::NoTrans) {
+            const usize a_rows = (trans_a == MatrixTranspose::NoTrans) ? m : k;
+            const usize a_cols = (trans_a == MatrixTranspose::NoTrans) ? k : m;
+            for (usize j = 0; j < n; ++j) {
+                gemv(trans_a, a_rows, a_cols, alpha, a, lda, b + j * ldb, 1, beta, c + j * ldc, 1);
+            }
+            keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+            return;
+        }
+        HWY_DYNAMIC_DISPATCH(GemmComplexDoubleKernel)(trans_a, trans_b, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
     }
 }
 
-void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb,
-          keel::usize m, keel::usize n, keel::usize k,
-          keel::f32 alpha, const keel::f32 *A, keel::usize lda,
-          const keel::f32 *B, keel::usize ldb,
-          keel::f32 beta, keel::f32 *C, keel::usize ldc) noexcept
-{
-    gemm_layout_dispatch(layout, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+template <LinalgScalar T>
+void gemm(
+    MatrixLayout layout,
+    MatrixTranspose trans_a,
+    MatrixTranspose trans_b,
+    usize m,
+    usize n,
+    usize k,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    if (layout == MatrixLayout::ColMajor) {
+        gemm(trans_a, trans_b, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+    } else {
+        gemm(trans_b, trans_a, n, m, k, alpha, b, ldb, a, lda, beta, c, ldc);
+    }
 }
 
-void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb,
-          keel::usize m, keel::usize n, keel::usize k,
-          keel::f64 alpha, const keel::f64 *A, keel::usize lda,
-          const keel::f64 *B, keel::usize ldb,
-          keel::f64 beta, keel::f64 *C, keel::usize ldc) noexcept
-{
-    gemm_layout_dispatch(layout, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
+template void gemm<f32>(MatrixTranspose, MatrixTranspose, usize, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize) noexcept;
+template void gemm<f64>(MatrixTranspose, MatrixTranspose, usize, usize, usize, f64, const f64*, usize, const f64*, usize, f64, f64*, usize) noexcept;
+template void gemm<c32>(MatrixTranspose, MatrixTranspose, usize, usize, usize, c32, const c32*, usize, const c32*, usize, c32, c32*, usize) noexcept;
+template void gemm<c64>(MatrixTranspose, MatrixTranspose, usize, usize, usize, c64, const c64*, usize, const c64*, usize, c64, c64*, usize) noexcept;
 
-void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb,
-          keel::usize m, keel::usize n, keel::usize k,
-          keel::c32 alpha, const keel::c32 *A, keel::usize lda,
-          const keel::c32 *B, keel::usize ldb,
-          keel::c32 beta, keel::c32 *C, keel::usize ldc) noexcept
-{
-    gemm_layout_dispatch(layout, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
-
-void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb,
-          keel::usize m, keel::usize n, keel::usize k,
-          keel::c64 alpha, const keel::c64 *A, keel::usize lda,
-          const keel::c64 *B, keel::usize ldb,
-          keel::c64 beta, keel::c64 *C, keel::usize ldc) noexcept
-{
-    gemm_layout_dispatch(layout, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
+template void gemm<f32>(MatrixLayout, MatrixTranspose, MatrixTranspose, usize, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize) noexcept;
+template void gemm<f64>(MatrixLayout, MatrixTranspose, MatrixTranspose, usize, usize, usize, f64, const f64*, usize, const f64*, usize, f64, f64*, usize) noexcept;
+template void gemm<c32>(MatrixLayout, MatrixTranspose, MatrixTranspose, usize, usize, usize, c32, const c32*, usize, const c32*, usize, c32, c32*, usize) noexcept;
+template void gemm<c64>(MatrixLayout, MatrixTranspose, MatrixTranspose, usize, usize, usize, c64, const c64*, usize, const c64*, usize, c64, c64*, usize) noexcept;
 
 } // namespace blas
 

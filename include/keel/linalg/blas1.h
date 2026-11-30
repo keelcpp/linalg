@@ -13,70 +13,53 @@ namespace keel::linalg::blas {
 // Low-Level BLAS Level 1 Kernels (Raw Pointers & Signed Strides)
 // ============================================================================
 
-void swap(usize n, f32* x, f32* y) noexcept;
-void swap(usize n, f64* x, f64* y) noexcept;
-void swap(usize n, c32* x, c32* y) noexcept;
-void swap(usize n, c64* x, c64* y) noexcept;
+template <LinalgScalar T>
+void swap(usize n, T* x, T* y) noexcept;
 
-void swap(usize n, f32* x, isize incx, f32* y, isize incy) noexcept;
-void swap(usize n, f64* x, isize incx, f64* y, isize incy) noexcept;
-void swap(usize n, c32* x, isize incx, c32* y, isize incy) noexcept;
-void swap(usize n, c64* x, isize incx, c64* y, isize incy) noexcept;
+template <LinalgScalar T>
+void swap(usize n, T* x, isize incx, T* y, isize incy) noexcept;
 
-void copy(usize n, const f32* x, f32* y) noexcept;
-void copy(usize n, const f64* x, f64* y) noexcept;
-void copy(usize n, const c32* x, c32* y) noexcept;
-void copy(usize n, const c64* x, c64* y) noexcept;
+template <LinalgScalar T>
+void copy(usize n, const T* x, T* y) noexcept;
 
-void copy(usize n, const f32* x, isize incx, f32* y, isize incy) noexcept;
-void copy(usize n, const f64* x, isize incx, f64* y, isize incy) noexcept;
-void copy(usize n, const c32* x, isize incx, c32* y, isize incy) noexcept;
-void copy(usize n, const c64* x, isize incx, c64* y, isize incy) noexcept;
+template <LinalgScalar T>
+void copy(usize n, const T* x, isize incx, T* y, isize incy) noexcept;
 
-void scal(usize n, f32 alpha, f32* x) noexcept;
-void scal(usize n, f64 alpha, f64* x) noexcept;
-void scal(usize n, c32 alpha, c32* x) noexcept;
-void scal(usize n, c64 alpha, c64* x) noexcept;
-void scal(usize n, f32 alpha, c32* x) noexcept;
-void scal(usize n, f64 alpha, c64* x) noexcept;
+template <LinalgScalar T>
+void scal(usize n, T alpha, T* x) noexcept;
 
-void scal(usize n, f32 alpha, f32* x, isize incx) noexcept;
-void scal(usize n, f64 alpha, f64* x, isize incx) noexcept;
-void scal(usize n, c32 alpha, c32* x, isize incx) noexcept;
-void scal(usize n, c64 alpha, c64* x, isize incx) noexcept;
-void scal(usize n, f32 alpha, c32* x, isize incx) noexcept;
-void scal(usize n, f64 alpha, c64* x, isize incx) noexcept;
+template <ComplexScalar C>
+void scal(usize n, RealOf<C> alpha, C* x) noexcept;
 
-void axpy(usize n, f32 alpha, const f32* x, f32* y) noexcept;
-void axpy(usize n, f64 alpha, const f64* x, f64* y) noexcept;
-void axpy(usize n, c32 alpha, const c32* x, c32* y) noexcept;
-void axpy(usize n, c64 alpha, const c64* x, c64* y) noexcept;
+template <LinalgScalar T>
+void scal(usize n, T alpha, T* x, isize incx) noexcept;
 
-void axpy(usize n, f32 alpha, const f32* x, isize incx, f32* y, isize incy) noexcept;
-void axpy(usize n, f64 alpha, const f64* x, isize incx, f64* y, isize incy) noexcept;
-void axpy(usize n, c32 alpha, const c32* x, isize incx, c32* y, isize incy) noexcept;
-void axpy(usize n, c64 alpha, const c64* x, isize incx, c64* y, isize incy) noexcept;
+template <ComplexScalar C>
+void scal(usize n, RealOf<C> alpha, C* x, isize incx) noexcept;
 
-void axpyc(usize n, c32 alpha, const c32* x, c32* y) noexcept;
-void axpyc(usize n, c64 alpha, const c64* x, c64* y) noexcept;
+template <LinalgScalar T>
+void axpy(usize n, ScalarOf<T> alpha, const T* x, T* y) noexcept;
 
-void axpyc(usize n, c32 alpha, const c32* x, isize incx, c32* y, isize incy) noexcept;
-void axpyc(usize n, c64 alpha, const c64* x, isize incx, c64* y, isize incy) noexcept;
+template <LinalgScalar T>
+void axpy(usize n, ScalarOf<T> alpha, const T* x, isize incx, T* y, isize incy) noexcept;
 
-void axpby(usize n, f32 alpha, const f32* x, f32 beta, f32* y) noexcept;
-void axpby(usize n, f64 alpha, const f64* x, f64 beta, f64* y) noexcept;
-void axpby(usize n, c32 alpha, const c32* x, c32 beta, c32* y) noexcept;
-void axpby(usize n, c64 alpha, const c64* x, c64 beta, c64* y) noexcept;
+template <ComplexScalar C>
+void axpyc(usize n, ScalarOf<C> alpha, const C* x, C* y) noexcept;
 
-void axpby(usize n, f32 alpha, const f32* x, isize incx, f32 beta, f32* y, isize incy) noexcept;
-void axpby(usize n, f64 alpha, const f64* x, isize incx, f64 beta, f64* y, isize incy) noexcept;
-void axpby(usize n, c32 alpha, const c32* x, isize incx, c32 beta, c32* y, isize incy) noexcept;
-void axpby(usize n, c64 alpha, const c64* x, isize incx, c64 beta, c64* y, isize incy) noexcept;
+template <ComplexScalar C>
+void axpyc(usize n, ScalarOf<C> alpha, const C* x, isize incx, C* y, isize incy) noexcept;
 
-[[nodiscard]] f32 dot(usize n, const f32* x, const f32* y) noexcept;
-[[nodiscard]] f64 dot(usize n, const f64* x, const f64* y) noexcept;
-[[nodiscard]] f32 dot(usize n, const f32* x, isize incx, const f32* y, isize incy) noexcept;
-[[nodiscard]] f64 dot(usize n, const f64* x, isize incx, const f64* y, isize incy) noexcept;
+template <LinalgScalar T>
+void axpby(usize n, ScalarOf<T> alpha, const T* x, ScalarOf<T> beta, T* y) noexcept;
+
+template <LinalgScalar T>
+void axpby(usize n, ScalarOf<T> alpha, const T* x, isize incx, ScalarOf<T> beta, T* y, isize incy) noexcept;
+
+template <RealScalar R>
+[[nodiscard]] R dot(usize n, const R* x, const R* y) noexcept;
+
+template <RealScalar R>
+[[nodiscard]] R dot(usize n, const R* x, isize incx, const R* y, isize incy) noexcept;
 
 [[nodiscard]] f64 dsdot(usize n, const f32* x, const f32* y) noexcept;
 [[nodiscard]] f64 dsdot(usize n, const f32* x, isize incx, const f32* y, isize incy) noexcept;
@@ -84,119 +67,265 @@ void axpby(usize n, c64 alpha, const c64* x, isize incx, c64 beta, c64* y, isize
 [[nodiscard]] f32 sdsdot(usize n, f32 sb, const f32* x, const f32* y) noexcept;
 [[nodiscard]] f32 sdsdot(usize n, f32 sb, const f32* x, isize incx, const f32* y, isize incy) noexcept;
 
-[[nodiscard]] c32 dotc(usize n, const c32* x, const c32* y) noexcept;
-[[nodiscard]] c64 dotc(usize n, const c64* x, const c64* y) noexcept;
-[[nodiscard]] c32 dotc(usize n, const c32* x, isize incx, const c32* y, isize incy) noexcept;
-[[nodiscard]] c64 dotc(usize n, const c64* x, isize incx, const c64* y, isize incy) noexcept;
+template <ComplexScalar C>
+[[nodiscard]] C dotc(usize n, const C* x, const C* y) noexcept;
 
-[[nodiscard]] c32 dotu(usize n, const c32* x, const c32* y) noexcept;
-[[nodiscard]] c64 dotu(usize n, const c64* x, const c64* y) noexcept;
-[[nodiscard]] c32 dotu(usize n, const c32* x, isize incx, const c32* y, isize incy) noexcept;
-[[nodiscard]] c64 dotu(usize n, const c64* x, isize incx, const c64* y, isize incy) noexcept;
+template <ComplexScalar C>
+[[nodiscard]] C dotc(usize n, const C* x, isize incx, const C* y, isize incy) noexcept;
 
-[[nodiscard]] f32 nrm2(usize n, const f32* x) noexcept;
-[[nodiscard]] f64 nrm2(usize n, const f64* x) noexcept;
-[[nodiscard]] f32 nrm2(usize n, const c32* x) noexcept;
-[[nodiscard]] f64 nrm2(usize n, const c64* x) noexcept;
+template <ComplexScalar C>
+[[nodiscard]] C dotu(usize n, const C* x, const C* y) noexcept;
 
-[[nodiscard]] f32 nrm2(usize n, const f32* x, isize incx) noexcept;
-[[nodiscard]] f64 nrm2(usize n, const f64* x, isize incx) noexcept;
-[[nodiscard]] f32 nrm2(usize n, const c32* x, isize incx) noexcept;
-[[nodiscard]] f64 nrm2(usize n, const c64* x, isize incx) noexcept;
+template <ComplexScalar C>
+[[nodiscard]] C dotu(usize n, const C* x, isize incx, const C* y, isize incy) noexcept;
 
-[[nodiscard]] f32 asum(usize n, const f32* x) noexcept;
-[[nodiscard]] f64 asum(usize n, const f64* x) noexcept;
-[[nodiscard]] f32 asum(usize n, const c32* x) noexcept;
-[[nodiscard]] f64 asum(usize n, const c64* x) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] RealOf<T> nrm2(usize n, const T* x) noexcept;
 
-[[nodiscard]] f32 asum(usize n, const f32* x, isize incx) noexcept;
-[[nodiscard]] f64 asum(usize n, const f64* x, isize incx) noexcept;
-[[nodiscard]] f32 asum(usize n, const c32* x, isize incx) noexcept;
-[[nodiscard]] f64 asum(usize n, const c64* x, isize incx) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] RealOf<T> nrm2(usize n, const T* x, isize incx) noexcept;
 
-[[nodiscard]] f32 sum(usize n, const f32* x) noexcept;
-[[nodiscard]] f64 sum(usize n, const f64* x) noexcept;
-[[nodiscard]] f32 sum(usize n, const c32* x) noexcept;
-[[nodiscard]] f64 sum(usize n, const c64* x) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] RealOf<T> asum(usize n, const T* x) noexcept;
 
-[[nodiscard]] f32 sum(usize n, const f32* x, isize incx) noexcept;
-[[nodiscard]] f64 sum(usize n, const f64* x, isize incx) noexcept;
-[[nodiscard]] f32 sum(usize n, const c32* x, isize incx) noexcept;
-[[nodiscard]] f64 sum(usize n, const c64* x, isize incx) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] RealOf<T> asum(usize n, const T* x, isize incx) noexcept;
 
-[[nodiscard]] usize iamax(usize n, const f32* x) noexcept;
-[[nodiscard]] usize iamax(usize n, const f64* x) noexcept;
-[[nodiscard]] usize iamax(usize n, const c32* x) noexcept;
-[[nodiscard]] usize iamax(usize n, const c64* x) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] RealOf<T> sum(usize n, const T* x) noexcept;
 
-[[nodiscard]] usize iamax(usize n, const f32* x, isize incx) noexcept;
-[[nodiscard]] usize iamax(usize n, const f64* x, isize incx) noexcept;
-[[nodiscard]] usize iamax(usize n, const c32* x, isize incx) noexcept;
-[[nodiscard]] usize iamax(usize n, const c64* x, isize incx) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] RealOf<T> sum(usize n, const T* x, isize incx) noexcept;
 
-[[nodiscard]] usize iamin(usize n, const f32* x) noexcept;
-[[nodiscard]] usize iamin(usize n, const f64* x) noexcept;
-[[nodiscard]] usize iamin(usize n, const c32* x) noexcept;
-[[nodiscard]] usize iamin(usize n, const c64* x) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] usize iamax(usize n, const T* x) noexcept;
 
-[[nodiscard]] usize iamin(usize n, const f32* x, isize incx) noexcept;
-[[nodiscard]] usize iamin(usize n, const f64* x, isize incx) noexcept;
-[[nodiscard]] usize iamin(usize n, const c32* x, isize incx) noexcept;
-[[nodiscard]] usize iamin(usize n, const c64* x, isize incx) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] usize iamax(usize n, const T* x, isize incx) noexcept;
 
-[[nodiscard]] f32 amax(usize n, const f32* x) noexcept;
-[[nodiscard]] f64 amax(usize n, const f64* x) noexcept;
-[[nodiscard]] f32 amax(usize n, const c32* x) noexcept;
-[[nodiscard]] f64 amax(usize n, const c64* x) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] usize iamin(usize n, const T* x) noexcept;
 
-[[nodiscard]] f32 amax(usize n, const f32* x, isize incx) noexcept;
-[[nodiscard]] f64 amax(usize n, const f64* x, isize incx) noexcept;
-[[nodiscard]] f32 amax(usize n, const c32* x, isize incx) noexcept;
-[[nodiscard]] f64 amax(usize n, const c64* x, isize incx) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] usize iamin(usize n, const T* x, isize incx) noexcept;
 
-[[nodiscard]] f32 amin(usize n, const f32* x) noexcept;
-[[nodiscard]] f64 amin(usize n, const f64* x) noexcept;
-[[nodiscard]] f32 amin(usize n, const c32* x) noexcept;
-[[nodiscard]] f64 amin(usize n, const c64* x) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] RealOf<T> amax(usize n, const T* x) noexcept;
 
-[[nodiscard]] f32 amin(usize n, const f32* x, isize incx) noexcept;
-[[nodiscard]] f64 amin(usize n, const f64* x, isize incx) noexcept;
-[[nodiscard]] f32 amin(usize n, const c32* x, isize incx) noexcept;
-[[nodiscard]] f64 amin(usize n, const c64* x, isize incx) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] RealOf<T> amax(usize n, const T* x, isize incx) noexcept;
 
-void rotg(f32& a, f32& b, f32& c, f32& s) noexcept;
-void rotg(f64& a, f64& b, f64& c, f64& s) noexcept;
-void rotg(c32& a, c32 b, f32& c, c32& s) noexcept;
-void rotg(c64& a, c64 b, f64& c, c64& s) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] RealOf<T> amin(usize n, const T* x) noexcept;
 
-void rot(usize n, f32* x, f32* y, f32 c, f32 s) noexcept;
-void rot(usize n, f64* x, f64* y, f64 c, f64 s) noexcept;
-void rot(usize n, c32* x, c32* y, f32 c, f32 s) noexcept;
-void rot(usize n, c64* x, c64* y, f64 c, f64 s) noexcept;
-void rot(usize n, c32* x, c32* y, f32 c, c32 s) noexcept;
-void rot(usize n, c64* x, c64* y, f64 c, c64 s) noexcept;
+template <LinalgScalar T>
+[[nodiscard]] RealOf<T> amin(usize n, const T* x, isize incx) noexcept;
 
-void rot(usize n, f32* x, isize incx, f32* y, isize incy, f32 c, f32 s) noexcept;
-void rot(usize n, f64* x, isize incx, f64* y, isize incy, f64 c, f64 s) noexcept;
-void rot(usize n, c32* x, isize incx, c32* y, isize incy, f32 c, f32 s) noexcept;
-void rot(usize n, c64* x, isize incx, c64* y, isize incy, f64 c, f64 s) noexcept;
-void rot(usize n, c32* x, isize incx, c32* y, isize incy, f32 c, c32 s) noexcept;
-void rot(usize n, c64* x, isize incx, c64* y, isize incy, f64 c, c64 s) noexcept;
+template <RealScalar R>
+void rotg(R& a, R& b, R& c, R& s) noexcept;
 
-void rotmg(f32& d1, f32& d2, f32& x1, f32 y1, f32* param) noexcept;
-void rotmg(f64& d1, f64& d2, f64& x1, f64 y1, f64* param) noexcept;
+template <ComplexScalar C>
+void rotg(C& a, C b, RealOf<C>& c, C& s) noexcept;
 
-void rotm(usize n, f32* x, f32* y, const f32* param) noexcept;
-void rotm(usize n, f64* x, f64* y, const f64* param) noexcept;
-void rotm(usize n, f32* x, isize incx, f32* y, isize incy, const f32* param) noexcept;
-void rotm(usize n, f64* x, isize incx, f64* y, isize incy, const f64* param) noexcept;
+template <LinalgScalar T>
+void rot(usize n, T* x, T* y, RealOf<T> c, T s) noexcept;
+
+template <ComplexScalar C>
+void rot(usize n, C* x, C* y, RealOf<C> c, RealOf<C> s) noexcept;
+
+template <LinalgScalar T>
+void rot(usize n, T* x, isize incx, T* y, isize incy, RealOf<T> c, T s) noexcept;
+
+template <ComplexScalar C>
+void rot(usize n, C* x, isize incx, C* y, isize incy, RealOf<C> c, RealOf<C> s) noexcept;
+
+template <RealScalar R>
+void rotmg(R& d1, R& d2, R& x1, R y1, R* param) noexcept;
+
+template <RealScalar R>
+void rotm(usize n, R* x, R* y, const R* param) noexcept;
+
+template <RealScalar R>
+void rotm(usize n, R* x, isize incx, R* y, isize incy, const R* param) noexcept;
+
+extern template void swap<f32>(usize, f32*, f32*) noexcept;
+extern template void swap<f64>(usize, f64*, f64*) noexcept;
+extern template void swap<c32>(usize, c32*, c32*) noexcept;
+extern template void swap<c64>(usize, c64*, c64*) noexcept;
+
+extern template void swap<f32>(usize, f32*, isize, f32*, isize) noexcept;
+extern template void swap<f64>(usize, f64*, isize, f64*, isize) noexcept;
+extern template void swap<c32>(usize, c32*, isize, c32*, isize) noexcept;
+extern template void swap<c64>(usize, c64*, isize, c64*, isize) noexcept;
+
+extern template void copy<f32>(usize, const f32*, f32*) noexcept;
+extern template void copy<f64>(usize, const f64*, f64*) noexcept;
+extern template void copy<c32>(usize, const c32*, c32*) noexcept;
+extern template void copy<c64>(usize, const c64*, c64*) noexcept;
+
+extern template void copy<f32>(usize, const f32*, isize, f32*, isize) noexcept;
+extern template void copy<f64>(usize, const f64*, isize, f64*, isize) noexcept;
+extern template void copy<c32>(usize, const c32*, isize, c32*, isize) noexcept;
+extern template void copy<c64>(usize, const c64*, isize, c64*, isize) noexcept;
+
+extern template void scal<f32>(usize, f32, f32*) noexcept;
+extern template void scal<f64>(usize, f64, f64*) noexcept;
+extern template void scal<c32>(usize, c32, c32*) noexcept;
+extern template void scal<c64>(usize, c64, c64*) noexcept;
+extern template void scal<c32>(usize, f32, c32*) noexcept;
+extern template void scal<c64>(usize, f64, c64*) noexcept;
+
+extern template void scal<f32>(usize, f32, f32*, isize) noexcept;
+extern template void scal<f64>(usize, f64, f64*, isize) noexcept;
+extern template void scal<c32>(usize, c32, c32*, isize) noexcept;
+extern template void scal<c64>(usize, c64, c64*, isize) noexcept;
+extern template void scal<c32>(usize, f32, c32*, isize) noexcept;
+extern template void scal<c64>(usize, f64, c64*, isize) noexcept;
+
+extern template void axpy<f32>(usize, f32, const f32*, f32*) noexcept;
+extern template void axpy<f64>(usize, f64, const f64*, f64*) noexcept;
+extern template void axpy<c32>(usize, c32, const c32*, c32*) noexcept;
+extern template void axpy<c64>(usize, c64, const c64*, c64*) noexcept;
+
+extern template void axpy<f32>(usize, f32, const f32*, isize, f32*, isize) noexcept;
+extern template void axpy<f64>(usize, f64, const f64*, isize, f64*, isize) noexcept;
+extern template void axpy<c32>(usize, c32, const c32*, isize, c32*, isize) noexcept;
+extern template void axpy<c64>(usize, c64, const c64*, isize, c64*, isize) noexcept;
+
+extern template void axpyc<c32>(usize, c32, const c32*, c32*) noexcept;
+extern template void axpyc<c64>(usize, c64, const c64*, c64*) noexcept;
+
+extern template void axpyc<c32>(usize, c32, const c32*, isize, c32*, isize) noexcept;
+extern template void axpyc<c64>(usize, c64, const c64*, isize, c64*, isize) noexcept;
+
+extern template void axpby<f32>(usize, f32, const f32*, f32, f32*) noexcept;
+extern template void axpby<f64>(usize, f64, const f64*, f64, f64*) noexcept;
+extern template void axpby<c32>(usize, c32, const c32*, c32, c32*) noexcept;
+extern template void axpby<c64>(usize, c64, const c64*, c64, c64*) noexcept;
+
+extern template void axpby<f32>(usize, f32, const f32*, isize, f32, f32*, isize) noexcept;
+extern template void axpby<f64>(usize, f64, const f64*, isize, f64, f64*, isize) noexcept;
+extern template void axpby<c32>(usize, c32, const c32*, isize, c32, c32*, isize) noexcept;
+extern template void axpby<c64>(usize, c64, const c64*, isize, c64, c64*, isize) noexcept;
+
+extern template f32 dot<f32>(usize, const f32*, const f32*) noexcept;
+extern template f64 dot<f64>(usize, const f64*, const f64*) noexcept;
+extern template f32 dot<f32>(usize, const f32*, isize, const f32*, isize) noexcept;
+extern template f64 dot<f64>(usize, const f64*, isize, const f64*, isize) noexcept;
+
+extern template c32 dotc<c32>(usize, const c32*, const c32*) noexcept;
+extern template c64 dotc<c64>(usize, const c64*, const c64*) noexcept;
+extern template c32 dotc<c32>(usize, const c32*, isize, const c32*, isize) noexcept;
+extern template c64 dotc<c64>(usize, const c64*, isize, const c64*, isize) noexcept;
+
+extern template c32 dotu<c32>(usize, const c32*, const c32*) noexcept;
+extern template c64 dotu<c64>(usize, const c64*, const c64*) noexcept;
+extern template c32 dotu<c32>(usize, const c32*, isize, const c32*, isize) noexcept;
+extern template c64 dotu<c64>(usize, const c64*, isize, const c64*, isize) noexcept;
+
+extern template f32 nrm2<f32>(usize, const f32*) noexcept;
+extern template f64 nrm2<f64>(usize, const f64*) noexcept;
+extern template f32 nrm2<c32>(usize, const c32*) noexcept;
+extern template f64 nrm2<c64>(usize, const c64*) noexcept;
+
+extern template f32 nrm2<f32>(usize, const f32*, isize) noexcept;
+extern template f64 nrm2<f64>(usize, const f64*, isize) noexcept;
+extern template f32 nrm2<c32>(usize, const c32*, isize) noexcept;
+extern template f64 nrm2<c64>(usize, const c64*, isize) noexcept;
+
+extern template f32 asum<f32>(usize, const f32*) noexcept;
+extern template f64 asum<f64>(usize, const f64*) noexcept;
+extern template f32 asum<c32>(usize, const c32*) noexcept;
+extern template f64 asum<c64>(usize, const c64*) noexcept;
+
+extern template f32 asum<f32>(usize, const f32*, isize) noexcept;
+extern template f64 asum<f64>(usize, const f64*, isize) noexcept;
+extern template f32 asum<c32>(usize, const c32*, isize) noexcept;
+extern template f64 asum<c64>(usize, const c64*, isize) noexcept;
+
+extern template f32 sum<f32>(usize, const f32*) noexcept;
+extern template f64 sum<f64>(usize, const f64*) noexcept;
+extern template f32 sum<c32>(usize, const c32*) noexcept;
+extern template f64 sum<c64>(usize, const c64*) noexcept;
+
+extern template f32 sum<f32>(usize, const f32*, isize) noexcept;
+extern template f64 sum<f64>(usize, const f64*, isize) noexcept;
+extern template f32 sum<c32>(usize, const c32*, isize) noexcept;
+extern template f64 sum<c64>(usize, const c64*, isize) noexcept;
+
+extern template usize iamax<f32>(usize, const f32*) noexcept;
+extern template usize iamax<f64>(usize, const f64*) noexcept;
+extern template usize iamax<c32>(usize, const c32*) noexcept;
+extern template usize iamax<c64>(usize, const c64*) noexcept;
+
+extern template usize iamax<f32>(usize, const f32*, isize) noexcept;
+extern template usize iamax<f64>(usize, const f64*, isize) noexcept;
+extern template usize iamax<c32>(usize, const c32*, isize) noexcept;
+extern template usize iamax<c64>(usize, const c64*, isize) noexcept;
+
+extern template usize iamin<f32>(usize, const f32*) noexcept;
+extern template usize iamin<f64>(usize, const f64*) noexcept;
+extern template usize iamin<c32>(usize, const c32*) noexcept;
+extern template usize iamin<c64>(usize, const c64*) noexcept;
+
+extern template usize iamin<f32>(usize, const f32*, isize) noexcept;
+extern template usize iamin<f64>(usize, const f64*, isize) noexcept;
+extern template usize iamin<c32>(usize, const c32*, isize) noexcept;
+extern template usize iamin<c64>(usize, const c64*, isize) noexcept;
+
+extern template f32 amax<f32>(usize, const f32*) noexcept;
+extern template f64 amax<f64>(usize, const f64*) noexcept;
+extern template f32 amax<c32>(usize, const c32*) noexcept;
+extern template f64 amax<c64>(usize, const c64*) noexcept;
+
+extern template f32 amax<f32>(usize, const f32*, isize) noexcept;
+extern template f64 amax<f64>(usize, const f64*, isize) noexcept;
+extern template f32 amax<c32>(usize, const c32*, isize) noexcept;
+extern template f64 amax<c64>(usize, const c64*, isize) noexcept;
+
+extern template f32 amin<f32>(usize, const f32*) noexcept;
+extern template f64 amin<f64>(usize, const f64*) noexcept;
+extern template f32 amin<c32>(usize, const c32*) noexcept;
+extern template f64 amin<c64>(usize, const c64*) noexcept;
+
+extern template f32 amin<f32>(usize, const f32*, isize) noexcept;
+extern template f64 amin<f64>(usize, const f64*, isize) noexcept;
+extern template f32 amin<c32>(usize, const c32*, isize) noexcept;
+extern template f64 amin<c64>(usize, const c64*, isize) noexcept;
+
+extern template void rotg<f32>(f32&, f32&, f32&, f32&) noexcept;
+extern template void rotg<f64>(f64&, f64&, f64&, f64&) noexcept;
+extern template void rotg<c32>(c32&, c32, f32&, c32&) noexcept;
+extern template void rotg<c64>(c64&, c64, f64&, c64&) noexcept;
+
+extern template void rot<f32>(usize, f32*, f32*, f32, f32) noexcept;
+extern template void rot<f64>(usize, f64*, f64*, f64, f64) noexcept;
+extern template void rot<c32>(usize, c32*, c32*, f32, c32) noexcept;
+extern template void rot<c64>(usize, c64*, c64*, f64, c64) noexcept;
+extern template void rot<c32>(usize, c32*, c32*, f32, f32) noexcept;
+extern template void rot<c64>(usize, c64*, c64*, f64, f64) noexcept;
+
+extern template void rot<f32>(usize, f32*, isize, f32*, isize, f32, f32) noexcept;
+extern template void rot<f64>(usize, f64*, isize, f64*, isize, f64, f64) noexcept;
+extern template void rot<c32>(usize, c32*, isize, c32*, isize, f32, c32) noexcept;
+extern template void rot<c64>(usize, c64*, isize, c64*, isize, f64, c64) noexcept;
+extern template void rot<c32>(usize, c32*, isize, c32*, isize, f32, f32) noexcept;
+extern template void rot<c64>(usize, c64*, isize, c64*, isize, f64, f64) noexcept;
+
+extern template void rotmg<f32>(f32&, f32&, f32&, f32, f32*) noexcept;
+extern template void rotmg<f64>(f64&, f64&, f64&, f64, f64*) noexcept;
+
+extern template void rotm<f32>(usize, f32*, f32*, const f32*) noexcept;
+extern template void rotm<f64>(usize, f64*, f64*, const f64*) noexcept;
+extern template void rotm<f32>(usize, f32*, isize, f32*, isize, const f32*) noexcept;
+extern template void rotm<f64>(usize, f64*, isize, f64*, isize, const f64*) noexcept;
 
 } // namespace keel::linalg::blas
 
 namespace keel::linalg {
 
 // ============================================================================
-// Safe Application-Level BLAS Level 1 (ArrayRef / StridedVecRef)
+// Safe Application-Level BLAS Level 1 (ArrayRef & StridedVecRef)
 // ============================================================================
 
 template <LinalgScalar T>
@@ -214,17 +343,26 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
-[[nodiscard]] inline Error copy(ArrayRef<T> x, MutArrayRef<T> y) noexcept {
+[[nodiscard]] inline Error copy(ArrayRef<ScalarOf<T>> x, MutArrayRef<T> y) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (!x.empty()) blas::copy(x.size(), x.data(), y.data());
     return Error::ok();
 }
 
 template <LinalgScalar T>
-[[nodiscard]] inline Error copy(StridedVecRef<T> x, MutStridedVecRef<T> y) noexcept {
+[[nodiscard]] inline Error copy(StridedVecRef<ScalarOf<T>> x, MutStridedVecRef<T> y) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (!x.empty()) blas::copy(x.size(), x.data(), as<isize>(x.stride(0)), y.data(), as<isize>(y.stride(0)));
     return Error::ok();
+}
+
+template <AnyVecView VX, AnyMutVecView VY>
+    requires IsSame<VecScalarOf<VX>, VecScalarOf<VY>> &&
+             (!IsSame<VY, MutArrayRef<VecScalarOf<VY>>> || detail::kIsStridedMdRef<RemoveCvRef<VX>>) &&
+             (!IsSame<VY, MutStridedVecRef<VecScalarOf<VY>>>)
+[[nodiscard]] inline Error copy(VX x, VY y) noexcept {
+    using T = VecScalarOf<VY>;
+    return copy<T>(StridedVecRef<T>(x), MutStridedVecRef<T>(y));
 }
 
 template <LinalgScalar T>
@@ -242,46 +380,113 @@ inline void scal(T alpha, MutStridedVecRef<T> x) noexcept {
     if (!x.empty()) blas::scal(x.size(), alpha, x.data(), as<isize>(x.stride(0)));
 }
 
+template <ComplexScalar C>
+inline void scal(RealOf<C> alpha, MutStridedVecRef<C> x) noexcept {
+    if (!x.empty()) blas::scal(x.size(), alpha, x.data(), as<isize>(x.stride(0)));
+}
+
 template <LinalgScalar T>
-[[nodiscard]] inline Error axpy(T alpha, ArrayRef<T> x, MutArrayRef<T> y) noexcept {
+[[nodiscard]] inline Error axpy(ScalarOf<T> alpha, ArrayRef<ScalarOf<T>> x, MutArrayRef<T> y) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (!x.empty()) blas::axpy(x.size(), alpha, x.data(), y.data());
     return Error::ok();
 }
 
 template <LinalgScalar T>
-[[nodiscard]] inline Error axpy(T alpha, StridedVecRef<T> x, MutStridedVecRef<T> y) noexcept {
+[[nodiscard]] inline Error axpy(ScalarOf<T> alpha, StridedVecRef<ScalarOf<T>> x, MutStridedVecRef<T> y) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (!x.empty()) blas::axpy(x.size(), alpha, x.data(), as<isize>(x.stride(0)), y.data(), as<isize>(y.stride(0)));
     return Error::ok();
 }
 
+template <AnyVecView VX, AnyMutVecView VY>
+    requires IsSame<VecScalarOf<VX>, VecScalarOf<VY>> &&
+             (!IsSame<VY, MutArrayRef<VecScalarOf<VY>>> || detail::kIsStridedMdRef<RemoveCvRef<VX>>) &&
+             (!IsSame<VY, MutStridedVecRef<VecScalarOf<VY>>>)
+[[nodiscard]] inline Error axpy(VecScalarOf<VY> alpha, VX x, VY y) noexcept {
+    using T = VecScalarOf<VY>;
+    return axpy<T>(alpha, StridedVecRef<T>(x), MutStridedVecRef<T>(y));
+}
+
 template <ComplexScalar C>
-[[nodiscard]] inline Error axpyc(C alpha, ArrayRef<C> x, MutArrayRef<C> y) noexcept {
+[[nodiscard]] inline Error axpyc(ScalarOf<C> alpha, ArrayRef<ScalarOf<C>> x, MutArrayRef<C> y) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (!x.empty()) blas::axpyc(x.size(), alpha, x.data(), y.data());
     return Error::ok();
 }
 
+template <ComplexScalar C>
+[[nodiscard]] inline Error axpyc(ScalarOf<C> alpha, StridedVecRef<ScalarOf<C>> x, MutStridedVecRef<C> y) noexcept {
+    if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
+    if (!x.empty()) blas::axpyc(x.size(), alpha, x.data(), as<isize>(x.stride(0)), y.data(), as<isize>(y.stride(0)));
+    return Error::ok();
+}
+
+template <AnyVecView VX, AnyMutVecView VY>
+    requires ComplexScalar<VecScalarOf<VY>> && IsSame<VecScalarOf<VX>, VecScalarOf<VY>> &&
+             (!IsSame<VY, MutArrayRef<VecScalarOf<VY>>> || detail::kIsStridedMdRef<RemoveCvRef<VX>>) &&
+             (!IsSame<VY, MutStridedVecRef<VecScalarOf<VY>>>)
+[[nodiscard]] inline Error axpyc(VecScalarOf<VY> alpha, VX x, VY y) noexcept {
+    using C = VecScalarOf<VY>;
+    return axpyc<C>(alpha, StridedVecRef<C>(x), MutStridedVecRef<C>(y));
+}
+
 template <LinalgScalar T>
-[[nodiscard]] inline Error axpby(T alpha, ArrayRef<T> x, T beta, MutArrayRef<T> y) noexcept {
+[[nodiscard]] inline Error axpby(
+    ScalarOf<T> alpha,
+    ArrayRef<ScalarOf<T>> x,
+    ScalarOf<T> beta,
+    MutArrayRef<T> y
+) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (!x.empty()) blas::axpby(x.size(), alpha, x.data(), beta, y.data());
     return Error::ok();
 }
 
+template <LinalgScalar T>
+[[nodiscard]] inline Error axpby(
+    ScalarOf<T> alpha,
+    StridedVecRef<ScalarOf<T>> x,
+    ScalarOf<T> beta,
+    MutStridedVecRef<T> y
+) noexcept {
+    if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
+    if (!x.empty()) {
+        blas::axpby(x.size(), alpha, x.data(), as<isize>(x.stride(0)), beta, y.data(), as<isize>(y.stride(0)));
+    }
+    return Error::ok();
+}
+
+template <AnyVecView VX, AnyMutVecView VY>
+    requires IsSame<VecScalarOf<VX>, VecScalarOf<VY>> &&
+             (!IsSame<VY, MutArrayRef<VecScalarOf<VY>>> || detail::kIsStridedMdRef<RemoveCvRef<VX>>) &&
+             (!IsSame<VY, MutStridedVecRef<VecScalarOf<VY>>>)
+[[nodiscard]] inline Error axpby(VecScalarOf<VY> alpha, VX x, VecScalarOf<VY> beta, VY y) noexcept {
+    using T = VecScalarOf<VY>;
+    return axpby<T>(alpha, StridedVecRef<T>(x), beta, MutStridedVecRef<T>(y));
+}
+
 template <RealScalar R>
-[[nodiscard]] inline Result<R> dot(ArrayRef<R> x, ArrayRef<R> y) noexcept {
+[[nodiscard]] inline Result<R> dot(ArrayRef<R> x, ArrayRef<ScalarOf<R>> y) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (x.empty()) return R{0};
     return blas::dot(x.size(), x.data(), y.data());
 }
 
 template <RealScalar R>
-[[nodiscard]] inline Result<R> dot(StridedVecRef<R> x, StridedVecRef<R> y) noexcept {
+[[nodiscard]] inline Result<R> dot(StridedVecRef<R> x, StridedVecRef<ScalarOf<R>> y) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (x.empty()) return R{0};
     return blas::dot(x.size(), x.data(), as<isize>(x.stride(0)), y.data(), as<isize>(y.stride(0)));
+}
+
+template <AnyVecView VX, AnyVecView VY>
+    requires RealScalar<VecScalarOf<VX>> && IsSame<VecScalarOf<VX>, VecScalarOf<VY>> &&
+             (!IsSame<VX, ArrayRef<VecScalarOf<VX>>> || detail::kIsStridedMdRef<RemoveCvRef<VY>>) &&
+             (!IsSame<VX, StridedVecRef<VecScalarOf<VX>>>)
+[[nodiscard]] inline Result<VecScalarOf<VX>> dot(VX x, VY y) noexcept {
+    using R = VecScalarOf<VX>;
+    return dot<R>(StridedVecRef<R>(x), StridedVecRef<R>(y));
 }
 
 [[nodiscard]] inline Result<f64> dsdot(ArrayRef<f32> x, ArrayRef<f32> y) noexcept {
@@ -290,24 +495,68 @@ template <RealScalar R>
     return blas::dsdot(x.size(), x.data(), y.data());
 }
 
+[[nodiscard]] inline Result<f64> dsdot(StridedVecRef<f32> x, StridedVecRef<f32> y) noexcept {
+    if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
+    if (x.empty()) return 0.0;
+    return blas::dsdot(x.size(), x.data(), as<isize>(x.stride(0)), y.data(), as<isize>(y.stride(0)));
+}
+
 [[nodiscard]] inline Result<f32> sdsdot(f32 sb, ArrayRef<f32> x, ArrayRef<f32> y) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (x.empty()) return sb;
     return blas::sdsdot(x.size(), sb, x.data(), y.data());
 }
 
+[[nodiscard]] inline Result<f32> sdsdot(f32 sb, StridedVecRef<f32> x, StridedVecRef<f32> y) noexcept {
+    if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
+    if (x.empty()) return sb;
+    return blas::sdsdot(x.size(), sb, x.data(), as<isize>(x.stride(0)), y.data(), as<isize>(y.stride(0)));
+}
+
 template <ComplexScalar C>
-[[nodiscard]] inline Result<C> dotc(ArrayRef<C> x, ArrayRef<C> y) noexcept {
+[[nodiscard]] inline Result<C> dotc(ArrayRef<C> x, ArrayRef<ScalarOf<C>> y) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (x.empty()) return C{};
     return blas::dotc(x.size(), x.data(), y.data());
 }
 
 template <ComplexScalar C>
-[[nodiscard]] inline Result<C> dotu(ArrayRef<C> x, ArrayRef<C> y) noexcept {
+[[nodiscard]] inline Result<C> dotc(StridedVecRef<C> x, StridedVecRef<ScalarOf<C>> y) noexcept {
+    if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
+    if (x.empty()) return C{};
+    return blas::dotc(x.size(), x.data(), as<isize>(x.stride(0)), y.data(), as<isize>(y.stride(0)));
+}
+
+template <AnyVecView VX, AnyVecView VY>
+    requires ComplexScalar<VecScalarOf<VX>> && IsSame<VecScalarOf<VX>, VecScalarOf<VY>> &&
+             (!IsSame<VX, ArrayRef<VecScalarOf<VX>>> || detail::kIsStridedMdRef<RemoveCvRef<VY>>) &&
+             (!IsSame<VX, StridedVecRef<VecScalarOf<VX>>>)
+[[nodiscard]] inline Result<VecScalarOf<VX>> dotc(VX x, VY y) noexcept {
+    using C = VecScalarOf<VX>;
+    return dotc<C>(StridedVecRef<C>(x), StridedVecRef<C>(y));
+}
+
+template <ComplexScalar C>
+[[nodiscard]] inline Result<C> dotu(ArrayRef<C> x, ArrayRef<ScalarOf<C>> y) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (x.empty()) return C{};
     return blas::dotu(x.size(), x.data(), y.data());
+}
+
+template <ComplexScalar C>
+[[nodiscard]] inline Result<C> dotu(StridedVecRef<C> x, StridedVecRef<ScalarOf<C>> y) noexcept {
+    if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
+    if (x.empty()) return C{};
+    return blas::dotu(x.size(), x.data(), as<isize>(x.stride(0)), y.data(), as<isize>(y.stride(0)));
+}
+
+template <AnyVecView VX, AnyVecView VY>
+    requires ComplexScalar<VecScalarOf<VX>> && IsSame<VecScalarOf<VX>, VecScalarOf<VY>> &&
+             (!IsSame<VX, ArrayRef<VecScalarOf<VX>>> || detail::kIsStridedMdRef<RemoveCvRef<VY>>) &&
+             (!IsSame<VX, StridedVecRef<VecScalarOf<VX>>>)
+[[nodiscard]] inline Result<VecScalarOf<VX>> dotu(VX x, VY y) noexcept {
+    using C = VecScalarOf<VX>;
+    return dotu<C>(StridedVecRef<C>(x), StridedVecRef<C>(y));
 }
 
 template <LinalgScalar T>
@@ -320,14 +569,45 @@ template <LinalgScalar T>
     return x.empty() ? RealOf<T>{0} : blas::nrm2(x.size(), x.data(), as<isize>(x.stride(0)));
 }
 
+template <AnyVecView VX>
+    requires(!IsSame<VX, ArrayRef<VecScalarOf<VX>>>) && (!IsSame<VX, StridedVecRef<VecScalarOf<VX>>>)
+[[nodiscard]] inline RealOf<VecScalarOf<VX>> nrm2(VX x) noexcept {
+    using T = VecScalarOf<VX>;
+    return nrm2<T>(StridedVecRef<T>(x));
+}
+
 template <LinalgScalar T>
 [[nodiscard]] inline RealOf<T> asum(ArrayRef<T> x) noexcept {
     return x.empty() ? RealOf<T>{0} : blas::asum(x.size(), x.data());
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline RealOf<T> asum(StridedVecRef<T> x) noexcept {
+    return x.empty() ? RealOf<T>{0} : blas::asum(x.size(), x.data(), as<isize>(x.stride(0)));
+}
+
+template <AnyVecView VX>
+    requires(!IsSame<VX, ArrayRef<VecScalarOf<VX>>>) && (!IsSame<VX, StridedVecRef<VecScalarOf<VX>>>)
+[[nodiscard]] inline RealOf<VecScalarOf<VX>> asum(VX x) noexcept {
+    using T = VecScalarOf<VX>;
+    return asum<T>(StridedVecRef<T>(x));
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline RealOf<T> sum(ArrayRef<T> x) noexcept {
     return x.empty() ? RealOf<T>{0} : blas::sum(x.size(), x.data());
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline RealOf<T> sum(StridedVecRef<T> x) noexcept {
+    return x.empty() ? RealOf<T>{0} : blas::sum(x.size(), x.data(), as<isize>(x.stride(0)));
+}
+
+template <AnyVecView VX>
+    requires(!IsSame<VX, ArrayRef<VecScalarOf<VX>>>) && (!IsSame<VX, StridedVecRef<VecScalarOf<VX>>>)
+[[nodiscard]] inline RealOf<VecScalarOf<VX>> sum(VX x) noexcept {
+    using T = VecScalarOf<VX>;
+    return sum<T>(StridedVecRef<T>(x));
 }
 
 template <LinalgScalar T>
@@ -337,9 +617,35 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline Optional<usize> iamax(StridedVecRef<T> x) noexcept {
+    if (x.empty()) return kNullOpt;
+    return blas::iamax(x.size(), x.data(), as<isize>(x.stride(0)));
+}
+
+template <AnyVecView VX>
+    requires(!IsSame<VX, ArrayRef<VecScalarOf<VX>>>) && (!IsSame<VX, StridedVecRef<VecScalarOf<VX>>>)
+[[nodiscard]] inline Optional<usize> iamax(VX x) noexcept {
+    using T = VecScalarOf<VX>;
+    return iamax<T>(StridedVecRef<T>(x));
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline Optional<usize> iamin(ArrayRef<T> x) noexcept {
     if (x.empty()) return kNullOpt;
     return blas::iamin(x.size(), x.data());
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Optional<usize> iamin(StridedVecRef<T> x) noexcept {
+    if (x.empty()) return kNullOpt;
+    return blas::iamin(x.size(), x.data(), as<isize>(x.stride(0)));
+}
+
+template <AnyVecView VX>
+    requires(!IsSame<VX, ArrayRef<VecScalarOf<VX>>>) && (!IsSame<VX, StridedVecRef<VecScalarOf<VX>>>)
+[[nodiscard]] inline Optional<usize> iamin(VX x) noexcept {
+    using T = VecScalarOf<VX>;
+    return iamin<T>(StridedVecRef<T>(x));
 }
 
 template <LinalgScalar T>
@@ -348,8 +654,32 @@ template <LinalgScalar T>
 }
 
 template <LinalgScalar T>
+[[nodiscard]] inline RealOf<T> amax(StridedVecRef<T> x) noexcept {
+    return x.empty() ? RealOf<T>{0} : blas::amax(x.size(), x.data(), as<isize>(x.stride(0)));
+}
+
+template <AnyVecView VX>
+    requires(!IsSame<VX, ArrayRef<VecScalarOf<VX>>>) && (!IsSame<VX, StridedVecRef<VecScalarOf<VX>>>)
+[[nodiscard]] inline RealOf<VecScalarOf<VX>> amax(VX x) noexcept {
+    using T = VecScalarOf<VX>;
+    return amax<T>(StridedVecRef<T>(x));
+}
+
+template <LinalgScalar T>
 [[nodiscard]] inline RealOf<T> amin(ArrayRef<T> x) noexcept {
     return x.empty() ? RealOf<T>{0} : blas::amin(x.size(), x.data());
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline RealOf<T> amin(StridedVecRef<T> x) noexcept {
+    return x.empty() ? RealOf<T>{0} : blas::amin(x.size(), x.data(), as<isize>(x.stride(0)));
+}
+
+template <AnyVecView VX>
+    requires(!IsSame<VX, ArrayRef<VecScalarOf<VX>>>) && (!IsSame<VX, StridedVecRef<VecScalarOf<VX>>>)
+[[nodiscard]] inline RealOf<VecScalarOf<VX>> amin(VX x) noexcept {
+    using T = VecScalarOf<VX>;
+    return amin<T>(StridedVecRef<T>(x));
 }
 
 template <RealScalar R>
@@ -382,6 +712,24 @@ template <ComplexScalar C>
     return Error::ok();
 }
 
+template <LinalgScalar T>
+[[nodiscard]] inline Error rot(RealOf<T> c, T s, MutStridedVecRef<T> x, MutStridedVecRef<T> y) noexcept {
+    if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
+    if (!x.empty()) {
+        blas::rot(x.size(), x.data(), as<isize>(x.stride(0)), y.data(), as<isize>(y.stride(0)), c, s);
+    }
+    return Error::ok();
+}
+
+template <ComplexScalar C>
+[[nodiscard]] inline Error rot(RealOf<C> c, RealOf<C> s, MutStridedVecRef<C> x, MutStridedVecRef<C> y) noexcept {
+    if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
+    if (!x.empty()) {
+        blas::rot(x.size(), x.data(), as<isize>(x.stride(0)), y.data(), as<isize>(y.stride(0)), c, s);
+    }
+    return Error::ok();
+}
+
 template <RealScalar R>
 [[nodiscard]] inline ModifiedGivens<R> rotmg(R d1, R d2, R x1, R y1) noexcept {
     ModifiedGivens<R> out{d1, d2, x1, {}};
@@ -393,6 +741,19 @@ template <RealScalar R>
 [[nodiscard]] inline Error rotm(const StaticArray<R, 5>& param, MutArrayRef<R> x, MutArrayRef<R> y) noexcept {
     if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
     if (!x.empty()) blas::rotm(x.size(), x.data(), y.data(), param.data());
+    return Error::ok();
+}
+
+template <RealScalar R>
+[[nodiscard]] inline Error rotm(
+    const StaticArray<R, 5>& param,
+    MutStridedVecRef<R> x,
+    MutStridedVecRef<R> y
+) noexcept {
+    if (x.size() != y.size()) return Error{ErrorCode::InvalidArgument};
+    if (!x.empty()) {
+        blas::rotm(x.size(), x.data(), as<isize>(x.stride(0)), y.data(), as<isize>(y.stride(0)), param.data());
+    }
     return Error::ok();
 }
 

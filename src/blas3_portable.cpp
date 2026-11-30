@@ -93,119 +93,47 @@ void gemm_portable(MatrixTranspose transa, MatrixTranspose transb,
     keel::linalg::linalg_detail::g_last_gemm_threads_used.store(active_threads.load());
 }
 
-namespace blas {
-
-void gemm(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n, keel::usize k,
-          f32 alpha, const f32 *A, keel::usize lda,
-          const f32 *B, keel::usize ldb,
-          f32 beta, f32 *C, keel::usize ldc) noexcept
-{
-    gemm_portable(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
-
-void gemm(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n, keel::usize k,
-          f64 alpha, const f64 *A, keel::usize lda,
-          const f64 *B, keel::usize ldb,
-          f64 beta, f64 *C, keel::usize ldc) noexcept
-{
-    gemm_portable(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
-
-void gemm(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n, keel::usize k,
-          keel::c32 alpha, const keel::c32 *A, keel::usize lda,
-          const keel::c32 *B, keel::usize ldb,
-          keel::c32 beta, keel::c32 *C, keel::usize ldc) noexcept
-{
-    gemm_portable(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
-
-void gemm(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n, keel::usize k,
-          keel::c64 alpha, const keel::c64 *A, keel::usize lda,
-          const keel::c64 *B, keel::usize ldb,
-          keel::c64 beta, keel::c64 *C, keel::usize ldc) noexcept
-{
-    gemm_portable(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
-
-template <typename T>
-static void gemm_layout_portable(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb,
-                                 keel::usize m, keel::usize n, keel::usize k,
-                                 T alpha, const T *A, keel::usize lda,
-                                 const T *B, keel::usize ldb,
-                                 T beta, T *C, keel::usize ldc) noexcept
-{
-    if (layout == MatrixLayout::ColMajor) {
-        gemm(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-    } else {
-        gemm(transb, transa, n, m, k, alpha, B, ldb, A, lda, beta, C, ldc);
-    }
-}
-
-void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n,
-          keel::usize k, f32 alpha, const f32 *A, keel::usize lda, const f32 *B, keel::usize ldb, f32 beta, f32 *C,
-          keel::usize ldc) noexcept
-{
-    gemm_layout_portable(layout, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
-
-void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n,
-          keel::usize k, f64 alpha, const f64 *A, keel::usize lda, const f64 *B, keel::usize ldb, f64 beta, f64 *C,
-          keel::usize ldc) noexcept
-{
-    gemm_layout_portable(layout, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
-
-void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n,
-          keel::usize k, keel::c32 alpha, const keel::c32 *A, keel::usize lda, const keel::c32 *B, keel::usize ldb,
-          keel::c32 beta, keel::c32 *C, keel::usize ldc) noexcept
-{
-    gemm_layout_portable(layout, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
-
-void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n,
-          keel::usize k, keel::c64 alpha, const keel::c64 *A, keel::usize lda, const keel::c64 *B, keel::usize ldb,
-          keel::c64 beta, keel::c64 *C, keel::usize ldc) noexcept
-{
-    gemm_layout_portable(layout, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
-}
+namespace {
 
 template <typename C>
-static bool lu_panel_cplx_portable(C *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
-{
+bool lu_panel_cplx_portable(C* a, usize lda, i32* piv, usize m, usize n, usize offset_row) noexcept {
     using R = RealOf<C>;
     const auto cabs1 = [](const C& z) noexcept { return keel::abs(z.real()) + keel::abs(z.imag()); };
-    const keel::usize k_lim = linalg_detail::linalg_min(m, n);
-    for (keel::usize j = 0; j < k_lim; ++j) {
-        keel::usize pivot = j;
-        R pmax = cabs1(A[j + j * lda]);
+    const usize k_lim = linalg_detail::linalg_min(m, n);
+    for (usize j = 0; j < k_lim; ++j) {
+        usize pivot = j;
+        R pmax = cabs1(a[j + j * lda]);
 
-        for (keel::usize i = j + 1; i < m; ++i) {
-            const R v = cabs1(A[i + j * lda]);
-            if (v > pmax) { pmax = v; pivot = i; }
-        }
-
-        if (pmax == R(0)) return false;
-        piv[j] = as<keel::i32>(pivot + offset_row);
-        if (pivot != j) {
-            for (keel::usize col = 0; col < n; ++col) {
-                keel::swap(A[j + col * lda], A[pivot + col * lda]);
+        for (usize i = j + 1; i < m; ++i) {
+            const R v = cabs1(a[i + j * lda]);
+            if (v > pmax) {
+                pmax = v;
+                pivot = i;
             }
         }
 
-        const C diag = A[j + j * lda];
-        const C inv_pivot = C(R(1), R(0)) / diag;
-        for (keel::usize i = j + 1; i < m; ++i) {
-            A[i + j * lda] *= inv_pivot;
+        if (pmax == R(0)) return false;
+        piv[j] = as<i32>(pivot + offset_row);
+        if (pivot != j) {
+            for (usize col = 0; col < n; ++col) {
+                keel::swap(a[j + col * lda], a[pivot + col * lda]);
+            }
         }
 
-        for (keel::usize col = j + 1; col < n; ++col) {
-            const C f = A[j + col * lda];
+        const C diag = a[j + j * lda];
+        const C inv_pivot = C(R(1), R(0)) / diag;
+        for (usize i = j + 1; i < m; ++i) {
+            a[i + j * lda] *= inv_pivot;
+        }
+
+        for (usize col = j + 1; col < n; ++col) {
+            const C f = a[j + col * lda];
             if (f.real() == R(0) && f.imag() == R(0)) continue;
 
-            C *col_ptr = A + col * lda;
-            const C *l_col = A + j * lda;
+            C* col_ptr = a + col * lda;
+            const C* l_col = a + j * lda;
 
-            keel::usize i = j + 1;
+            usize i = j + 1;
             for (; i + 4 <= m; i += 4) {
                 col_ptr[i + 0] -= l_col[i + 0] * f;
                 col_ptr[i + 1] -= l_col[i + 1] * f;
@@ -221,15 +149,14 @@ static bool lu_panel_cplx_portable(C *A, keel::usize lda, keel::i32 *piv, keel::
 }
 
 template <typename R>
-static bool lu_panel_real_portable(R *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
-{
-    const keel::usize k_lim = linalg_detail::linalg_min(m, n);
-    for (keel::usize j = 0; j < k_lim; ++j) {
-        keel::usize pivot = j;
-        R pmax = keel::abs(A[j + j * lda]);
+bool lu_panel_real_portable(R* a, usize lda, i32* piv, usize m, usize n, usize offset_row) noexcept {
+    const usize k_lim = linalg_detail::linalg_min(m, n);
+    for (usize j = 0; j < k_lim; ++j) {
+        usize pivot = j;
+        R pmax = keel::abs(a[j + j * lda]);
 
-        for (keel::usize i = j + 1; i < m; ++i) {
-            const R v = keel::abs(A[i + j * lda]);
+        for (usize i = j + 1; i < m; ++i) {
+            const R v = keel::abs(a[i + j * lda]);
             if (v > pmax) {
                 pmax = v;
                 pivot = i;
@@ -238,45 +165,100 @@ static bool lu_panel_real_portable(R *A, keel::usize lda, keel::i32 *piv, keel::
 
         if (pmax == R(0)) return false;
 
-        piv[j] = as<keel::i32>(pivot + offset_row);
+        piv[j] = as<i32>(pivot + offset_row);
 
         if (pivot != j) {
-            for (keel::usize col = 0; col < n; ++col) {
-                keel::swap(A[j + col * lda], A[pivot + col * lda]);
+            for (usize col = 0; col < n; ++col) {
+                keel::swap(a[j + col * lda], a[pivot + col * lda]);
             }
         }
 
-        const R inv_pivot = R(1) / A[j + j * lda];
-        for (keel::usize i = j + 1; i < m; ++i) {
-            A[i + j * lda] *= inv_pivot;
-            const R f = A[i + j * lda];
-            for (keel::usize col = j + 1; col < n; ++col) {
-                A[i + col * lda] -= f * A[j + col * lda];
+        const R inv_pivot = R(1) / a[j + j * lda];
+        for (usize i = j + 1; i < m; ++i) {
+            a[i + j * lda] *= inv_pivot;
+            const R f = a[i + j * lda];
+            for (usize col = j + 1; col < n; ++col) {
+                a[i + col * lda] -= f * a[j + col * lda];
             }
         }
     }
     return true;
 }
 
-bool lu_panel(keel::f32 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
-{
-    return lu_panel_real_portable(A, lda, piv, m, n, offset_row);
+} // namespace
+
+namespace lapack {
+
+template <LinalgScalar T>
+bool lu_panel(usize m, usize n, T* a, usize lda, i32* piv, usize offset_row) noexcept {
+    if constexpr (RealScalar<T>) {
+        return lu_panel_real_portable(a, lda, piv, m, n, offset_row);
+    } else {
+        return lu_panel_cplx_portable(a, lda, piv, m, n, offset_row);
+    }
 }
 
-bool lu_panel(keel::f64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
-{
-    return lu_panel_real_portable(A, lda, piv, m, n, offset_row);
+template bool lu_panel<f32>(usize, usize, f32*, usize, i32*, usize) noexcept;
+template bool lu_panel<f64>(usize, usize, f64*, usize, i32*, usize) noexcept;
+template bool lu_panel<c32>(usize, usize, c32*, usize, i32*, usize) noexcept;
+template bool lu_panel<c64>(usize, usize, c64*, usize, i32*, usize) noexcept;
+
+} // namespace lapack
+
+namespace blas {
+
+template <LinalgScalar T>
+void gemm(
+    MatrixTranspose trans_a,
+    MatrixTranspose trans_b,
+    usize m,
+    usize n,
+    usize k,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    gemm_portable(trans_a, trans_b, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
 }
 
-bool lu_panel(keel::c32 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
-{
-    return lu_panel_cplx_portable(A, lda, piv, m, n, offset_row);
+template <LinalgScalar T>
+void gemm(
+    MatrixLayout layout,
+    MatrixTranspose trans_a,
+    MatrixTranspose trans_b,
+    usize m,
+    usize n,
+    usize k,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    if (layout == MatrixLayout::ColMajor) {
+        gemm(trans_a, trans_b, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+    } else {
+        gemm(trans_b, trans_a, n, m, k, alpha, b, ldb, a, lda, beta, c, ldc);
+    }
 }
 
-bool lu_panel(keel::c64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
-{
-    return lu_panel_cplx_portable(A, lda, piv, m, n, offset_row);
-}
+template void gemm<f32>(MatrixTranspose, MatrixTranspose, usize, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize) noexcept;
+template void gemm<f64>(MatrixTranspose, MatrixTranspose, usize, usize, usize, f64, const f64*, usize, const f64*, usize, f64, f64*, usize) noexcept;
+template void gemm<c32>(MatrixTranspose, MatrixTranspose, usize, usize, usize, c32, const c32*, usize, const c32*, usize, c32, c32*, usize) noexcept;
+template void gemm<c64>(MatrixTranspose, MatrixTranspose, usize, usize, usize, c64, const c64*, usize, const c64*, usize, c64, c64*, usize) noexcept;
+
+template void gemm<f32>(MatrixLayout, MatrixTranspose, MatrixTranspose, usize, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize) noexcept;
+template void gemm<f64>(MatrixLayout, MatrixTranspose, MatrixTranspose, usize, usize, usize, f64, const f64*, usize, const f64*, usize, f64, f64*, usize) noexcept;
+template void gemm<c32>(MatrixLayout, MatrixTranspose, MatrixTranspose, usize, usize, usize, c32, const c32*, usize, const c32*, usize, c32, c32*, usize) noexcept;
+template void gemm<c64>(MatrixLayout, MatrixTranspose, MatrixTranspose, usize, usize, usize, c64, const c64*, usize, const c64*, usize, c64, c64*, usize) noexcept;
 
 } // namespace blas
 
