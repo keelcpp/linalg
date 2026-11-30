@@ -532,7 +532,7 @@ template <LinalgScalar T>
     const usize k = (a.rows() < a.cols()) ? a.rows() : a.cols();
     if (sigmas.size() < k) return Error{ErrorCode::InvalidArgument};
     if (!blas::gsvd_values(a.data(), a.rows(), b.data(), b.rows(), a.cols(), sigmas.data(), alloc)) {
-        return Error{ErrorCode::NoConvergence};
+        return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
 }
@@ -568,7 +568,7 @@ template <LinalgScalar T>
             c_out.data(),
             s_out.data(),
             alloc)) {
-        return Error{ErrorCode::NoConvergence};
+        return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
 }

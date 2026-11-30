@@ -1273,6 +1273,21 @@ void test_matrix_functions_and_solvers() {
         keel::Array<keel::f64> sigmas(n);
         CHECK(keel::linalg::blas::gsvd_values(A.data(), m, B.data(), p, n, sigmas.data()));
         for (keel::usize i = 0; i + 1 < n; ++i) CHECK(sigmas[i] <= sigmas[i + 1]);
+
+        keel::Array<keel::f64> sigmas_hl(n);
+        CHECK(keel::linalg::gsvd_values(keel::MatRef<keel::f64>(A.as_ref(), m, n),
+                                        keel::MatRef<keel::f64>(B.as_ref(), p, n),
+                                        sigmas_hl.as_mut_ref())
+                  .is_ok());
+        CHECK(max_diff(sigmas_hl.data(), sigmas.data(), n) < 1e-12);
+        CHECK(keel::linalg::gsvd_full(keel::MatRef<keel::f64>(A.as_ref(), m, n),
+                                      keel::MatRef<keel::f64>(B.as_ref(), p, n),
+                                      keel::MutMatRef<keel::f64>(U.as_mut_ref(), m, m),
+                                      keel::MutMatRef<keel::f64>(V.as_mut_ref(), p, n),
+                                      keel::MutMatRef<keel::f64>(X.as_mut_ref(), n, n),
+                                      keel::MutMatRef<keel::f64>(C.as_mut_ref(), m, n),
+                                      keel::MutMatRef<keel::f64>(S.as_mut_ref(), p, n))
+                  .is_ok());
     }
 
     // 6. Hardened matrix function edge cases: Jordan blocks in funm, high-norm expm/logm,
