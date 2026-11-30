@@ -320,11 +320,13 @@ NnlsStats lsqnonneg_impl(const R* C, usize m, usize n, const R* d, R* x, R* resi
     return stats;
 }
 
-NnlsStats lsqnonneg(const f32* C, usize m, usize n, const f32* d, f32* x, f32* residual_out, Allocator* alloc) noexcept {
+namespace blas {
+
+NnlsStats lsqnonneg(const f32* C, usize m, usize n, const f32* d, f32* x, f32* residual_out, Allocator* alloc) {
     return lsqnonneg_impl(C, m, n, d, x, residual_out, alloc);
 }
 
-NnlsStats lsqnonneg(const f64* C, usize m, usize n, const f64* d, f64* x, f64* residual_out, Allocator* alloc) noexcept {
+NnlsStats lsqnonneg(const f64* C, usize m, usize n, const f64* d, f64* x, f64* residual_out, Allocator* alloc) {
     return lsqnonneg_impl(C, m, n, d, x, residual_out, alloc);
 }
 
@@ -345,11 +347,11 @@ usize rref(c64* A, usize m, usize n, f64 tol, usize* pivot_cols) noexcept {
 }
 
 #define KEEL_LINALG_DEFINE_GSVD(T, R)                                                                                  \
-    void gsvd_values(const T* A, usize m, const T* B, usize p, usize n, R* sigmas, Allocator* alloc) noexcept {        \
+    void gsvd_values(const T* A, usize m, const T* B, usize p, usize n, R* sigmas, Allocator* alloc) {                 \
         gsvd_values_impl(A, m, B, p, n, sigmas, alloc);                                                                \
     }                                                                                                                  \
     void gsvd_full(const T* A, usize m, const T* B, usize p, usize n, T* U, T* V, T* X, R* C, R* S,                    \
-                   Allocator* alloc) noexcept {                                                                        \
+                   Allocator* alloc) {                                                                                 \
         gsvd_full_impl(A, m, B, p, n, U, V, X, C, S, alloc);                                                           \
     }
 
@@ -359,5 +361,7 @@ KEEL_LINALG_DEFINE_GSVD(c32, f32)
 KEEL_LINALG_DEFINE_GSVD(c64, f64)
 
 #undef KEEL_LINALG_DEFINE_GSVD
+
+} // namespace blas
 
 } // namespace keel::linalg

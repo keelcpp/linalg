@@ -1621,8 +1621,10 @@ bool svd_inplace_impl(SvdJob job, usize m, usize n, T* A, usize lda, RealOf<T>* 
 
 } // namespace
 
+namespace blas {
+
 #define KEEL_LINALG_DEFINE_SVD(T, R)                                                                                   \
-    void bidiag_factor(usize m, usize n, T* A, usize lda, R* d, R* e, T* tauq, T* taup, Allocator* alloc) noexcept {   \
+    void bidiag_factor(usize m, usize n, T* A, usize lda, R* d, R* e, T* tauq, T* taup, Allocator* alloc) {            \
         if (m >= n) {                                                                                                  \
             bidiag_factor_tall(m, n, A, lda, d, e, tauq, taup, alloc);                                                 \
         } else {                                                                                                       \
@@ -1638,20 +1640,20 @@ bool svd_inplace_impl(SvdJob job, usize m, usize n, T* A, usize lda, RealOf<T>* 
         }                                                                                                              \
     }                                                                                                                  \
     bool svd(SvdJob job, usize m, usize n, T* A, usize lda, R* S, T* U, usize ldu, T* V, usize ldv,                    \
-             Allocator* alloc) noexcept {                                                                              \
+             Allocator* alloc) {                                                                                       \
         return svd_inplace_impl(job, m, n, A, lda, S, U, ldu, V, ldv, alloc);                                          \
     }                                                                                                                  \
-    bool svd(SvdJob job, const T* A, usize m, usize n, T* U, R* S, T* V, Allocator* alloc) noexcept {                  \
+    bool svd(SvdJob job, const T* A, usize m, usize n, T* U, R* S, T* V, Allocator* alloc) {                           \
         if (m == 0 || n == 0) return svd_inplace_impl(job, m, n, static_cast<T*>(nullptr), 1, S, U, m, V, n, alloc);   \
         ArenaTemp scratch = get_scratch(alloc);                                                                        \
         Array<T> A_work(m * n, zero_val<T>(), scratch.allocator());                                                    \
         copy_rect(m, n, A, m, A_work.data(), m);                                                                       \
         return svd_inplace_impl(job, m, n, A_work.data(), m, S, U, m, V, n, scratch.allocator());                      \
     }                                                                                                                  \
-    void svd_jacobi_inplace(T* A, usize m, usize n, T* V, R* S, Allocator* alloc) noexcept {                           \
+    void svd_jacobi_inplace(T* A, usize m, usize n, T* V, R* S, Allocator* alloc) {                                    \
         svd_jacobi_impl(A, m, n, V, S, alloc);                                                                         \
     }                                                                                                                  \
-    void svd_full(const T* A, usize m, usize n, T* U, R* S, T* V, Allocator* alloc) noexcept {                         \
+    void svd_full(const T* A, usize m, usize n, T* U, R* S, T* V, Allocator* alloc) {                                  \
         (void)svd(SvdJob::All, A, m, n, U, S, V, alloc);                                                               \
     }
 
@@ -1661,5 +1663,7 @@ KEEL_LINALG_DEFINE_SVD(c32, f32)
 KEEL_LINALG_DEFINE_SVD(c64, f64)
 
 #undef KEEL_LINALG_DEFINE_SVD
+
+} // namespace blas
 
 } // namespace keel::linalg

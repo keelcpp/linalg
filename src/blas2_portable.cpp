@@ -1,7 +1,7 @@
 #include "blas2_layout_inl.h"
 #include "keel/linalg/blas2.h"
 
-namespace keel::linalg {
+namespace keel::linalg::blas {
 
 #define KEEL_DEFINE_BLAS2_PORTABLE_SET(T, R)                                                                           \
     void gemv(usize m, usize n, T alpha, const T* A, usize lda, const T* x, isize incx, T beta, T* y,                  \
@@ -282,4 +282,4 @@ KEEL_DEFINE_BLAS2_PORTABLE_SET(c64, f64)
 
 #undef KEEL_DEFINE_BLAS2_PORTABLE_SET
 
-} // namespace keel::linalg
+} // namespace keel::linalg::blas

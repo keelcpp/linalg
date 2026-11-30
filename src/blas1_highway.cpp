@@ -166,8 +166,8 @@ void AxpyRealVec(usize n, R alpha, const R* x, R* y) {
     }
     if (n - i >= 4 * lanes) {
         usize blocks4 = (n - i) / (4 * lanes);
-        const R* __restrict__ xp = x + i;
-        R* __restrict__ yp = y + i;
+        const R* HWY_RESTRICT xp = x + i;
+        R* HWY_RESTRICT yp = y + i;
         i += blocks4 * 4 * lanes;
         for (; blocks4 > 0; --blocks4, xp += 4 * lanes, yp += 4 * lanes) {
             auto vy0 = hn::LoadU(d, yp + 0 * lanes);
@@ -244,8 +244,8 @@ void AxpyComplexVec(usize n, C alpha, const C* x, C* y) {
         }
     }
     const usize rem = (n - c_idx) * 2;
-    const R* __restrict__ xrp = reinterpret_cast<const R*>(x + c_idx);
-    R* __restrict__ yrp = reinterpret_cast<R*>(y + c_idx);
+    const R* HWY_RESTRICT xrp = reinterpret_cast<const R*>(x + c_idx);
+    R* HWY_RESTRICT yrp = reinterpret_cast<R*>(y + c_idx);
     usize i = 0;
     if (lanes >= 2) {
         const auto v_same = ConjX ? hn::OddEven(hn::Set(d, -alpha.real()), hn::Set(d, alpha.real()))
@@ -2279,6 +2279,8 @@ HWY_EXPORT(Zlarfx2LeftC64Kernel);
 HWY_EXPORT(Zlaqr5SlabC32Kernel);
 HWY_EXPORT(Zlaqr5SlabC64Kernel);
 
+namespace blas {
+
 void swap(usize n, f32* x, f32* y) noexcept { HWY_DYNAMIC_DISPATCH(SwapF32Kernel)(n, x, y); }
 void swap(usize n, f64* x, f64* y) noexcept { HWY_DYNAMIC_DISPATCH(SwapF64Kernel)(n, x, y); }
 void swap(usize n, c32* x, c32* y) noexcept { HWY_DYNAMIC_DISPATCH(SwapC32Kernel)(n, x, y); }
@@ -2359,6 +2361,8 @@ void rot(usize n, c64* x, c64* y, f64 c, c64 s) noexcept { HWY_DYNAMIC_DISPATCH(
 
 void rotm(usize n, f32* x, f32* y, const f32* param) noexcept { HWY_DYNAMIC_DISPATCH(RotmF32Kernel)(n, x, y, param); }
 void rotm(usize n, f64* x, f64* y, const f64* param) noexcept { HWY_DYNAMIC_DISPATCH(RotmF64Kernel)(n, x, y, param); }
+
+} // namespace blas
 
 namespace linalg_detail {
 

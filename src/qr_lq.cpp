@@ -1222,58 +1222,60 @@ void qr_householder_impl(const T* A_in, usize m, usize n, T* Qout, T* Rout, Allo
 
 } // namespace
 
+namespace blas {
+
 #define KEEL_LINALG_DEFINE_ORTHO(T)                                                                                    \
     void householder_gen(usize n, T& alpha, T* x, isize incx, T& tau) noexcept {                                       \
         larfg_impl(n, alpha, x, incx, tau);                                                                            \
     }                                                                                                                  \
-    void qr_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) noexcept {                             \
+    void qr_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) {                                      \
         qr_factor_impl(m, n, A, lda, tau, alloc);                                                                      \
     }                                                                                                                  \
-    void qr_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc) noexcept {            \
+    void qr_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc) {                     \
         qr_generate_impl(m, n, k, A, lda, tau, alloc);                                                                 \
     }                                                                                                                  \
     void qr_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, const T* A, usize lda,         \
-                     const T* tau, T* C, usize ldc, Allocator* alloc) noexcept {                                       \
+                     const T* tau, T* C, usize ldc, Allocator* alloc) {                                                \
         qr_multiply_impl(side, trans, m, n, k, A, lda, tau, C, ldc, alloc);                                            \
     }                                                                                                                  \
-    void lq_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) noexcept {                             \
+    void lq_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) {                                      \
         lq_factor_impl(m, n, A, lda, tau, alloc);                                                                      \
     }                                                                                                                  \
-    void lq_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc) noexcept {            \
+    void lq_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc) {                     \
         lq_generate_impl(m, n, k, A, lda, tau, alloc);                                                                 \
     }                                                                                                                  \
     void lq_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, const T* A, usize lda,         \
-                     const T* tau, T* C, usize ldc, Allocator* alloc) noexcept {                                       \
+                     const T* tau, T* C, usize ldc, Allocator* alloc) {                                                \
         lq_multiply_impl(side, trans, m, n, k, A, lda, tau, C, ldc, alloc);                                            \
     }                                                                                                                  \
-    void ql_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) noexcept {                             \
+    void ql_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) {                                      \
         ql_factor_impl(m, n, A, lda, tau, alloc);                                                                      \
     }                                                                                                                  \
-    void ql_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc) noexcept {            \
+    void ql_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc) {                     \
         ql_generate_impl(m, n, k, A, lda, tau, alloc);                                                                 \
     }                                                                                                                  \
     void ql_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, const T* A, usize lda,         \
-                     const T* tau, T* C, usize ldc, Allocator* alloc) noexcept {                                       \
+                     const T* tau, T* C, usize ldc, Allocator* alloc) {                                                \
         ql_multiply_impl(side, trans, m, n, k, A, lda, tau, C, ldc, alloc);                                            \
     }                                                                                                                  \
-    void rq_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) noexcept {                             \
+    void rq_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) {                                      \
         rq_factor_impl(m, n, A, lda, tau, alloc);                                                                      \
     }                                                                                                                  \
-    void rq_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc) noexcept {            \
+    void rq_generate(usize m, usize n, usize k, T* A, usize lda, const T* tau, Allocator* alloc) {                     \
         rq_generate_impl(m, n, k, A, lda, tau, alloc);                                                                 \
     }                                                                                                                  \
     void rq_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, const T* A, usize lda,         \
-                     const T* tau, T* C, usize ldc, Allocator* alloc) noexcept {                                       \
+                     const T* tau, T* C, usize ldc, Allocator* alloc) {                                                \
         rq_multiply_impl(side, trans, m, n, k, A, lda, tau, C, ldc, alloc);                                            \
     }                                                                                                                  \
-    void rz_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) noexcept {                             \
+    void rz_factor(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc) {                                      \
         rz_factor_impl(m, n, A, lda, tau, alloc);                                                                      \
     }                                                                                                                  \
     void rz_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize k, usize l, const T* A,           \
-                     usize lda, const T* tau, T* C, usize ldc, Allocator* alloc) noexcept {                            \
+                     usize lda, const T* tau, T* C, usize ldc, Allocator* alloc) {                                     \
         rz_multiply_impl(side, trans, m, n, k, l, A, lda, tau, C, ldc, alloc);                                         \
     }                                                                                                                  \
-    void qr_householder(const T* A, usize m, usize n, T* Q, T* R_out, Allocator* alloc) noexcept {                     \
+    void qr_householder(const T* A, usize m, usize n, T* Q, T* R_out, Allocator* alloc) {                              \
         qr_householder_impl(A, m, n, Q, R_out, alloc);                                                                 \
     }
 
@@ -1283,5 +1285,7 @@ KEEL_LINALG_DEFINE_ORTHO(c32)
 KEEL_LINALG_DEFINE_ORTHO(c64)
 
 #undef KEEL_LINALG_DEFINE_ORTHO
+
+} // namespace blas
 
 } // namespace keel::linalg

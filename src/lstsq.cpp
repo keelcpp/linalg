@@ -956,34 +956,36 @@ bool lstsq_svd_copy_impl(const T* A, usize m, usize n, const T* B, usize nrhs, T
 
 } // namespace
 
+namespace blas {
+
 #define KEEL_LINALG_DEFINE_LSTSQ(T, R)                                                                                 \
-    void qr_pivoted_factor(usize m, usize n, T* A, usize lda, usize* perm, T* tau, Allocator* alloc) noexcept {        \
+    void qr_pivoted_factor(usize m, usize n, T* A, usize lda, usize* perm, T* tau, Allocator* alloc) {                 \
         qr_pivoted_factor_impl(m, n, A, lda, perm, tau, alloc);                                                        \
     }                                                                                                                  \
-    void qr_pivoted(const T* A, usize m, usize n, T* Q, T* R_out, usize* perm, Allocator* alloc) noexcept {            \
+    void qr_pivoted(const T* A, usize m, usize n, T* Q, T* R_out, usize* perm, Allocator* alloc) {                     \
         qr_pivoted_impl(A, m, n, Q, R_out, perm, alloc);                                                               \
     }                                                                                                                  \
     bool lstsq(MatrixTranspose trans, usize m, usize n, usize nrhs, T* A, usize lda, T* B, usize ldb,                  \
-               Allocator* alloc) noexcept {                                                                            \
+               Allocator* alloc) {                                                                                     \
         return lstsq_inplace_impl(trans, m, n, nrhs, A, lda, B, ldb, alloc);                                           \
     }                                                                                                                  \
-    bool lstsq(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, Allocator* alloc) noexcept {                \
+    bool lstsq(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, Allocator* alloc) {                         \
         return lstsq_copy_impl(A, m, n, B, nrhs, X, alloc);                                                            \
     }                                                                                                                  \
     bool lstsq_pivoted(usize m, usize n, usize nrhs, T* A, usize lda, T* B, usize ldb, R rcond, usize* rank_out,       \
-                       Allocator* alloc) noexcept {                                                                    \
+                       Allocator* alloc) {                                                                             \
         return lstsq_pivoted_inplace_impl(m, n, nrhs, A, lda, B, ldb, rcond, rank_out, alloc);                         \
     }                                                                                                                  \
     bool lstsq_pivoted(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, R rcond, usize* rank_out,           \
-                       Allocator* alloc) noexcept {                                                                    \
+                       Allocator* alloc) {                                                                             \
         return lstsq_pivoted_copy_impl(A, m, n, B, nrhs, X, rcond, rank_out, alloc);                                   \
     }                                                                                                                  \
     bool lstsq_svd(usize m, usize n, usize nrhs, T* A, usize lda, T* B, usize ldb, R rcond, R* singular_values,        \
-                   usize* rank_out, Allocator* alloc) noexcept {                                                       \
+                   usize* rank_out, Allocator* alloc) {                                                                \
         return lstsq_svd_inplace_impl(m, n, nrhs, A, lda, B, ldb, rcond, singular_values, rank_out, alloc);            \
     }                                                                                                                  \
     bool lstsq_svd(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, R rcond, usize* rank_out,               \
-                   R* singular_values, Allocator* alloc) noexcept {                                                    \
+                   R* singular_values, Allocator* alloc) {                                                             \
         return lstsq_svd_copy_impl(A, m, n, B, nrhs, X, rcond, rank_out, singular_values, alloc);                      \
     }
 
@@ -993,5 +995,7 @@ KEEL_LINALG_DEFINE_LSTSQ(c32, f32)
 KEEL_LINALG_DEFINE_LSTSQ(c64, f64)
 
 #undef KEEL_LINALG_DEFINE_LSTSQ
+
+} // namespace blas
 
 } // namespace keel::linalg

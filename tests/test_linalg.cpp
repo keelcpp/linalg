@@ -73,40 +73,40 @@ void naive_gemm(keel::linalg::MatrixTranspose ta, keel::linalg::MatrixTranspose 
 void test_blas1() {
     keel::f64 x[5] = {1.0, 2.0, 3.0, 4.0, 5.0};
     keel::f64 y[5] = {10.0, 20.0, 30.0, 40.0, 50.0};
-    keel::linalg::axpy(5, 2.5, x, y);
+    keel::linalg::blas::axpy(5, 2.5, x, y);
     for (keel::usize i = 0; i < 5; ++i) {
         CHECK(keel::abs(y[i] - (10.0 * keel::as<keel::f64>(i + 1) + 2.5 * x[i])) < 1e-12);
     }
 
-    CHECK(keel::abs(keel::linalg::dot(5, x, x) - 55.0) < 1e-12);
-    CHECK(keel::abs(keel::linalg::nrm2(5, x) - keel::sqrt(55.0)) < 1e-12);
+    CHECK(keel::abs(keel::linalg::blas::dot(5, x, x) - 55.0) < 1e-12);
+    CHECK(keel::abs(keel::linalg::blas::nrm2(5, x) - keel::sqrt(55.0)) < 1e-12);
 
     // Overflow-safe nrm2 test + Inf/NaN edge cases.
     keel::f64 huge[2] = {3e200, 4e200};
-    CHECK(keel::abs(keel::linalg::nrm2(2, huge) - 5e200) < 1e188);
+    CHECK(keel::abs(keel::linalg::blas::nrm2(2, huge) - 5e200) < 1e188);
     const keel::f64 inf_v = keel::Limits<keel::f64>::infinity();
     const keel::f64 nan_v = keel::Limits<keel::f64>::quiet_nan();
     keel::f64 inf_pair[2] = {inf_v, inf_v};
-    CHECK(keel::is_inf(keel::linalg::nrm2(2, inf_pair)));
+    CHECK(keel::is_inf(keel::linalg::blas::nrm2(2, inf_pair)));
     keel::f64 nan_pair[2] = {inf_v, nan_v};
-    CHECK(keel::is_nan(keel::linalg::nrm2(2, nan_pair)));
+    CHECK(keel::is_nan(keel::linalg::blas::nrm2(2, nan_pair)));
 
-    keel::linalg::scal(5, 3.0, x);
+    keel::linalg::blas::scal(5, 3.0, x);
     CHECK(keel::abs(x[4] - 15.0) < 1e-12);
 
     keel::c64 cx[3] = {keel::c64(1.0, 2.0), keel::c64(3.0, -1.0), keel::c64(0.0, 4.0)};
     keel::c64 cy[3] = {keel::c64(2.0, -1.0), keel::c64(1.0, 1.0), keel::c64(-2.0, 3.0)};
-    const keel::c64 dc = keel::linalg::dotc(3, cx, cy);
+    const keel::c64 dc = keel::linalg::blas::dotc(3, cx, cy);
     // conj(1+2i)*(2-i) = (1-2i)(2-i) = 0 - 5i
     // conj(3-i)*(1+i)  = (3+i)(1+i)  = 2 + 4i
     // conj(4i)*(-2+3i) = (-4i)(-2+3i) = 12 + 8i
     CHECK(keel::abs(dc - keel::c64(14.0, 7.0)) < 1e-12);
 
-    const keel::c64 du = keel::linalg::dotu(3, cx, cy);
+    const keel::c64 du = keel::linalg::blas::dotu(3, cx, cy);
     CHECK(keel::abs(du - keel::c64(-4.0, -3.0)) < 1e-12);
-    CHECK(keel::abs(keel::linalg::nrm2(3, cx) - keel::sqrt(31.0)) < 1e-12);
+    CHECK(keel::abs(keel::linalg::blas::nrm2(3, cx) - keel::sqrt(31.0)) < 1e-12);
 
-    keel::linalg::axpy(3, keel::c64(2.0, 1.0), cx, cy);
+    keel::linalg::blas::axpy(3, keel::c64(2.0, 1.0), cx, cy);
     CHECK(keel::abs(cy[0] - (keel::c64(2.0, -1.0) + keel::c64(2.0, 1.0) * cx[0])) < 1e-12);
 }
 
@@ -118,17 +118,17 @@ void test_blas1_real_suite(R tol) {
         x[i] = keel::as<R>(det_val(i, 1, 700));
         y[i] = keel::as<R>(det_val(i, 2, 701));
     }
-    keel::linalg::copy(n, x.data(), x_orig.data());
-    keel::linalg::copy(n, y.data(), y_orig.data());
+    keel::linalg::blas::copy(n, x.data(), x_orig.data());
+    keel::linalg::blas::copy(n, y.data(), y_orig.data());
 
     // swap & copy
-    keel::linalg::swap(n, x.data(), y.data());
+    keel::linalg::blas::swap(n, x.data(), y.data());
     for (keel::usize i = 0; i < n; ++i) {
         CHECK(x[i] == y_orig[i]);
         CHECK(y[i] == x_orig[i]);
     }
-    keel::linalg::copy(n, x_orig.data(), x.data());
-    keel::linalg::copy(n, y_orig.data(), y.data());
+    keel::linalg::blas::copy(n, x_orig.data(), x.data());
+    keel::linalg::blas::copy(n, y_orig.data(), y.data());
 
     // dot, asum, sum, nrm2
     keel::f64 ref_dot = 0.0;
@@ -143,11 +143,11 @@ void test_blas1_real_suite(R tol) {
         ref_sum += xi;
         ref_sq += xi * xi;
     }
-    const R got_dot = keel::linalg::dot(n, x.data(), y.data());
+    const R got_dot = keel::linalg::blas::dot(n, x.data(), y.data());
     CHECK(keel::abs(keel::as<keel::f64>(got_dot) - ref_dot) <= tol * (1.0 + keel::abs(ref_dot)) * 50.0);
-    CHECK(keel::abs(keel::as<keel::f64>(keel::linalg::asum(n, x.data())) - ref_asum) <= tol * ref_asum * 50.0);
-    CHECK(keel::abs(keel::as<keel::f64>(keel::linalg::sum(n, x.data())) - ref_sum) <= tol * (1.0 + ref_asum) * 50.0);
-    CHECK(keel::abs(keel::as<keel::f64>(keel::linalg::nrm2(n, x.data())) - keel::sqrt(ref_sq)) <=
+    CHECK(keel::abs(keel::as<keel::f64>(keel::linalg::blas::asum(n, x.data())) - ref_asum) <= tol * ref_asum * 50.0);
+    CHECK(keel::abs(keel::as<keel::f64>(keel::linalg::blas::sum(n, x.data())) - ref_sum) <= tol * (1.0 + ref_asum) * 50.0);
+    CHECK(keel::abs(keel::as<keel::f64>(keel::linalg::blas::nrm2(n, x.data())) - keel::sqrt(ref_sq)) <=
           tol * keel::sqrt(ref_sq) * 50.0);
 
     // Mixed huge/safe block nrm2
@@ -155,21 +155,21 @@ void test_blas1_real_suite(R tol) {
     const R huge_val = keel::IsSame<R, keel::f32> ? R(1e25f) : R(1e200);
     mixed[10] = R(3) * huge_val;
     mixed[4150] = R(4) * huge_val;
-    const R got_mixed_nrm = keel::linalg::nrm2(mixed.size(), mixed.data());
+    const R got_mixed_nrm = keel::linalg::blas::nrm2(mixed.size(), mixed.data());
     CHECK(keel::abs(got_mixed_nrm - R(5) * huge_val) <= R(1e-4) * huge_val);
 
     // scal with zero overwrites NaN
     keel::Array<R> nan_vec(17, keel::Limits<R>::quiet_nan());
-    keel::linalg::scal(nan_vec.size(), R(0), nan_vec.data());
+    keel::linalg::blas::scal(nan_vec.size(), R(0), nan_vec.data());
     for (keel::usize i = 0; i < nan_vec.size(); ++i) CHECK(nan_vec[i] == R(0));
 
     // axpby (including beta == 0 overwriting NaN)
     keel::Array<R> y_nan(n, keel::Limits<R>::quiet_nan());
-    keel::linalg::axpby(n, R(1.5), x.data(), R(0), y_nan.data());
+    keel::linalg::blas::axpby(n, R(1.5), x.data(), R(0), y_nan.data());
     for (keel::usize i = 0; i < n; ++i) {
         CHECK(keel::abs(y_nan[i] - R(1.5) * x[i]) <= tol * 4.0);
     }
-    keel::linalg::axpby(n, R(1.25), x.data(), R(-0.75), y.data());
+    keel::linalg::blas::axpby(n, R(1.25), x.data(), R(-0.75), y.data());
     for (keel::usize i = 0; i < n; ++i) {
         const R ref = R(1.25) * x[i] + R(-0.75) * y_orig[i];
         CHECK(keel::abs(y[i] - ref) <= tol * 8.0);
@@ -177,21 +177,21 @@ void test_blas1_real_suite(R tol) {
 
     // iamax / iamin tie-breaking (earliest index wins) & amax / amin
     R ties[11] = {R(-2), R(5), R(-5), R(1), R(5), R(1), R(-1), R(3), R(5), R(-1), R(4)};
-    CHECK(keel::linalg::iamax(11, ties) == 1);
-    CHECK(keel::linalg::iamin(11, ties) == 3);
-    CHECK(keel::linalg::amax(11, ties) == R(5));
-    CHECK(keel::linalg::amin(11, ties) == R(1));
-    CHECK(keel::linalg::iamax(11, ties, -1) == 0);
-    CHECK(keel::linalg::iamin(11, ties, 0) == 0);
+    CHECK(keel::linalg::blas::iamax(11, ties) == 1);
+    CHECK(keel::linalg::blas::iamin(11, ties) == 3);
+    CHECK(keel::linalg::blas::amax(11, ties) == R(5));
+    CHECK(keel::linalg::blas::amin(11, ties) == R(1));
+    CHECK(keel::linalg::blas::iamax(11, ties, -1) == 0);
+    CHECK(keel::linalg::blas::iamin(11, ties, 0) == 0);
 
     // Strided negative incx / incy
     R sx[6] = {R(1), R(10), R(2), R(20), R(3), R(30)};
     R sy[6] = {R(100), R(4), R(200), R(5), R(300), R(6)};
     // incx = -2 visits indices 4, 2, 0 -> {3, 2, 1}
     // incy = 2 visits indices 0, 2, 4 -> {100, 200, 300}
-    const R s_dot = keel::linalg::dot(3, sx, -2, sy, 2);
+    const R s_dot = keel::linalg::blas::dot(3, sx, -2, sy, 2);
     CHECK(keel::abs(s_dot - (R(3) * R(100) + R(2) * R(200) + R(1) * R(300))) <= tol * 100.0);
-    keel::linalg::axpy(3, R(2), sx, -2, sy, 2);
+    keel::linalg::blas::axpy(3, R(2), sx, -2, sy, 2);
     CHECK(keel::abs(sy[0] - R(106)) <= tol * 10.0);
     CHECK(keel::abs(sy[2] - R(204)) <= tol * 10.0);
     CHECK(keel::abs(sy[4] - R(302)) <= tol * 10.0);
@@ -199,16 +199,16 @@ void test_blas1_real_suite(R tol) {
     // rotg + rot
     const R a0 = R(3), b0 = R(-4);
     R a = a0, b = b0, c = R(0), s = R(0);
-    keel::linalg::rotg(a, b, c, s);
+    keel::linalg::blas::rotg(a, b, c, s);
     CHECK(keel::abs(keel::abs(a) - R(5)) <= tol * R(10));
     CHECK(keel::abs(c * a0 + s * b0 - a) <= tol * R(10));
     CHECK(keel::abs(-s * a0 + c * b0) <= tol * R(10));
     R rx[9] = {R(1), R(2), R(3), R(4), R(5), R(6), R(7), R(8), R(9)};
     R ry[9] = {R(9), R(8), R(7), R(6), R(5), R(4), R(3), R(2), R(1)};
     R rx0[9], ry0[9];
-    keel::linalg::copy(9, rx, rx0);
-    keel::linalg::copy(9, ry, ry0);
-    keel::linalg::rot(9, rx, ry, c, s);
+    keel::linalg::blas::copy(9, rx, rx0);
+    keel::linalg::blas::copy(9, ry, ry0);
+    keel::linalg::blas::rot(9, rx, ry, c, s);
     for (keel::usize i = 0; i < 9; ++i) {
         CHECK(keel::abs(rx[i] - (c * rx0[i] + s * ry0[i])) <= tol * 40.0);
         CHECK(keel::abs(ry[i] - (c * ry0[i] - s * rx0[i])) <= tol * 40.0);
@@ -217,10 +217,10 @@ void test_blas1_real_suite(R tol) {
     // rotmg + rotm
     R d1 = R(2.0), d2 = R(3.0), x1 = R(1.5), y1 = R(-0.75);
     R param[5] = {};
-    keel::linalg::rotmg(d1, d2, x1, y1, param);
+    keel::linalg::blas::rotmg(d1, d2, x1, y1, param);
     R mx[2] = {R(1.5), R(2.0)};
     R my[2] = {R(-0.75), R(1.0)};
-    keel::linalg::rotm(2, mx, my, param);
+    keel::linalg::blas::rotm(2, mx, my, param);
     CHECK(keel::abs(my[0]) <= tol * 20.0);
     CHECK(keel::abs(mx[0] - x1) <= tol * 20.0);
 }
@@ -234,16 +234,16 @@ void test_blas1_complex_suite(keel::linalg::RealOf<C> tol) {
         x[i] = C(keel::as<R>(det_val(i, 3, 710)), keel::as<R>(det_val(i, 4, 711)));
         y[i] = C(keel::as<R>(det_val(i, 5, 712)), keel::as<R>(det_val(i, 6, 713)));
     }
-    keel::linalg::copy(n, x.data(), x0.data());
-    keel::linalg::copy(n, y.data(), y0.data());
+    keel::linalg::blas::copy(n, x.data(), x0.data());
+    keel::linalg::blas::copy(n, y.data(), y0.data());
 
-    keel::linalg::swap(n, x.data(), y.data());
+    keel::linalg::blas::swap(n, x.data(), y.data());
     for (keel::usize i = 0; i < n; ++i) {
         CHECK(x[i] == y0[i]);
         CHECK(y[i] == x0[i]);
     }
-    keel::linalg::copy(n, x0.data(), x.data());
-    keel::linalg::copy(n, y0.data(), y.data());
+    keel::linalg::blas::copy(n, x0.data(), x.data());
+    keel::linalg::blas::copy(n, y0.data(), y.data());
 
     keel::c64 ref_dotc(0.0, 0.0), ref_dotu(0.0, 0.0);
     keel::f64 ref_asum = 0.0, ref_sum = 0.0, ref_sq = 0.0;
@@ -257,31 +257,31 @@ void test_blas1_complex_suite(keel::linalg::RealOf<C> tol) {
         ref_sq += keel::norm(xi);
     }
 
-    const C got_dc = keel::linalg::dotc(n, x.data(), y.data());
-    const C got_du = keel::linalg::dotu(n, x.data(), y.data());
+    const C got_dc = keel::linalg::blas::dotc(n, x.data(), y.data());
+    const C got_du = keel::linalg::blas::dotu(n, x.data(), y.data());
     CHECK(keel::abs(keel::c64(got_dc.real(), got_dc.imag()) - ref_dotc) <= tol * 400.0);
     CHECK(keel::abs(keel::c64(got_du.real(), got_du.imag()) - ref_dotu) <= tol * 400.0);
-    CHECK(keel::abs(keel::as<keel::f64>(keel::linalg::asum(n, x.data())) - ref_asum) <= tol * ref_asum * 40.0);
-    CHECK(keel::abs(keel::as<keel::f64>(keel::linalg::sum(n, x.data())) - ref_sum) <= tol * (1.0 + ref_asum) * 40.0);
-    CHECK(keel::abs(keel::as<keel::f64>(keel::linalg::nrm2(n, x.data())) - keel::sqrt(ref_sq)) <=
+    CHECK(keel::abs(keel::as<keel::f64>(keel::linalg::blas::asum(n, x.data())) - ref_asum) <= tol * ref_asum * 40.0);
+    CHECK(keel::abs(keel::as<keel::f64>(keel::linalg::blas::sum(n, x.data())) - ref_sum) <= tol * (1.0 + ref_asum) * 40.0);
+    CHECK(keel::abs(keel::as<keel::f64>(keel::linalg::blas::nrm2(n, x.data())) - keel::sqrt(ref_sq)) <=
           tol * keel::sqrt(ref_sq) * 40.0);
 
     // scal (complex and real alpha), axpy, axpyc, axpby
     const C alpha(R(1.2), R(-0.7));
     const C beta(R(-0.4), R(0.9));
-    keel::linalg::scal(n, alpha, x.data());
+    keel::linalg::blas::scal(n, alpha, x.data());
     for (keel::usize i = 0; i < n; ++i) CHECK(keel::abs(x[i] - alpha * x0[i]) <= tol * 20.0);
-    keel::linalg::scal(n, R(0.5), x.data());
+    keel::linalg::blas::scal(n, R(0.5), x.data());
     for (keel::usize i = 0; i < n; ++i) CHECK(keel::abs(x[i] - (R(0.5) * alpha) * x0[i]) <= tol * 20.0);
 
-    keel::linalg::copy(n, x0.data(), x.data());
-    keel::linalg::axpyc(n, alpha, x.data(), y.data());
+    keel::linalg::blas::copy(n, x0.data(), x.data());
+    keel::linalg::blas::axpyc(n, alpha, x.data(), y.data());
     for (keel::usize i = 0; i < n; ++i) {
         CHECK(keel::abs(y[i] - (y0[i] + alpha * keel::conj(x0[i]))) <= tol * 20.0);
     }
 
-    keel::linalg::copy(n, y0.data(), y.data());
-    keel::linalg::axpby(n, alpha, x.data(), beta, y.data());
+    keel::linalg::blas::copy(n, y0.data(), y.data());
+    keel::linalg::blas::axpby(n, alpha, x.data(), beta, y.data());
     for (keel::usize i = 0; i < n; ++i) {
         CHECK(keel::abs(y[i] - (alpha * x0[i] + beta * y0[i])) <= tol * 20.0);
     }
@@ -289,8 +289,8 @@ void test_blas1_complex_suite(keel::linalg::RealOf<C> tol) {
     // iamax / iamin (cabs1 metric)
     C cties[7] = {C(R(1), R(1)), C(R(-3), R(2)), C(R(2), R(-3)), C(R(0.25), R(0.25)),
                   C(R(0.5), R(0)), C(R(1), R(4)), C(R(0.25), R(-0.25))};
-    CHECK(keel::linalg::iamax(7, cties) == 1); // |Re|+|Im| = 5 at idx 1, 2, 5 -> earliest is 1
-    CHECK(keel::linalg::iamin(7, cties) == 3); // 0.5 at idx 3, 4, 6 -> earliest is 3
+    CHECK(keel::linalg::blas::iamax(7, cties) == 1); // |Re|+|Im| = 5 at idx 1, 2, 5 -> earliest is 1
+    CHECK(keel::linalg::blas::iamin(7, cties) == 3); // 0.5 at idx 3, 4, 6 -> earliest is 3
 
     // Complex rotg + complex rot + csrot/zdrot
     C ca(R(1), R(2));
@@ -298,20 +298,20 @@ void test_blas1_complex_suite(keel::linalg::RealOf<C> tol) {
     const C cb(R(3), R(-4));
     R cc = R(0);
     C cs(R(0), R(0));
-    keel::linalg::rotg(ca, cb, cc, cs);
+    keel::linalg::blas::rotg(ca, cb, cc, cs);
     CHECK(keel::abs(cc * ca_orig + cs * cb - ca) <= tol * 20.0);
     CHECK(keel::abs(-keel::conj(cs) * ca_orig + cc * cb) <= tol * 20.0);
 
-    keel::linalg::copy(n, x0.data(), x.data());
-    keel::linalg::copy(n, y0.data(), y.data());
-    keel::linalg::rot(n, x.data(), y.data(), cc, cs);
+    keel::linalg::blas::copy(n, x0.data(), x.data());
+    keel::linalg::blas::copy(n, y0.data(), y.data());
+    keel::linalg::blas::rot(n, x.data(), y.data(), cc, cs);
     for (keel::usize i = 0; i < n; ++i) {
         CHECK(keel::abs(x[i] - (cc * x0[i] + cs * y0[i])) <= tol * 20.0);
         CHECK(keel::abs(y[i] - (cc * y0[i] - keel::conj(cs) * x0[i])) <= tol * 20.0);
     }
-    keel::linalg::copy(n, x0.data(), x.data());
-    keel::linalg::copy(n, y0.data(), y.data());
-    keel::linalg::rot(n, x.data(), y.data(), R(0.6), R(-0.8));
+    keel::linalg::blas::copy(n, x0.data(), x.data());
+    keel::linalg::blas::copy(n, y0.data(), y.data());
+    keel::linalg::blas::rot(n, x.data(), y.data(), R(0.6), R(-0.8));
     for (keel::usize i = 0; i < n; ++i) {
         CHECK(keel::abs(x[i] - (R(0.6) * x0[i] + R(-0.8) * y0[i])) <= tol * 20.0);
         CHECK(keel::abs(y[i] - (R(0.6) * y0[i] - R(-0.8) * x0[i])) <= tol * 20.0);
@@ -327,8 +327,8 @@ void test_blas1_full() {
     // dsdot / sdsdot
     const keel::f32 sx[4] = {1.0e7f, 1.0f, -1.0e7f, 2.0f};
     const keel::f32 sy[4] = {1.0f, 3.0f, 1.0f, -0.5f};
-    CHECK(keel::abs(keel::linalg::dsdot(4, sx, sy) - 2.0) < 1e-12);
-    CHECK(keel::abs(keel::linalg::sdsdot(4, 5.5f, sx, sy) - 7.5f) < 1e-6f);
+    CHECK(keel::abs(keel::linalg::blas::dsdot(4, sx, sy) - 2.0) < 1e-12);
+    CHECK(keel::abs(keel::linalg::blas::sdsdot(4, 5.5f, sx, sy) - 7.5f) < 1e-6f);
 }
 
 void test_blas2() {
@@ -343,7 +343,7 @@ void test_blas2() {
         for (keel::usize i = 0; i < m; ++i) A[i + j * m] = det_val(i, j, 2);
     }
 
-    keel::linalg::gemv(m, n, 2.0, A.data(), m, x.data(), 1, 0.5, y.data(), 1);
+    keel::linalg::blas::gemv(m, n, 2.0, A.data(), m, x.data(), 1, 0.5, y.data(), 1);
     for (keel::usize i = 0; i < m; ++i) {
         keel::f64 s = 0.0;
         for (keel::usize j = 0; j < n; ++j) s += A[i + j * m] * x[j];
@@ -356,7 +356,7 @@ void test_blas2() {
     keel::Array<keel::f64> yt(n, 0.0);
     keel::Array<keel::f64> yt_ref(n, 0.0);
     for (keel::usize i = 0; i < m; ++i) xt[i] = det_val(i, 3, 4);
-    keel::linalg::gemv(keel::linalg::MatrixTranspose::Trans, m, n, -1.5, A.data(), m, xt.data(), 1, 0.0, yt.data(), 1);
+    keel::linalg::blas::gemv(keel::linalg::MatrixTranspose::Trans, m, n, -1.5, A.data(), m, xt.data(), 1, 0.0, yt.data(), 1);
     for (keel::usize j = 0; j < n; ++j) {
         keel::f64 s = 0.0;
         for (keel::usize i = 0; i < m; ++i) s += A[i + j * m] * xt[i];
@@ -367,7 +367,7 @@ void test_blas2() {
     // Rank-1 ger.
     keel::Array<keel::f64> A_ref(m * n);
     for (keel::usize i = 0; i < m * n; ++i) A_ref[i] = A[i];
-    keel::linalg::ger(m, n, 0.75, xt.data(), 1, x.data(), 1, A.data(), m);
+    keel::linalg::blas::ger(m, n, 0.75, xt.data(), 1, x.data(), 1, A.data(), m);
     for (keel::usize j = 0; j < n; ++j) {
         for (keel::usize i = 0; i < m; ++i) {
             A_ref[i + j * m] += 0.75 * xt[i] * x[j];
@@ -402,7 +402,7 @@ void test_gemm() {
                 for (keel::usize i = 0; i < B.size(); ++i) B[i] = det_val(i, 2, 20 + d);
                 for (keel::usize i = 0; i < C.size(); ++i) C[i] = C_ref[i] = det_val(i, 3, 30 + d);
 
-                keel::linalg::gemm(ta, tb, m, n, k, 1.3, A.data(), lda, B.data(), ldb, -0.7, C.data(), m);
+                keel::linalg::blas::gemm(ta, tb, m, n, k, 1.3, A.data(), lda, B.data(), ldb, -0.7, C.data(), m);
                 naive_gemm(ta, tb, m, n, k, 1.3, A.data(), lda, B.data(), ldb, -0.7, C_ref.data(), m);
                 CHECK(max_diff(C.data(), C_ref.data(), m * n) < 1e-10);
             }
@@ -422,14 +422,14 @@ void test_gemm() {
 
         const keel::c64 alpha(1.2, -0.4);
         const keel::c64 beta(0.3, 0.5);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, k, alpha, A.data(), k,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, k, alpha, A.data(), k,
                    B.data(), k, beta, C.data(), m);
         naive_gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, k, alpha, A.data(), k,
                    B.data(), k, beta, C_ref.data(), m);
         CHECK(max_diff(C.data(), C_ref.data(), m * n) < 1e-10);
     }
 
-    CHECK(keel::linalg::linalg_last_gemm_threads_used() >= 1);
+    CHECK(keel::linalg::last_gemm_threads_used() >= 1);
 }
 
 void test_trsm_and_syrk() {
@@ -446,11 +446,11 @@ void test_trsm_and_syrk() {
     }
     for (keel::usize i = 0; i < m * n; ++i) B[i] = X[i] = det_val(i, 4, 56);
 
-    keel::linalg::trsm(keel::linalg::MatrixSide::Left, keel::linalg::MatrixUplo::Upper, keel::linalg::MatrixTranspose::NoTrans,
+    keel::linalg::blas::trsm(keel::linalg::MatrixSide::Left, keel::linalg::MatrixUplo::Upper, keel::linalg::MatrixTranspose::NoTrans,
                keel::linalg::MatrixDiag::NonUnit, m, n, 1.0, U.data(), m, X.data(), m);
 
     keel::Array<keel::f64> UX(m * n, 0.0);
-    keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, 1.0, U.data(), m, X.data(), m,
+    keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, 1.0, U.data(), m, X.data(), m,
                0.0, UX.data(), m);
     CHECK(max_diff(UX.data(), B.data(), m * n) < 1e-11);
 
@@ -461,7 +461,7 @@ void test_trsm_and_syrk() {
     for (keel::usize i = 0; i < A.size(); ++i) A[i] = det_val(i, 5, 60);
     keel::Array<keel::f64> C(sn * sn, 0.0);
     keel::Array<keel::f64> C_ref(sn * sn, 0.0);
-    keel::linalg::syrk(keel::linalg::MatrixUplo::Upper, keel::linalg::MatrixTranspose::NoTrans, sn, sk, 1.0, A.data(), sn, 0.0, C.data(), sn);
+    keel::linalg::blas::syrk(keel::linalg::MatrixUplo::Upper, keel::linalg::MatrixTranspose::NoTrans, sn, sk, 1.0, A.data(), sn, 0.0, C.data(), sn);
     naive_gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans, sn, sn, sk, 1.0, A.data(), sn, A.data(),
                sn, 0.0, C_ref.data(), sn);
     for (keel::usize j = 0; j < sn; ++j) {
@@ -486,10 +486,10 @@ void test_solve_lu_inv() {
             }
         }
         for (keel::usize i = 0; i < n * nrhs; ++i) X_true[i] = det_val(i, 7, 71);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, nrhs, n, 1.0, A.data(), n,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, nrhs, n, 1.0, A.data(), n,
                    X_true.data(), n, 0.0, B.data(), n);
 
-        CHECK(keel::linalg::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
+        CHECK(keel::linalg::blas::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
         CHECK(max_diff(X.data(), X_true.data(), n * nrhs) < 1e-11);
     }
 
@@ -504,8 +504,8 @@ void test_solve_lu_inv() {
                 A[i + j * n] = det_cval(i, j, 80) + ((i == j) ? keel::c64(8.0, 1.0) : keel::c64(0.0, 0.0));
             }
         }
-        CHECK(keel::linalg::matrix_inv(A.data(), n, A_inv.data()));
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        CHECK(keel::linalg::blas::matrix_inv(A.data(), n, A_inv.data()));
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    A.data(), n, A_inv.data(), n, keel::c64(0.0, 0.0), prod.data(), n);
         for (keel::usize j = 0; j < n; ++j) {
             for (keel::usize i = 0; i < n; ++i) {
@@ -527,8 +527,8 @@ void test_solve_lu_inv() {
             x_true[j] = keel::as<keel::f64>(j + 1);
             for (keel::usize i = 0; i < m; ++i) A[i + j * m] = det_val(i, j, 90);
         }
-        keel::linalg::gemv(m, n, 1.0, A.data(), m, x_true.data(), 1, 0.0, b.data(), 1);
-        CHECK(keel::linalg::la_solve(A.data(), m, n, b.data(), 1, x.data()));
+        keel::linalg::blas::gemv(m, n, 1.0, A.data(), m, x_true.data(), 1, 0.0, b.data(), 1);
+        CHECK(keel::linalg::blas::la_solve(A.data(), m, n, b.data(), 1, x.data()));
         CHECK(max_diff(x.data(), x_true.data(), n) < 1e-11);
     }
 
@@ -542,9 +542,9 @@ void test_solve_lu_inv() {
         keel::Array<keel::f64> B(n * nrhs, 0.0);
         keel::Array<keel::f64> X(n * nrhs, 0.0);
         for (keel::usize i = 0; i < n * nrhs; ++i) X_true[i] = det_val(i, 5, 73);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                            n, nrhs, n, 1.0, A, n, X_true.data(), n, 0.0, B.data(), n);
-        CHECK(keel::linalg::la_solve(A, n, n, B.data(), nrhs, X.data()));
+        CHECK(keel::linalg::blas::la_solve(A, n, n, B.data(), nrhs, X.data()));
         CHECK(max_diff(X.data(), X_true.data(), n * nrhs) < 1e-12);
     }
     {
@@ -558,10 +558,10 @@ void test_solve_lu_inv() {
         keel::Array<keel::c64> B(n * nrhs, keel::c64(0.0, 0.0));
         keel::Array<keel::c64> X(n * nrhs, keel::c64(0.0, 0.0));
         for (keel::usize i = 0; i < n * nrhs; ++i) X_true[i] = det_cval(i, 3, 79);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                            n, nrhs, n, keel::c64(1.0, 0.0), A.data(), n, X_true.data(), n,
                            keel::c64(0.0, 0.0), B.data(), n);
-        CHECK(keel::linalg::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
+        CHECK(keel::linalg::blas::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
         CHECK(max_diff(X.data(), X_true.data(), n * nrhs) < 1e-12);
     }
 
@@ -569,7 +569,7 @@ void test_solve_lu_inv() {
     {
         keel::f64 S[4] = {1.0, 2.0, 2.0, 4.0};
         keel::f64 invS[4] = {};
-        CHECK(!keel::linalg::matrix_inv(S, 2, invS));
+        CHECK(!keel::linalg::blas::matrix_inv(S, 2, invS));
     }
 }
 
@@ -586,10 +586,10 @@ void test_cholesky() {
                 M[i + j * n] = det_val(i, j, 100) + ((i == j) ? 5.0 : 0.0);
             }
         }
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, M.data(), n, M.data(), n,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, M.data(), n, M.data(), n,
                    0.0, A.data(), n);
-        CHECK(keel::linalg::cholesky_upper(A.data(), R.data(), n) == 0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, R.data(), n, R.data(), n,
+        CHECK(keel::linalg::blas::cholesky_upper(A.data(), R.data(), n) == 0);
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, R.data(), n, R.data(), n,
                    0.0, RtR.data(), n);
         CHECK(max_diff(RtR.data(), A.data(), n * n) < 1e-10);
     }
@@ -606,10 +606,10 @@ void test_cholesky() {
                 M[i + j * n] = det_cval(i, j, 110) + ((i == j) ? keel::c64(4.0, 0.0) : keel::c64(0.0, 0.0));
             }
         }
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    M.data(), n, M.data(), n, keel::c64(0.0, 0.0), A.data(), n);
-        CHECK(keel::linalg::cholesky_upper(A.data(), R.data(), n) == 0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        CHECK(keel::linalg::blas::cholesky_upper(A.data(), R.data(), n) == 0);
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    R.data(), n, R.data(), n, keel::c64(0.0, 0.0), RhR.data(), n);
         CHECK(max_diff(RhR.data(), A.data(), n * n) < 1e-10);
     }
@@ -618,7 +618,7 @@ void test_cholesky() {
     {
         keel::f64 bad[4] = {1.0, 2.0, 2.0, 1.0};
         keel::f64 R[4] = {};
-        CHECK(keel::linalg::cholesky_upper(bad, R, 2) == 2);
+        CHECK(keel::linalg::blas::cholesky_upper(bad, R, 2) == 2);
     }
 }
 
@@ -631,11 +631,11 @@ void test_qr() {
 
     keel::Array<keel::f64> Q(m * m);
     keel::Array<keel::f64> R(m * n);
-    keel::linalg::qr_householder(A.data(), m, n, Q.data(), R.data());
+    keel::linalg::blas::qr_householder(A.data(), m, n, Q.data(), R.data());
 
     // Q^T * Q == I
     keel::Array<keel::f64> QtQ(m * m, 0.0);
-    keel::linalg::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, m, m, m, 1.0, Q.data(), m, Q.data(), m,
+    keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, m, m, m, 1.0, Q.data(), m, Q.data(), m,
                0.0, QtQ.data(), m);
     for (keel::usize j = 0; j < m; ++j) {
         for (keel::usize i = 0; i < m; ++i) {
@@ -645,7 +645,7 @@ void test_qr() {
 
     // Q * R == A
     keel::Array<keel::f64> QR(m * n, 0.0);
-    keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, 1.0, Q.data(), m, R.data(), m,
+    keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, 1.0, Q.data(), m, R.data(), m,
                0.0, QR.data(), m);
     CHECK(max_diff(QR.data(), A.data(), m * n) < 1e-12);
 
@@ -655,10 +655,10 @@ void test_qr() {
     keel::Array<keel::c64> Qc(m * m);
     keel::Array<keel::c64> Rc(m * n);
     keel::Array<keel::usize> perm(n);
-    keel::linalg::qr_pivoted(Ac.data(), m, n, Qc.data(), Rc.data(), perm.data());
+    keel::linalg::blas::qr_pivoted(Ac.data(), m, n, Qc.data(), Rc.data(), perm.data());
 
     keel::Array<keel::c64> QRc(m * n, keel::c64(0.0, 0.0));
-    keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, keel::c64(1.0, 0.0), Qc.data(),
+    keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, keel::c64(1.0, 0.0), Qc.data(),
                m, Rc.data(), m, keel::c64(0.0, 0.0), QRc.data(), m);
     for (keel::usize j = 0; j < n; ++j) {
         for (keel::usize i = 0; i < m; ++i) {
@@ -678,7 +678,7 @@ void test_svd() {
         keel::Array<keel::f64> S(n);
         for (keel::usize i = 0; i < m * n; ++i) A_orig[i] = U[i] = det_val(i, 10, 140);
 
-        keel::linalg::svd_jacobi_inplace(U.data(), m, n, V.data(), S.data());
+        keel::linalg::blas::svd_jacobi_inplace(U.data(), m, n, V.data(), S.data());
         for (keel::usize i = 0; i + 1 < n; ++i) CHECK(S[i] >= S[i + 1]);
 
         // Reconstruct U * diag(S) * V^T == A_orig.
@@ -687,7 +687,7 @@ void test_svd() {
             for (keel::usize i = 0; i < m; ++i) US[i + j * m] = U[i + j * m] * S[j];
         }
         keel::Array<keel::f64> rec(m * n, 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans, m, n, n, 1.0, US.data(), m, V.data(),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans, m, n, n, 1.0, US.data(), m, V.data(),
                    n, 0.0, rec.data(), m);
         CHECK(max_diff(rec.data(), A_orig.data(), m * n) < 1e-11);
     }
@@ -702,7 +702,7 @@ void test_svd() {
         keel::Array<keel::f64> S(n);
         for (keel::usize i = 0; i < m * n; ++i) A_orig[i] = U[i] = det_cval(i, 11, 150);
 
-        keel::linalg::svd_jacobi_inplace(U.data(), m, n, V.data(), S.data());
+        keel::linalg::blas::svd_jacobi_inplace(U.data(), m, n, V.data(), S.data());
         for (keel::usize i = 0; i + 1 < n; ++i) CHECK(S[i] >= S[i + 1]);
 
         keel::Array<keel::c64> US(m * n);
@@ -710,7 +710,7 @@ void test_svd() {
             for (keel::usize i = 0; i < m; ++i) US[i + j * m] = U[i + j * m] * S[j];
         }
         keel::Array<keel::c64> rec(m * n, keel::c64(0.0, 0.0));
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::ConjTrans, m, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::ConjTrans, m, n, n, keel::c64(1.0, 0.0),
                    US.data(), m, V.data(), n, keel::c64(0.0, 0.0), rec.data(), m);
         CHECK(max_diff(rec.data(), A_orig.data(), m * n) < 1e-11);
     }
@@ -725,21 +725,21 @@ void test_svd() {
         keel::Array<keel::c64> V(n * n);
         for (keel::usize i = 0; i < m * n; ++i) A[i] = det_cval(i, 17, 210);
 
-        keel::linalg::svd_full(A.data(), m, n, U.data(), S.data(), V.data());
+        keel::linalg::blas::svd_full(A.data(), m, n, U.data(), S.data(), V.data());
         for (keel::usize i = 0; i + 1 < m; ++i) CHECK(S[i] >= S[i + 1]);
 
         keel::Array<keel::c64> Smat(m * n, keel::c64(0.0, 0.0));
         for (keel::usize i = 0; i < m; ++i) Smat[i + i * m] = keel::c64(S[i], 0.0);
         keel::Array<keel::c64> US(m * n, keel::c64(0.0, 0.0));
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, keel::c64(1.0, 0.0),
                    U.data(), m, Smat.data(), m, keel::c64(0.0, 0.0), US.data(), m);
         keel::Array<keel::c64> rec(m * n, keel::c64(0.0, 0.0));
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::ConjTrans, m, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::ConjTrans, m, n, n, keel::c64(1.0, 0.0),
                    US.data(), m, V.data(), n, keel::c64(0.0, 0.0), rec.data(), m);
         CHECK(max_diff(rec.data(), A.data(), m * n) < 1e-11);
 
         keel::Array<keel::c64> VtV(n * n, keel::c64(0.0, 0.0));
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    V.data(), n, V.data(), n, keel::c64(0.0, 0.0), VtV.data(), n);
         keel::Array<keel::c64> eye(n * n, keel::c64(0.0, 0.0));
         for (keel::usize i = 0; i < n; ++i) eye[i + i * n] = keel::c64(1.0, 0.0);
@@ -758,22 +758,22 @@ void test_svd() {
         keel::Array<keel::f64> U(n * n, 0.0);
         keel::Array<keel::f64> S(n, 0.0);
         keel::Array<keel::f64> V(n * n, 0.0);
-        keel::linalg::svd_full(A.data(), n, n, U.data(), S.data(), V.data());
+        keel::linalg::blas::svd_full(A.data(), n, n, U.data(), S.data(), V.data());
         CHECK(keel::abs(S[0] - 32.0) < 1e-11);
         for (keel::usize k = 1; k < n; ++k) CHECK(S[k] < 1e-11);
 
         keel::Array<keel::f64> Smat(n * n, 0.0);
         for (keel::usize i = 0; i < n; ++i) Smat[i + i * n] = S[i];
         keel::Array<keel::f64> US(n * n, 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                            n, n, n, 1.0, U.data(), n, Smat.data(), n, 0.0, US.data(), n);
         keel::Array<keel::f64> rec(n * n, 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans,
                            n, n, n, 1.0, US.data(), n, V.data(), n, 0.0, rec.data(), n);
         CHECK(max_diff(rec.data(), A.data(), n * n) < 1e-11);
 
         keel::Array<keel::f64> UtU(n * n, 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans,
                            n, n, n, 1.0, U.data(), n, U.data(), n, 0.0, UtU.data(), n);
         keel::Array<keel::f64> eye(n * n, 0.0);
         for (keel::usize i = 0; i < n; ++i) eye[i + i * n] = 1.0;
@@ -791,7 +791,7 @@ void test_factor_updates_ldl_balance() {
         keel::Array<keel::f64> LU(m * n);
         for (keel::usize i = 0; i < m * n; ++i) LU[i] = A[i];
         keel::Array<keel::i32> piv(m);
-        CHECK(keel::linalg::lu_factor_general(LU.data(), m, n, piv.data()));
+        CHECK(keel::linalg::blas::lu_factor_general(m, n, LU.data(), piv.data()));
 
         keel::Array<keel::f64> L(m * m, 0.0);
         keel::Array<keel::f64> U(m * n, 0.0);
@@ -804,7 +804,7 @@ void test_factor_updates_ldl_balance() {
             for (keel::usize i = 0; i < lim; ++i) U[i + j * m] = LU[i + j * m];
         }
         keel::Array<keel::f64> prod(m * n, 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, 1.0, L.data(), m, U.data(),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, 1.0, L.data(), m, U.data(),
                    m, 0.0, prod.data(), m);
         keel::Array<keel::f64> PA(m * n);
         for (keel::usize i = 0; i < m * n; ++i) PA[i] = A[i];
@@ -825,7 +825,7 @@ void test_factor_updates_ldl_balance() {
         for (keel::usize i = 0; i < m * n; ++i) A[i] = det_val(i, 13, 320);
         keel::Array<keel::f64> Q(m * m);
         keel::Array<keel::f64> R(m * n);
-        keel::linalg::qr_householder(A.data(), m, n, Q.data(), R.data());
+        keel::linalg::blas::qr_householder(A.data(), m, n, Q.data(), R.data());
 
         // Rank-1 update A + u*v^T
         keel::Array<keel::f64> u(m);
@@ -840,31 +840,31 @@ void test_factor_updates_ldl_balance() {
         keel::Array<keel::f64> Ru(m * n);
         for (keel::usize i = 0; i < m * m; ++i) Qu[i] = Q[i];
         for (keel::usize i = 0; i < m * n; ++i) Ru[i] = R[i];
-        keel::linalg::qr_update(Qu.data(), Ru.data(), m, n, u.data(), v.data());
+        keel::linalg::blas::qr_update(Qu.data(), Ru.data(), m, n, u.data(), v.data());
         keel::Array<keel::f64> rec(m * n, 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, 1.0, Qu.data(), m,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, 1.0, Qu.data(), m,
                    Ru.data(), m, 0.0, rec.data(), m);
         CHECK(max_diff(rec.data(), A_upd.data(), m * n) < 1e-11);
 
         // Insert col then delete col -> recovers A
         keel::Array<keel::f64> Qi(m * m);
         keel::Array<keel::f64> Ri(m * (n + 1));
-        keel::linalg::qr_insert_col(Q.data(), R.data(), m, n, 2, u.data(), Qi.data(), Ri.data());
+        keel::linalg::blas::qr_insert_col(Q.data(), R.data(), m, n, 2, u.data(), Qi.data(), Ri.data());
         keel::Array<keel::f64> Qd(m * m);
         keel::Array<keel::f64> Rd(m * n);
-        keel::linalg::qr_delete_col(Qi.data(), Ri.data(), m, n + 1, 2, Qd.data(), Rd.data());
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, 1.0, Qd.data(), m,
+        keel::linalg::blas::qr_delete_col(Qi.data(), Ri.data(), m, n + 1, 2, Qd.data(), Rd.data());
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, 1.0, Qd.data(), m,
                    Rd.data(), m, 0.0, rec.data(), m);
         CHECK(max_diff(rec.data(), A.data(), m * n) < 1e-11);
 
         // Insert row then delete row -> recovers A
         keel::Array<keel::f64> Qir((m + 1) * (m + 1));
         keel::Array<keel::f64> Rir((m + 1) * n);
-        keel::linalg::qr_insert_row(Q.data(), R.data(), m, n, 3, v.data(), Qir.data(), Rir.data());
+        keel::linalg::blas::qr_insert_row(Q.data(), R.data(), m, n, 3, v.data(), Qir.data(), Rir.data());
         keel::Array<keel::f64> Qdr(m * m);
         keel::Array<keel::f64> Rdr(m * n);
-        keel::linalg::qr_delete_row(Qir.data(), Rir.data(), m + 1, n, 3, Qdr.data(), Rdr.data());
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, 1.0, Qdr.data(), m,
+        keel::linalg::blas::qr_delete_row(Qir.data(), Rir.data(), m + 1, n, 3, Qdr.data(), Rdr.data());
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, 1.0, Qdr.data(), m,
                    Rdr.data(), m, 0.0, rec.data(), m);
         CHECK(max_diff(rec.data(), A.data(), m * n) < 1e-11);
     }
@@ -875,18 +875,18 @@ void test_factor_updates_ldl_balance() {
         keel::Array<keel::f64> M(n * n);
         for (keel::usize i = 0; i < n * n; ++i) M[i] = det_val(i, 5, 360);
         keel::Array<keel::f64> A(n * n, 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, M.data(), n, M.data(), n,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, M.data(), n, M.data(), n,
                    0.0, A.data(), n);
         for (keel::usize i = 0; i < n; ++i) A[i + i * n] += 4.0;
         keel::Array<keel::f64> R(n * n);
-        CHECK(keel::linalg::cholesky_upper(A.data(), R.data(), n) == 0);
+        CHECK(keel::linalg::blas::cholesky_upper(A.data(), R.data(), n) == 0);
 
         keel::Array<keel::f64> x(n);
         for (keel::usize i = 0; i < n; ++i) x[i] = 0.5 * det_val(i, 7, 370);
-        CHECK(keel::linalg::cholesky_update(R.data(), n, x.data(), false));
+        CHECK(keel::linalg::blas::cholesky_update(R.data(), n, x.data(), false));
 
         keel::Array<keel::f64> RtR(n * n, 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, R.data(), n, R.data(), n,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, R.data(), n, R.data(), n,
                    0.0, RtR.data(), n);
         keel::Array<keel::f64> expected(n * n);
         for (keel::usize j = 0; j < n; ++j) {
@@ -895,14 +895,14 @@ void test_factor_updates_ldl_balance() {
         CHECK(max_diff(RtR.data(), expected.data(), n * n) < 1e-11);
 
         // Downdate back to A
-        CHECK(keel::linalg::cholesky_update(R.data(), n, x.data(), true));
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, R.data(), n, R.data(), n,
+        CHECK(keel::linalg::blas::cholesky_update(R.data(), n, x.data(), true));
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, R.data(), n, R.data(), n,
                    0.0, RtR.data(), n);
         CHECK(max_diff(RtR.data(), A.data(), n * n) < 1e-11);
 
         // Excessively large downdate must fail cleanly
         keel::Array<keel::f64> big(n, 100.0);
-        CHECK(!keel::linalg::cholesky_update(R.data(), n, big.data(), true));
+        CHECK(!keel::linalg::blas::cholesky_update(R.data(), n, big.data(), true));
     }
 
     // 4. ldl_factor (real symmetric indefinite & complex Hermitian)
@@ -919,13 +919,13 @@ void test_factor_updates_ldl_balance() {
         }
         keel::Array<keel::f64> L(n * n);
         keel::Array<keel::f64> D(n);
-        CHECK(keel::linalg::ldl_factor(A.data(), n, L.data(), D.data()) == 0);
+        CHECK(keel::linalg::blas::ldl_factor(A.data(), n, L.data(), D.data()) == 0);
         keel::Array<keel::f64> LD(n * n);
         for (keel::usize j = 0; j < n; ++j) {
             for (keel::usize i = 0; i < n; ++i) LD[i + j * n] = L[i + j * n] * D[j];
         }
         keel::Array<keel::f64> rec(n * n, 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans, n, n, n, 1.0, LD.data(), n, L.data(),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans, n, n, n, 1.0, LD.data(), n, L.data(),
                    n, 0.0, rec.data(), n);
         CHECK(max_diff(rec.data(), A.data(), n * n) < 1e-11);
 
@@ -939,13 +939,13 @@ void test_factor_updates_ldl_balance() {
             H[j + j * n] = keel::c64((j % 2 == 0) ? 6.0 : -5.0, 0.0);
         }
         keel::Array<keel::c64> Lc(n * n);
-        CHECK(keel::linalg::ldl_factor(H.data(), n, Lc.data(), D.data()) == 0);
+        CHECK(keel::linalg::blas::ldl_factor(H.data(), n, Lc.data(), D.data()) == 0);
         keel::Array<keel::c64> LDc(n * n);
         for (keel::usize j = 0; j < n; ++j) {
             for (keel::usize i = 0; i < n; ++i) LDc[i + j * n] = Lc[i + j * n] * D[j];
         }
         keel::Array<keel::c64> recc(n * n, keel::c64(0.0, 0.0));
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::ConjTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::ConjTrans, n, n, n, keel::c64(1.0, 0.0),
                    LDc.data(), n, Lc.data(), n, keel::c64(0.0, 0.0), recc.data(), n);
         CHECK(max_diff(recc.data(), H.data(), n * n) < 1e-11);
     }
@@ -957,7 +957,7 @@ void test_factor_updates_ldl_balance() {
         keel::f64 B[9];
         for (keel::usize i = 0; i < 9; ++i) B[i] = A[i];
         keel::f64 d[3];
-        keel::linalg::balance_matrix(B, n, false, d);
+        keel::linalg::blas::balance_matrix(B, n, false, d);
         for (keel::usize j = 0; j < n; ++j) {
             for (keel::usize i = 0; i < n; ++i) {
                 const keel::f64 reconstructed = d[i] * B[i + j * n] / d[j];
@@ -980,7 +980,7 @@ void test_eig_schur_qz() {
         }
         keel::Array<keel::f64> V(n * n);
         keel::Array<keel::f64> D(n);
-        keel::linalg::eig_sym(A.data(), n, V.data(), D.data());
+        keel::linalg::blas::eig_sym(A.data(), n, V.data(), D.data());
         for (keel::usize i = 0; i + 1 < n; ++i) CHECK(D[i] <= D[i + 1] + 1e-12);
 
         keel::Array<keel::f64> VD(n * n);
@@ -988,7 +988,7 @@ void test_eig_schur_qz() {
             for (keel::usize i = 0; i < n; ++i) VD[i + j * n] = V[i + j * n] * D[j];
         }
         keel::Array<keel::f64> rec(n * n, 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans, n, n, n, 1.0, VD.data(), n, V.data(),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans, n, n, n, 1.0, VD.data(), n, V.data(),
                    n, 0.0, rec.data(), n);
         CHECK(max_diff(rec.data(), A.data(), n * n) < 1e-10);
     }
@@ -1001,21 +1001,21 @@ void test_eig_schur_qz() {
             M1[i] = det_val(i, 5, 420);
             M2[i] = det_val(i, 11, 430);
         }
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, M1.data(), n, M1.data(),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, M1.data(), n, M1.data(),
                    n, 0.0, A.data(), n);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, M2.data(), n, M2.data(),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, M2.data(), n, M2.data(),
                    n, 0.0, B.data(), n);
         for (keel::usize i = 0; i < n; ++i) {
             A[i + i * n] += 5.0;
             B[i + i * n] += 4.0;
         }
         keel::Array<keel::f64> V(n * n), D(n);
-        CHECK(keel::linalg::eig_sym_generalized(A.data(), B.data(), n, V.data(), D.data()));
+        CHECK(keel::linalg::blas::eig_sym_generalized(A.data(), B.data(), n, V.data(), D.data()));
         // Check A*V = B*V*D
         keel::Array<keel::f64> AV(n * n, 0.0), BV(n * n, 0.0), BVD(n * n, 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, A.data(), n, V.data(),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, A.data(), n, V.data(),
                    n, 0.0, AV.data(), n);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, B.data(), n, V.data(),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, B.data(), n, V.data(),
                    n, 0.0, BV.data(), n);
         for (keel::usize j = 0; j < n; ++j) {
             for (keel::usize i = 0; i < n; ++i) BVD[i + j * n] = BV[i + j * n] * D[j];
@@ -1024,7 +1024,7 @@ void test_eig_schur_qz() {
 
         const keel::usize k = 3;
         keel::Array<keel::f64> Vk(n * k), Dk(k);
-        CHECK(keel::linalg::eigs_sym_generalized_smallest_abs(A.data(), B.data(), n, k, Vk.data(), Dk.data()));
+        CHECK(keel::linalg::blas::eigs_sym_generalized_smallest_abs(A.data(), B.data(), n, k, Vk.data(), Dk.data()));
         for (keel::usize i = 0; i < k; ++i) CHECK(keel::abs(Dk[i] - D[i]) < 1e-9);
     }
 
@@ -1034,34 +1034,34 @@ void test_eig_schur_qz() {
         keel::Array<keel::f64> A(n * n);
         for (keel::usize i = 0; i < n * n; ++i) A[i] = det_val(i, 19, 440);
         keel::Array<keel::f64> U(n * n), T(n * n);
-        keel::linalg::schur_real(A.data(), n, U.data(), T.data());
+        keel::linalg::blas::schur_real(A.data(), n, U.data(), T.data());
 
         keel::Array<keel::f64> UT(n * n, 0.0), rec(n * n, 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, U.data(), n, T.data(),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, 1.0, U.data(), n, T.data(),
                    n, 0.0, UT.data(), n);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans, n, n, n, 1.0, UT.data(), n, U.data(),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans, n, n, n, 1.0, UT.data(), n, U.data(),
                    n, 0.0, rec.data(), n);
         CHECK(max_diff(rec.data(), A.data(), n * n) < 1e-11);
 
         // rsf2csf: UC * TC * UC^H == A
         keel::Array<keel::c64> UC(n * n), TC(n * n);
-        keel::linalg::rsf2csf(U.data(), T.data(), n, UC.data(), TC.data());
+        keel::linalg::blas::rsf2csf(U.data(), T.data(), n, UC.data(), TC.data());
         keel::Array<keel::c64> Ac(n * n);
         for (keel::usize i = 0; i < n * n; ++i) Ac[i] = keel::c64(A[i], 0.0);
         keel::Array<keel::c64> UCTC(n * n, keel::c64(0.0, 0.0)), recc(n * n, keel::c64(0.0, 0.0));
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    UC.data(), n, TC.data(), n, keel::c64(0.0, 0.0), UCTC.data(), n);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::ConjTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::ConjTrans, n, n, n, keel::c64(1.0, 0.0),
                    UCTC.data(), n, UC.data(), n, keel::c64(0.0, 0.0), recc.data(), n);
         CHECK(max_diff(recc.data(), Ac.data(), n * n) < 1e-11);
 
         // schur_complex + schur_eigenvectors + ordschur_complex
         keel::Array<keel::c64> Us(n * n), Ts(n * n);
-        CHECK(keel::linalg::schur_complex(Ac.data(), n, Us.data(), Ts.data()));
+        CHECK(keel::linalg::blas::schur_complex(Ac.data(), n, Us.data(), Ts.data()));
         keel::Array<keel::c64> Vc(n * n), evals(n);
-        keel::linalg::schur_eigenvectors(Us.data(), Ts.data(), n, Vc.data(), evals.data());
+        keel::linalg::blas::schur_eigenvectors(Us.data(), Ts.data(), n, Vc.data(), evals.data());
         keel::Array<keel::c64> AV(n * n, keel::c64(0.0, 0.0)), VD(n * n, keel::c64(0.0, 0.0));
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    Ac.data(), n, Vc.data(), n, keel::c64(0.0, 0.0), AV.data(), n);
         for (keel::usize j = 0; j < n; ++j) {
             for (keel::usize i = 0; i < n; ++i) VD[i + j * n] = Vc[i + j * n] * evals[j];
@@ -1076,14 +1076,14 @@ void test_eig_schur_qz() {
                 ++n_sel;
             }
         }
-        keel::linalg::ordschur_complex(Us.data(), Ts.data(), n, sel.data());
+        keel::linalg::blas::ordschur_complex(Us.data(), Ts.data(), n, sel.data());
         for (keel::usize i = 0; i < n_sel; ++i) CHECK(Ts[i + i * n].real() < 0.0);
         for (keel::usize j = 0; j < n; ++j) {
             for (keel::usize i = j + 1; i < n; ++i) CHECK(keel::abs(Ts[i + j * n]) < 1e-11);
         }
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    Us.data(), n, Ts.data(), n, keel::c64(0.0, 0.0), UCTC.data(), n);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::ConjTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::ConjTrans, n, n, n, keel::c64(1.0, 0.0),
                    UCTC.data(), n, Us.data(), n, keel::c64(0.0, 0.0), recc.data(), n);
         CHECK(max_diff(recc.data(), Ac.data(), n * n) < 1e-10);
     }
@@ -1099,22 +1099,22 @@ void test_eig_schur_qz() {
         for (keel::usize i = 0; i < n; ++i) B[i + i * n] += keel::c64(3.0, 0.0);
 
         keel::Array<keel::c64> AA(n * n), BB(n * n), Q(n * n), Z(n * n);
-        CHECK(keel::linalg::qz_factor(A.data(), B.data(), n, AA.data(), BB.data(), Q.data(), Z.data()));
+        CHECK(keel::linalg::blas::qz_factor(A.data(), B.data(), n, AA.data(), BB.data(), Q.data(), Z.data()));
 
         // Verify Q * A * Z == AA and Q * B * Z == BB
         keel::Array<keel::c64> QA(n * n, keel::c64(0.0, 0.0)), QAZ(n * n, keel::c64(0.0, 0.0));
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    Q.data(), n, A.data(), n, keel::c64(0.0, 0.0), QA.data(), n);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    QA.data(), n, Z.data(), n, keel::c64(0.0, 0.0), QAZ.data(), n);
         CHECK(max_diff(QAZ.data(), AA.data(), n * n) < 1e-10);
 
         keel::Array<keel::c64> V(n * n), evals(n);
-        keel::linalg::qz_eigenvectors(AA.data(), BB.data(), Z.data(), n, V.data(), evals.data());
+        keel::linalg::blas::qz_eigenvectors(AA.data(), BB.data(), Z.data(), n, V.data(), evals.data());
         keel::Array<keel::c64> AV(n * n, keel::c64(0.0, 0.0)), BV(n * n, keel::c64(0.0, 0.0)), BVD(n * n);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    A.data(), n, V.data(), n, keel::c64(0.0, 0.0), AV.data(), n);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    B.data(), n, V.data(), n, keel::c64(0.0, 0.0), BV.data(), n);
         for (keel::usize j = 0; j < n; ++j) {
             for (keel::usize i = 0; i < n; ++i) BVD[i + j * n] = BV[i + j * n] * evals[j];
@@ -1124,7 +1124,7 @@ void test_eig_schur_qz() {
         const keel::c64 target_eig = AA[(n - 1) + (n - 1) * n] / BB[(n - 1) + (n - 1) * n];
         keel::Array<keel::u8> sel(n, keel::u8{0});
         sel[n - 1] = keel::u8{1};
-        keel::linalg::ordqz_complex(AA.data(), BB.data(), Q.data(), Z.data(), n, sel.data());
+        keel::linalg::blas::ordqz_complex(AA.data(), BB.data(), Q.data(), Z.data(), n, sel.data());
         CHECK(keel::abs(AA[0] / BB[0] - target_eig) < 1e-10);
         for (keel::usize j = 0; j < n; ++j) {
             for (keel::usize i = j + 1; i < n; ++i) {
@@ -1132,9 +1132,9 @@ void test_eig_schur_qz() {
                 CHECK(keel::abs(BB[i + j * n]) < 1e-10);
             }
         }
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    Q.data(), n, A.data(), n, keel::c64(0.0, 0.0), QA.data(), n);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    QA.data(), n, Z.data(), n, keel::c64(0.0, 0.0), QAZ.data(), n);
         CHECK(max_diff(QAZ.data(), AA.data(), n * n) < 1e-10);
     }
@@ -1149,29 +1149,29 @@ void test_matrix_functions_and_solvers() {
         for (keel::usize i = 0; i < n; ++i) A[i + i * n] += 2.0;
 
         keel::Array<keel::f64> E(n * n);
-        CHECK(keel::linalg::expm(A.data(), n, E.data()));
+        CHECK(keel::linalg::blas::expm(A.data(), n, E.data()));
 
         keel::Array<keel::c64> Ac(n * n), Ec(n * n), Lc(n * n), Sc(n * n);
         for (keel::usize i = 0; i < n * n; ++i) {
             Ac[i] = keel::c64(A[i], 0.0);
             Ec[i] = keel::c64(E[i], 0.0);
         }
-        CHECK(keel::linalg::logm(Ec.data(), n, Lc.data()));
+        CHECK(keel::linalg::blas::logm(Ec.data(), n, Lc.data()));
         CHECK(max_diff(Lc.data(), Ac.data(), n * n) < 1e-10);
 
-        CHECK(keel::linalg::sqrtm(Ac.data(), n, Sc.data()));
+        CHECK(keel::linalg::blas::sqrtm(Ac.data(), n, Sc.data()));
         keel::Array<keel::c64> S2(n * n, keel::c64(0.0, 0.0));
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    Sc.data(), n, Sc.data(), n, keel::c64(0.0, 0.0), S2.data(), n);
         CHECK(max_diff(S2.data(), Ac.data(), n * n) < 1e-10);
 
         // funm: sin(A)^2 + cos(A)^2 == I
         keel::Array<keel::c64> SinA(n * n), CosA(n * n), sum(n * n, keel::c64(0.0, 0.0));
-        CHECK(keel::linalg::funm(Ac.data(), n, [](keel::c64 z) { return keel::sin(z); }, SinA.data()));
-        CHECK(keel::linalg::funm(Ac.data(), n, [](keel::c64 z) { return keel::cos(z); }, CosA.data()));
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        CHECK(keel::linalg::blas::funm(Ac.data(), n, [](keel::c64 z) { return keel::sin(z); }, SinA.data()));
+        CHECK(keel::linalg::blas::funm(Ac.data(), n, [](keel::c64 z) { return keel::cos(z); }, CosA.data()));
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    SinA.data(), n, SinA.data(), n, keel::c64(0.0, 0.0), sum.data(), n);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, n, n, n, keel::c64(1.0, 0.0),
                    CosA.data(), n, CosA.data(), n, keel::c64(1.0, 0.0), sum.data(), n);
         keel::Array<keel::c64> eye(n * n, keel::c64(0.0, 0.0));
         for (keel::usize i = 0; i < n; ++i) eye[i + i * n] = keel::c64(1.0, 0.0);
@@ -1182,9 +1182,9 @@ void test_matrix_functions_and_solvers() {
         const keel::f64 t = 0.7;
         for (keel::usize i = 0; i < n; ++i) v[i] = det_val(i, 3, 510);
         for (keel::usize i = 0; i < n * n; ++i) tA[i] = t * A[i];
-        CHECK(keel::linalg::expm(tA.data(), n, EtA.data()));
-        keel::linalg::gemv(keel::linalg::MatrixTranspose::NoTrans, n, n, 1.0, EtA.data(), n, v.data(), 1, 0.0, y_ref.data(), 1);
-        CHECK(keel::linalg::expmv(t, A.data(), n, v.data(), y_mv.data()));
+        CHECK(keel::linalg::blas::expm(tA.data(), n, EtA.data()));
+        keel::linalg::blas::gemv(keel::linalg::MatrixTranspose::NoTrans, n, n, 1.0, EtA.data(), n, v.data(), 1, 0.0, y_ref.data(), 1);
+        CHECK(keel::linalg::blas::expmv(t, A.data(), n, v.data(), y_mv.data()));
         CHECK(max_diff(y_mv.data(), y_ref.data(), n) < 1e-10);
     }
 
@@ -1199,11 +1199,11 @@ void test_matrix_functions_and_solvers() {
         for (keel::usize i = 0; i < n; ++i) B[i + i * n] += keel::c64(4.0, 0.0);
         for (keel::usize i = 0; i < m * n; ++i) C[i] = det_cval(i, 11, 540);
 
-        CHECK(keel::linalg::sylvester(A.data(), m, B.data(), n, C.data(), X.data()));
+        CHECK(keel::linalg::blas::sylvester(A.data(), m, B.data(), n, C.data(), X.data()));
         keel::Array<keel::c64> lhs(m * n, keel::c64(0.0, 0.0));
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, keel::c64(1.0, 0.0),
                    A.data(), m, X.data(), m, keel::c64(0.0, 0.0), lhs.data(), m);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, n, keel::c64(1.0, 0.0),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, n, keel::c64(1.0, 0.0),
                    X.data(), m, B.data(), n, keel::c64(1.0, 0.0), lhs.data(), m);
         CHECK(max_diff(lhs.data(), C.data(), m * n) < 1e-10);
     }
@@ -1216,12 +1216,12 @@ void test_matrix_functions_and_solvers() {
         keel::f64 d[4] = {2.0, -1.0, 3.0, 1.0};
         keel::f64 x[3] = {0.0, 0.0, 0.0};
         keel::f64 res[4] = {0.0, 0.0, 0.0, 0.0};
-        const keel::linalg::NnlsStats st = keel::linalg::lsqnonneg(C, m, n, d, x, res);
+        const keel::linalg::NnlsStats st = keel::linalg::blas::lsqnonneg(C, m, n, d, x, res);
         CHECK(st.converged);
         for (keel::usize j = 0; j < n; ++j) CHECK(x[j] >= -1e-14);
         // KKT optimality: C^T * (d - C*x) <= tol, and == 0 for x[j] > 0
         keel::f64 grad[3] = {0.0, 0.0, 0.0};
-        keel::linalg::gemv(keel::linalg::MatrixTranspose::Trans, m, n, 1.0, C, m, res, 1, 0.0, grad, 1);
+        keel::linalg::blas::gemv(keel::linalg::MatrixTranspose::Trans, m, n, 1.0, C, m, res, 1, 0.0, grad, 1);
         for (keel::usize j = 0; j < n; ++j) {
             CHECK(grad[j] <= 1e-10);
             if (x[j] > 1e-10) CHECK(keel::abs(grad[j]) < 1e-10);
@@ -1233,7 +1233,7 @@ void test_matrix_functions_and_solvers() {
         // Column-major 3x4 rank-2 matrix: rows [1, 2, 3, 4], [2, 4, 6, 8], [1, 0, 1, 2]
         keel::f64 M[12] = {1.0, 2.0, 1.0, 2.0, 4.0, 0.0, 3.0, 6.0, 1.0, 4.0, 8.0, 2.0};
         keel::usize pivs[3] = {0, 0, 0};
-        const keel::usize rank = keel::linalg::rref(M, 3, 4, -1.0, pivs);
+        const keel::usize rank = keel::linalg::blas::rref(M, 3, 4, -1.0, pivs);
         CHECK(rank == 2);
         CHECK(pivs[0] == 0);
         CHECK(pivs[1] == 1);
@@ -1252,26 +1252,26 @@ void test_matrix_functions_and_solvers() {
         for (keel::usize i = 0; i < p * n; ++i) B[i] = det_val(i, 9, 560);
 
         keel::Array<keel::f64> U(m * m), V(p * n), X(n * n), C(m * n), S(p * n);
-        keel::linalg::gsvd_full(A.data(), m, B.data(), p, n, U.data(), V.data(), X.data(), C.data(), S.data());
+        keel::linalg::blas::gsvd_full(A.data(), m, B.data(), p, n, U.data(), V.data(), X.data(), C.data(), S.data());
 
         // Check A = U * C * X^T and B = V * S * X^T
         keel::Array<keel::f64> UC(m * n, 0.0), recA(m * n, 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, 1.0, U.data(), m, C.data(),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, m, n, m, 1.0, U.data(), m, C.data(),
                    m, 0.0, UC.data(), m);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans, m, n, n, 1.0, UC.data(), m, X.data(),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans, m, n, n, 1.0, UC.data(), m, X.data(),
                    n, 0.0, recA.data(), m);
         CHECK(max_diff(recA.data(), A.data(), m * n) < 1e-10);
 
         keel::Array<keel::f64> VS(p * n, 0.0), recB(p * n, 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, p, n, n, 1.0, V.data(), p, S.data(),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans, p, n, n, 1.0, V.data(), p, S.data(),
                    p, 0.0, VS.data(), p);
         // Note: S is p x n diagonal (p == n == 3 here).
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans, p, n, n, 1.0, VS.data(), p, X.data(),
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans, p, n, n, 1.0, VS.data(), p, X.data(),
                    n, 0.0, recB.data(), p);
         CHECK(max_diff(recB.data(), B.data(), p * n) < 1e-10);
 
         keel::Array<keel::f64> sigmas(n);
-        keel::linalg::gsvd_values(A.data(), m, B.data(), p, n, sigmas.data());
+        keel::linalg::blas::gsvd_values(A.data(), m, B.data(), p, n, sigmas.data());
         for (keel::usize i = 0; i + 1 < n; ++i) CHECK(sigmas[i] <= sigmas[i + 1]);
     }
 
@@ -1286,8 +1286,8 @@ void test_matrix_functions_and_solvers() {
         };
         keel::c64 ExpJ3[9] = {};
         keel::c64 SinJ3[9] = {};
-        CHECK(keel::linalg::funm(J3, 3, [](keel::c64 z) { return keel::exp(z); }, ExpJ3));
-        CHECK(keel::linalg::funm(J3, 3, [](keel::c64 z) { return keel::sin(z); }, SinJ3));
+        CHECK(keel::linalg::blas::funm(J3, 3, [](keel::c64 z) { return keel::exp(z); }, ExpJ3));
+        CHECK(keel::linalg::blas::funm(J3, 3, [](keel::c64 z) { return keel::sin(z); }, SinJ3));
         const keel::f64 e2 = keel::exp(2.0);
         CHECK(keel::abs(ExpJ3[0] - keel::c64(e2, 0.0)) < 1e-11);
         CHECK(keel::abs(ExpJ3[0 + 1 * 3] - keel::c64(e2, 0.0)) < 1e-11);
@@ -1301,31 +1301,31 @@ void test_matrix_functions_and_solvers() {
         // High-norm expm + logm accuracy check
         keel::f64 H[9] = {3.0, -1.5, 0.5, 2.0, -2.5, 1.0, -0.5, 1.2, 1.5};
         keel::f64 ExpH[9] = {};
-        CHECK(keel::linalg::expm(H, 3, ExpH));
+        CHECK(keel::linalg::blas::expm(H, 3, ExpH));
         keel::c64 ExpHc[9], LogExpH[9], Hc[9];
         for (keel::usize i = 0; i < 9; ++i) {
             ExpHc[i] = keel::c64(ExpH[i], 0.0);
             Hc[i] = keel::c64(H[i], 0.0);
         }
-        CHECK(keel::linalg::logm(ExpHc, 3, LogExpH));
+        CHECK(keel::linalg::blas::logm(ExpHc, 3, LogExpH));
         CHECK(max_diff(LogExpH, Hc, 9) < 1e-11);
 
         // Singular logm (zero eigenvalue) returns false
         keel::c64 Z[4] = {keel::c64(1.0, 0.0), keel::c64(0.0, 0.0), keel::c64(0.0, 0.0), keel::c64(0.0, 0.0)};
         keel::c64 LogZ[4] = {};
-        CHECK(!keel::linalg::logm(Z, 2, LogZ));
+        CHECK(!keel::linalg::blas::logm(Z, 2, LogZ));
 
         // Non-finite expm returns false
         keel::f64 BadA[4] = {1.0, keel::Limits<keel::f64>::quiet_nan(), 0.0, 1.0};
         keel::f64 BadX[4] = {};
-        CHECK(!keel::linalg::expm(BadA, 2, BadX));
+        CHECK(!keel::linalg::blas::expm(BadA, 2, BadX));
 
         // Singular Sylvester operator (lambda_A + lambda_B == 0) returns false cleanly
         keel::c64 SA[1] = {keel::c64(2.0, 0.0)};
         keel::c64 SB[1] = {keel::c64(-2.0, 0.0)};
         keel::c64 SC[1] = {keel::c64(1.0, 0.0)};
         keel::c64 SX[1] = {};
-        CHECK(!keel::linalg::sylvester(SA, 1, SB, 1, SC, SX));
+        CHECK(!keel::linalg::blas::sylvester(SA, 1, SB, 1, SC, SX));
 
         // Large-t step-split expmv on n = 40 (> Krylov m = 30) matches expm(t * A) * v
         const keel::usize n40 = 40;
@@ -1341,15 +1341,15 @@ void test_matrix_functions_and_solvers() {
         const keel::f64 t_big = 15.0;
         keel::Array<keel::f64> tA40(n40 * n40), EtA40(n40 * n40), y_ref40(n40, 0.0), y_mv40(n40, 0.0);
         for (keel::usize i = 0; i < n40 * n40; ++i) tA40[i] = t_big * A40[i];
-        CHECK(keel::linalg::expm(tA40.data(), n40, EtA40.data()));
-        keel::linalg::gemv(keel::linalg::MatrixTranspose::NoTrans, n40, n40, 1.0, EtA40.data(), n40, v40.data(), 1, 0.0, y_ref40.data(), 1);
-        CHECK(keel::linalg::expmv(t_big, A40.data(), n40, v40.data(), y_mv40.data()));
+        CHECK(keel::linalg::blas::expm(tA40.data(), n40, EtA40.data()));
+        keel::linalg::blas::gemv(keel::linalg::MatrixTranspose::NoTrans, n40, n40, 1.0, EtA40.data(), n40, v40.data(), 1, 0.0, y_ref40.data(), 1);
+        CHECK(keel::linalg::blas::expmv(t_big, A40.data(), n40, v40.data(), y_mv40.data()));
         CHECK(max_diff(y_mv40.data(), y_ref40.data(), n40) < 1e-10);
 
         // balance_matrix with NaN/Inf returns without hanging
         keel::f64 Nb[4] = {1.0, keel::Limits<keel::f64>::infinity(), 2.0, 1.0};
         keel::f64 d_nb[2] = {};
-        keel::linalg::balance_matrix(Nb, 2, false, d_nb);
+        keel::linalg::blas::balance_matrix(Nb, 2, false, d_nb);
         CHECK(true);
     }
 }
@@ -1362,11 +1362,11 @@ void test_complex_gram_hermitian() {
         }
         keel::Array<keel::c64> C1(n * n, keel::c64(0.0, 0.0));
         keel::Array<keel::c64> C2(n * n, keel::c64(0.0, 0.0));
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans,
                            keel::linalg::MatrixTranspose::ConjTrans,
                            n, n, n, keel::c64(1.0, 0.0), A.data(), n, A.data(), n,
                            keel::c64(0.0, 0.0), C1.data(), n);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::ConjTrans,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::ConjTrans,
                            keel::linalg::MatrixTranspose::NoTrans,
                            n, n, n, keel::c64(1.0, 0.0), A.data(), n, A.data(), n,
                            keel::c64(0.0, 0.0), C2.data(), n);
@@ -1396,7 +1396,7 @@ void test_complex_gram_hermitian() {
                 }
             }
             keel::Array<keel::c64> G(m * m, keel::c64(0.0, 0.0));
-            keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans,
+            keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans,
                                keel::linalg::MatrixTranspose::NoTrans,
                                m, m, k, keel::c64(1.0, 0.0), X.data(), m, Xh.data(), k,
                                keel::c64(0.0, 0.0), G.data(), m);
@@ -1447,7 +1447,7 @@ void test_complex_gemv_and_small_gemm() {
             const keel::c64 beta = (s == 3 && t == 0) ? keel::c64(0.0, 0.0)
                                  : ((s == 4) ? keel::c64(1.0, 0.0) : keel::c64(-0.4, 0.7));
 
-            keel::linalg::gemv(tr, m, n, alpha, A.data(), lda, x.data(), incx, beta, y.data(), incy);
+            keel::linalg::blas::gemv(tr, m, n, alpha, A.data(), lda, x.data(), incx, beta, y.data(), incy);
             for (keel::usize i = 0; i < ylen; ++i) {
                 keel::c64 acc(0.0, 0.0);
                 for (keel::usize j = 0; j < xlen; ++j) {
@@ -1487,7 +1487,7 @@ void test_complex_gemv_and_small_gemm() {
 
             const keel::c64 alpha(0.8, -1.1);
             const keel::c64 beta(-0.5, 0.25);
-            keel::linalg::gemm(ta, tb, m, n, k, alpha, A.data(), lda, B.data(), ldb, beta, C.data(), m);
+            keel::linalg::blas::gemm(ta, tb, m, n, k, alpha, A.data(), lda, B.data(), ldb, beta, C.data(), m);
             naive_gemm(ta, tb, m, n, k, alpha, A.data(), lda, B.data(), ldb, beta, C_ref.data(), m);
             CHECK(max_diff(C.data(), C_ref.data(), m) < 1e-11);
         }
@@ -1514,7 +1514,7 @@ void test_complex_gemv_and_small_gemm() {
                 const keel::c64 alpha = (n == 720) ? keel::c64(1.0, 0.0) : keel::c64(-0.7, 0.9);
                 const keel::c64 beta = (n == 720) ? keel::c64(0.0, 0.0)
                                      : ((n == 32) ? keel::c64(1.0, 0.0) : keel::c64(0.4, -0.3));
-                keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                                    m, n, k, alpha, A.data(), lda, B.data(), ldb, beta, C.data(), ldc);
                 naive_gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                            m, n, k, alpha, A.data(), lda, B.data(), ldb, beta, C_ref.data(), ldc);
@@ -1535,7 +1535,7 @@ void test_complex_gemv_and_small_gemm() {
         for (keel::usize i = 0; i < C.size(); ++i) C[i] = C_ref[i] = det_cval(i, 3, 593);
         const keel::c64 alpha(1.1, 0.2);
         const keel::c64 beta(-0.3, 0.6);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans,
                            m, n, k, alpha, A.data(), k, B.data(), k, beta, C.data(), m);
         naive_gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans,
                    m, n, k, alpha, A.data(), k, B.data(), k, beta, C_ref.data(), m);
@@ -1560,18 +1560,18 @@ void test_small_solve_fastpaths() {
                 }
             }
             for (keel::usize i = 0; i < n * nrhs; ++i) X_true[i] = det_cval(i, n, 610 + nrhs);
-            keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+            keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                                n, nrhs, n, keel::c64(1.0, 0.0), A.data(), n, X_true.data(), n,
                                keel::c64(0.0, 0.0), B.data(), n);
 
-            CHECK(keel::linalg::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
+            CHECK(keel::linalg::blas::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
             CHECK(max_diff(X.data(), X_true.data(), n * nrhs) < 1e-11);
 
             // In-place aliasing check (X == B) for n = 3, nrhs = 33.
             if (n == 3 && nrhs == 33) {
                 keel::Array<keel::c64> BX(n * nrhs);
                 for (keel::usize i = 0; i < n * nrhs; ++i) BX[i] = B[i];
-                CHECK(keel::linalg::la_solve(A.data(), n, n, BX.data(), nrhs, BX.data()));
+                CHECK(keel::linalg::blas::la_solve(A.data(), n, n, BX.data(), nrhs, BX.data()));
                 CHECK(max_diff(BX.data(), X_true.data(), n * nrhs) < 1e-11);
             }
         }
@@ -1598,7 +1598,7 @@ void test_small_solve_fastpaths() {
                 B[i + j * n] = acc;
             }
         }
-        CHECK(keel::linalg::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
+        CHECK(keel::linalg::blas::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
         CHECK(max_diff(X.data(), X_true.data(), n * nrhs) < 1e-11);
     }
 
@@ -1611,7 +1611,7 @@ void test_small_solve_fastpaths() {
         };
         keel::c64 B[3] = {keel::c64(1.0, 0.0), keel::c64(2.0, 0.0), keel::c64(3.0, 0.0)};
         keel::c64 X[3] = {};
-        CHECK(!keel::linalg::la_solve(S, 3, 3, B, 1, X));
+        CHECK(!keel::linalg::blas::la_solve(S, 3, 3, B, 1, X));
     }
 
     // 4. Medium-n complex solve (n = 12, 35, nrhs = 1, 7, 25) exercising 4-RHS small fastpath.
@@ -1628,10 +1628,10 @@ void test_small_solve_fastpaths() {
                 }
             }
             for (keel::usize i = 0; i < n * nrhs; ++i) X_true[i] = det_cval(i, 3, 660 + nrhs);
-            keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+            keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                                n, nrhs, n, keel::c64(1.0, 0.0), A.data(), n, X_true.data(), n,
                                keel::c64(0.0, 0.0), B.data(), n);
-            CHECK(keel::linalg::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
+            CHECK(keel::linalg::blas::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
             CHECK(max_diff(X.data(), X_true.data(), n * nrhs) < 1e-11);
         }
     }
@@ -1650,12 +1650,12 @@ void test_small_solve_fastpaths() {
                 }
             }
             for (keel::usize i = 0; i < n * nrhs; ++i) X_true[i] = det_val(i, 4, 680 + nrhs);
-            keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+            keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                                n, nrhs, n, 1.0, A.data(), n, X_true.data(), n, 0.0, B.data(), n);
-            CHECK(keel::linalg::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
+            CHECK(keel::linalg::blas::la_solve(A.data(), n, n, B.data(), nrhs, X.data()));
             CHECK(max_diff(X.data(), X_true.data(), n * nrhs) < 1e-11);
             if (n == 3 && nrhs == 37) {
-                CHECK(keel::linalg::la_solve(A.data(), n, n, B.data(), nrhs, B.data()));
+                CHECK(keel::linalg::blas::la_solve(A.data(), n, n, B.data(), nrhs, B.data()));
                 CHECK(max_diff(B.data(), X_true.data(), n * nrhs) < 1e-11);
             }
         }
@@ -1676,7 +1676,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
         keel::Array<keel::f64> A(m * k), B(k * n), C(m * n, 0.0);
         for (keel::usize i = 0; i < A.size(); ++i) A[i] = det_val(i, 1, 901);
         for (keel::usize i = 0; i < B.size(); ++i) B[i] = det_val(i, 2, 902);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                            m, n, k, 1.3, A.data(), m, B.data(), k, 0.0, C.data(), m);
         if (!write_bin(dir, "gemm_A.bin", A.data(), A.size())) return 2;
         if (!write_bin(dir, "gemm_B.bin", B.data(), B.size())) return 2;
@@ -1685,7 +1685,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
         keel::Array<keel::f32> Af(m * k), Bf(k * n), Cf(m * n, 0.0f);
         for (keel::usize i = 0; i < Af.size(); ++i) Af[i] = keel::as<keel::f32>(A[i]);
         for (keel::usize i = 0; i < Bf.size(); ++i) Bf[i] = keel::as<keel::f32>(B[i]);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                            m, n, k, 1.3f, Af.data(), m, Bf.data(), k, 0.0f, Cf.data(), m);
         if (!write_bin(dir, "gemm_Af.bin", Af.data(), Af.size())) return 2;
         if (!write_bin(dir, "gemm_Bf.bin", Bf.data(), Bf.size())) return 2;
@@ -1695,7 +1695,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
         for (keel::usize i = 0; i < Ac.size(); ++i) Ac[i] = det_cval(i, 3, 903);
         for (keel::usize i = 0; i < Bc.size(); ++i) Bc[i] = det_cval(i, 4, 904);
         const keel::c64 alpha_z(1.25, -0.5);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                            m, n, k, alpha_z, Ac.data(), m, Bc.data(), k, keel::c64(0.0, 0.0), Cc.data(), m);
         if (!write_bin(dir, "gemm_Ac.bin", Ac.data(), Ac.size())) return 2;
         if (!write_bin(dir, "gemm_Bc.bin", Bc.data(), Bc.size())) return 2;
@@ -1703,7 +1703,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
 
         // RowMajor ConjTrans x Trans: A_rm stored as (k x m), B_rm stored as (n x k), C_rm stored as (m x n)
         keel::Array<keel::c64> Cc_rm(m * n, keel::c64(0.0, 0.0));
-        keel::linalg::gemm(keel::linalg::MatrixLayout::RowMajor, keel::linalg::MatrixTranspose::ConjTrans,
+        keel::linalg::blas::gemm(keel::linalg::MatrixLayout::RowMajor, keel::linalg::MatrixTranspose::ConjTrans,
                            keel::linalg::MatrixTranspose::Trans, m, n, k, alpha_z, Ac.data(), m, Bc.data(), k,
                            keel::c64(0.0, 0.0), Cc_rm.data(), n);
         if (!write_bin(dir, "gemm_Cc_rm.bin", Cc_rm.data(), Cc_rm.size())) return 2;
@@ -1716,7 +1716,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
             Bcf[i] = keel::c32(keel::as<keel::f32>(Bc[i].real()), keel::as<keel::f32>(Bc[i].imag()));
         }
         const keel::c32 alpha_c(1.25f, -0.5f);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                            m, n, k, alpha_c, Acf.data(), m, Bcf.data(), k, keel::c32(0.0f, 0.0f), Ccf.data(), m);
         if (!write_bin(dir, "gemm_Acf.bin", Acf.data(), Acf.size())) return 2;
         if (!write_bin(dir, "gemm_Bcf.bin", Bcf.data(), Bcf.size())) return 2;
@@ -1726,6 +1726,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
     // 1b. BLAS Level 3 full Stage 3 dumps (trsm, trmm, syrk, herk, syr2k, her2k RowMajor, symm, hemm, gemmt)
     {
         using namespace keel::linalg;
+    using namespace keel::linalg::blas;
         const keel::usize n = 75, m = 79, k = 68;
         keel::Array<keel::f64> Atri(n * n), Asym(n * n), B_mn(m * n), B_nm(n * m);
         keel::Array<keel::f64> C0(n * n), K(n * k), K2(n * k), Kt(k * n), Kt2(k * n);
@@ -1843,6 +1844,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
     // 1c. BLAS Level 2 full Stage 4 dumps
     {
         using namespace keel::linalg;
+    using namespace keel::linalg::blas;
         const keel::usize bm = 83, bn = 77, kl = 5, ku = 7, bk = 6;
         const keel::usize pack_cnt = bn * (bn + 1) / 2;
         keel::Array<keel::f64> A_rect(bm * bn), A_sym(bn * bn), A_tri(bn * bn), A_gb((kl + ku + 1) * bn);
@@ -2017,7 +2019,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
             for (keel::usize i = 0; i < n; ++i)
                 A[i + j * n] = det_val(i, j, 910) + ((i == j) ? 15.0 : 0.0);
         for (keel::usize i = 0; i < B.size(); ++i) B[i] = det_val(i, 3, 911);
-        if (!keel::linalg::la_solve(A.data(), n, n, B.data(), nrhs, X.data())) return 3;
+        if (!keel::linalg::blas::la_solve(A.data(), n, n, B.data(), nrhs, X.data())) return 3;
         if (!write_bin(dir, "solve_A.bin", A.data(), A.size())) return 2;
         if (!write_bin(dir, "solve_B.bin", B.data(), B.size())) return 2;
         if (!write_bin(dir, "solve_X.bin", X.data(), X.size())) return 2;
@@ -2027,7 +2029,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
         for (keel::usize j = 0; j < nc; ++j)
             for (keel::usize i = 0; i < nc; ++i)
                 Ac[i + j * nc] = det_cval(i, j, 912) + ((i == j) ? keel::c64(8.0, 1.0) : keel::c64(0.0, 0.0));
-        if (!keel::linalg::matrix_inv(Ac.data(), nc, Ac_inv.data())) return 3;
+        if (!keel::linalg::blas::matrix_inv(Ac.data(), nc, Ac_inv.data())) return 3;
         if (!write_bin(dir, "inv_Ac.bin", Ac.data(), Ac.size())) return 2;
         if (!write_bin(dir, "inv_Ac_out.bin", Ac_inv.data(), Ac_inv.size())) return 2;
 
@@ -2035,7 +2037,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
         keel::Array<keel::f64> At(mt * nt), bt(mt), xt(nt, 0.0);
         for (keel::usize i = 0; i < At.size(); ++i) At[i] = det_val(i, 4, 913);
         for (keel::usize i = 0; i < mt; ++i) bt[i] = det_val(i, 5, 914);
-        if (!keel::linalg::la_solve(At.data(), mt, nt, bt.data(), 1, xt.data())) return 3;
+        if (!keel::linalg::blas::la_solve(At.data(), mt, nt, bt.data(), 1, xt.data())) return 3;
         if (!write_bin(dir, "lstsq_A.bin", At.data(), At.size())) return 2;
         if (!write_bin(dir, "lstsq_b.bin", bt.data(), bt.size())) return 2;
         if (!write_bin(dir, "lstsq_x.bin", xt.data(), xt.size())) return 2;
@@ -2044,6 +2046,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
     // 2b. Stage 5 LAPACK solver dumps
     {
         using namespace keel::linalg;
+    using namespace keel::linalg::blas;
         const keel::usize n40 = 40;
         keel::Array<keel::f64> A(n40 * n40), LU(n40 * n40), A_spd(n40 * n40, 0.0), M_tmp(n40 * n40);
         for (keel::usize j = 0; j < n40; ++j) {
@@ -2056,7 +2059,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
              n40, 0.0, A_spd.data(), n40);
         keel::mem_copy(LU.data(), A.data(), A.size() * sizeof(keel::f64));
         keel::Array<keel::i32> piv(n40);
-        if (!lu_factor(LU.data(), n40, piv.data(), n40, n40)) return 3;
+        if (!lu_factor(n40, n40, LU.data(), n40, piv.data())) return 3;
         keel::f64 rconds[3] = {};
         const keel::f64 lu_anorm = matrix_norm(MatrixNorm::One, n40, n40, A.data(), n40);
         if (!lu_rcond(MatrixNorm::One, n40, LU.data(), n40, lu_anorm, &rconds[0])) return 3;
@@ -2252,6 +2255,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
     // 2c. Stage 6 QR/LQ/QL/RQ/RZ, geqp3, gels/gelsy/gelsd, and complex QR updates
     {
         using namespace keel::linalg;
+    using namespace keel::linalg::blas;
         // zgeqrf + zungqr + zunmqr(Left, ConjTrans) on 28x16 c64
         const keel::usize mq = 28, nq = 16;
         keel::Array<keel::c64> Aq(mq * nq), Aq_fac(mq * nq), tau_q(nq), Q_q(mq * nq), C_q(mq * 3), C_q_out(mq * 3);
@@ -2399,16 +2403,16 @@ keel::i32 dump_reference(keel::StringRef dir) {
         for (keel::usize j = 0; j < n; ++j)
             for (keel::usize i = 0; i < n; ++i)
                 M[i + j * n] = det_val(i, j, 920) + ((i == j) ? 5.0 : 0.0);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans,
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans,
                            n, n, n, 1.0, M.data(), n, M.data(), n, 0.0, A.data(), n);
-        if (keel::linalg::cholesky_upper(A.data(), R.data(), n) != 0) return 3;
+        if (keel::linalg::blas::cholesky_upper(A.data(), R.data(), n) != 0) return 3;
         if (!write_bin(dir, "chol_A.bin", A.data(), A.size())) return 2;
         if (!write_bin(dir, "chol_R.bin", R.data(), R.size())) return 2;
 
         const keel::usize ms = 12, ns = 7;
         keel::Array<keel::f64> As(ms * ns), Us(ms * ms), Ss(ns), Vs(ns * ns);
         for (keel::usize i = 0; i < As.size(); ++i) As[i] = det_val(i, 6, 921);
-        keel::linalg::svd_full(As.data(), ms, ns, Us.data(), Ss.data(), Vs.data());
+        keel::linalg::blas::svd_full(As.data(), ms, ns, Us.data(), Ss.data(), Vs.data());
         if (!write_bin(dir, "svd_A.bin", As.data(), As.size())) return 2;
         if (!write_bin(dir, "svd_S.bin", Ss.data(), Ss.size())) return 2;
 
@@ -2420,7 +2424,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
                 Ae[i + j * ne] = Ae[j + i * ne] = v;
             }
         }
-        keel::linalg::eig_sym(Ae.data(), ne, Ve.data(), De.data());
+        keel::linalg::blas::eig_sym(Ae.data(), ne, Ve.data(), De.data());
         if (!write_bin(dir, "eig_A.bin", Ae.data(), Ae.size())) return 2;
         if (!write_bin(dir, "eig_D.bin", De.data(), De.size())) return 2;
 
@@ -2431,10 +2435,10 @@ keel::i32 dump_reference(keel::StringRef dir) {
             G1[i] = det_val(i, 8, 923);
             G2[i] = det_val(i, 9, 924);
         }
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, ng, ng, ng, 1.0, G1.data(), ng, G1.data(), ng, 0.0, Ag.data(), ng);
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, ng, ng, ng, 1.0, G2.data(), ng, G2.data(), ng, 0.0, Bg.data(), ng);
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, ng, ng, ng, 1.0, G1.data(), ng, G1.data(), ng, 0.0, Ag.data(), ng);
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans, ng, ng, ng, 1.0, G2.data(), ng, G2.data(), ng, 0.0, Bg.data(), ng);
         for (keel::usize i = 0; i < ng; ++i) { Ag[i + i * ng] += 5.0; Bg[i + i * ng] += 4.0; }
-        if (!keel::linalg::eig_sym_generalized(Ag.data(), Bg.data(), ng, Vg.data(), Dg.data())) return 3;
+        if (!keel::linalg::blas::eig_sym_generalized(Ag.data(), Bg.data(), ng, Vg.data(), Dg.data())) return 3;
         if (!write_bin(dir, "geig_A.bin", Ag.data(), Ag.size())) return 2;
         if (!write_bin(dir, "geig_B.bin", Bg.data(), Bg.size())) return 2;
         if (!write_bin(dir, "geig_D.bin", Dg.data(), Dg.size())) return 2;
@@ -2453,8 +2457,8 @@ keel::i32 dump_reference(keel::StringRef dir) {
             B[i + i * n] += keel::c64(5.0, -0.3);
         }
         keel::Array<keel::c64> Us(n * n), Ts(n * n), AA(n * n), BB(n * n), Q(n * n), Z(n * n);
-        if (!keel::linalg::schur_complex(A.data(), n, Us.data(), Ts.data())) return 3;
-        if (!keel::linalg::qz_factor(A.data(), B.data(), n, AA.data(), BB.data(), Q.data(), Z.data())) return 3;
+        if (!keel::linalg::blas::schur_complex(A.data(), n, Us.data(), Ts.data())) return 3;
+        if (!keel::linalg::blas::qz_factor(A.data(), B.data(), n, AA.data(), BB.data(), Q.data(), Z.data())) return 3;
         keel::Array<keel::c64> schur_eigs(n), qz_eigs(n);
         for (keel::usize i = 0; i < n; ++i) {
             schur_eigs[i] = Ts[i + i * n];
@@ -2468,15 +2472,15 @@ keel::i32 dump_reference(keel::StringRef dir) {
         // High-norm real expm (n = 6, ||A||_1 > 25) + complex expm, logm, sqrtm, funm(sin)
         keel::Array<keel::f64> Ar(n * n), ExpAr(n * n);
         for (keel::usize i = 0; i < n * n; ++i) Ar[i] = 3.0 * det_val(i, 3, 932);
-        if (!keel::linalg::expm(Ar.data(), n, ExpAr.data())) return 3;
+        if (!keel::linalg::blas::expm(Ar.data(), n, ExpAr.data())) return 3;
         if (!write_bin(dir, "expm_Ar.bin", Ar.data(), Ar.size())) return 2;
         if (!write_bin(dir, "expm_Ar_out.bin", ExpAr.data(), ExpAr.size())) return 2;
 
         keel::Array<keel::c64> ExpA(n * n), LogA(n * n), SqrtA(n * n), SinA(n * n);
-        if (!keel::linalg::expm(A.data(), n, ExpA.data())) return 3;
-        if (!keel::linalg::logm(A.data(), n, LogA.data())) return 3;
-        if (!keel::linalg::sqrtm(A.data(), n, SqrtA.data())) return 3;
-        if (!keel::linalg::funm(A.data(), n, [](keel::c64 z) { return keel::sin(z); }, SinA.data())) return 3;
+        if (!keel::linalg::blas::expm(A.data(), n, ExpA.data())) return 3;
+        if (!keel::linalg::blas::logm(A.data(), n, LogA.data())) return 3;
+        if (!keel::linalg::blas::sqrtm(A.data(), n, SqrtA.data())) return 3;
+        if (!keel::linalg::blas::funm(A.data(), n, [](keel::c64 z) { return keel::sin(z); }, SinA.data())) return 3;
         if (!write_bin(dir, "expm_Ac_out.bin", ExpA.data(), ExpA.size())) return 2;
         if (!write_bin(dir, "logm_Ac_out.bin", LogA.data(), LogA.size())) return 2;
         if (!write_bin(dir, "sqrtm_Ac_out.bin", SqrtA.data(), SqrtA.size())) return 2;
@@ -2490,7 +2494,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
         for (keel::usize i = 0; i < sn * sn; ++i) SB[i] = det_cval(i, 5, 934);
         for (keel::usize i = 0; i < sn; ++i) SB[i + i * sn] += keel::c64(4.0, 0.0);
         for (keel::usize i = 0; i < sm * sn; ++i) SC[i] = det_cval(i, 6, 935);
-        if (!keel::linalg::sylvester(SA.data(), sm, SB.data(), sn, SC.data(), SX.data())) return 3;
+        if (!keel::linalg::blas::sylvester(SA.data(), sm, SB.data(), sn, SC.data(), SX.data())) return 3;
         if (!write_bin(dir, "sylv_A.bin", SA.data(), SA.size())) return 2;
         if (!write_bin(dir, "sylv_B.bin", SB.data(), SB.size())) return 2;
         if (!write_bin(dir, "sylv_C.bin", SC.data(), SC.size())) return 2;
@@ -2504,7 +2508,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
             A40[j + j * n40] -= 0.3;
         }
         for (keel::usize i = 0; i < n40; ++i) v40[i] = det_val(i, 2, 941);
-        if (!keel::linalg::expmv(15.0, A40.data(), n40, v40.data(), y40.data())) return 3;
+        if (!keel::linalg::blas::expmv(15.0, A40.data(), n40, v40.data(), y40.data())) return 3;
         if (!write_bin(dir, "expmv_A.bin", A40.data(), A40.size())) return 2;
         if (!write_bin(dir, "expmv_v.bin", v40.data(), v40.size())) return 2;
         if (!write_bin(dir, "expmv_y.bin", y40.data(), y40.size())) return 2;
@@ -2514,7 +2518,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
         keel::Array<keel::f64> NC(nm * nn), nd(nm), nx(nn);
         for (keel::usize i = 0; i < NC.size(); ++i) NC[i] = det_val(i, 7, 942);
         for (keel::usize i = 0; i < nm; ++i) nd[i] = det_val(i, 8, 943);
-        (void)keel::linalg::lsqnonneg(NC.data(), nm, nn, nd.data(), nx.data());
+        (void)keel::linalg::blas::lsqnonneg(NC.data(), nm, nn, nd.data(), nx.data());
         if (!write_bin(dir, "nnls_C.bin", NC.data(), NC.size())) return 2;
         if (!write_bin(dir, "nnls_d.bin", nd.data(), nd.size())) return 2;
         if (!write_bin(dir, "nnls_x.bin", nx.data(), nx.size())) return 2;
@@ -2524,7 +2528,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
         keel::Array<keel::f64> GA(gm * gn), GB(gp * gn), gsig(gn);
         for (keel::usize i = 0; i < GA.size(); ++i) GA[i] = det_val(i, 9, 944);
         for (keel::usize i = 0; i < GB.size(); ++i) GB[i] = det_val(i, 10, 945);
-        keel::linalg::gsvd_values(GA.data(), gm, GB.data(), gp, gn, gsig.data());
+        keel::linalg::blas::gsvd_values(GA.data(), gm, GB.data(), gp, gn, gsig.data());
         if (!write_bin(dir, "gsvd_A.bin", GA.data(), GA.size())) return 2;
         if (!write_bin(dir, "gsvd_B.bin", GB.data(), GB.size())) return 2;
         if (!write_bin(dir, "gsvd_sig.bin", gsig.data(), gsig.size())) return 2;
@@ -2537,7 +2541,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
             keel::Array<keel::f64> sS(sn);
             for (keel::usize j = 0; j < sn; ++j)
                 for (keel::usize i = 0; i < sm; ++i) sA[i + j * sm] = det_cval(i, j, 960);
-            if (!keel::linalg::svd(keel::linalg::SvdJob::Thin, sA.data(), sm, sn, sU.data(), sS.data(), sV.data()))
+            if (!keel::linalg::blas::svd(keel::linalg::SvdJob::Thin, sA.data(), sm, sn, sU.data(), sS.data(), sV.data()))
                 return 3;
             if (!write_bin(dir, "s7_svd_A.bin", sA.data(), sA.size())) return 2;
             if (!write_bin(dir, "s7_svd_U.bin", sU.data(), sU.size())) return 2;
@@ -2556,7 +2560,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
                     hA[j + i * hn] = keel::conj(v);
                 }
             }
-            keel::linalg::eig_herm(hA.data(), hn, hV.data(), hD.data());
+            keel::linalg::blas::eig_herm(hA.data(), hn, hV.data(), hD.data());
             if (!write_bin(dir, "s7_eigh_A.bin", hA.data(), hA.size())) return 2;
             if (!write_bin(dir, "s7_eigh_D.bin", hD.data(), hD.size())) return 2;
 
@@ -2567,10 +2571,10 @@ keel::i32 dump_reference(keel::StringRef dir) {
                 G1[i] = det_cval(i, 1, 962);
                 G2[i] = det_cval(i, 2, 963);
             }
-            keel::linalg::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans,
+            keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans,
                                gn2, gn2, gn2, keel::c64(1.0, 0.0), G1.data(), gn2, G1.data(), gn2,
                                keel::c64(0.0, 0.0), Ag.data(), gn2);
-            keel::linalg::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans,
+            keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::ConjTrans, keel::linalg::MatrixTranspose::NoTrans,
                                gn2, gn2, gn2, keel::c64(1.0, 0.0), G2.data(), gn2, G2.data(), gn2,
                                keel::c64(0.0, 0.0), Bg.data(), gn2);
             for (keel::usize i = 0; i < gn2; ++i) {
@@ -2583,11 +2587,11 @@ keel::i32 dump_reference(keel::StringRef dir) {
             keel::mem_copy(A3.data(), Ag.data(), Ag.size() * sizeof(keel::c64));
             keel::mem_copy(B3.data(), Bg.data(), Bg.size() * sizeof(keel::c64));
             keel::Array<keel::f64> D2(gn2), D3(gn2);
-            if (!keel::linalg::eig_herm_generalized(keel::linalg::GenEigType::Type2, keel::linalg::EigJob::Vec,
+            if (!keel::linalg::blas::eig_herm_generalized(keel::linalg::GenEigType::Type2, keel::linalg::EigJob::Vec,
                                                     keel::linalg::MatrixUplo::Lower, gn2, A2.data(), gn2, B2.data(),
                                                     gn2, D2.data()))
                 return 3;
-            if (!keel::linalg::eig_herm_generalized(keel::linalg::GenEigType::Type3, keel::linalg::EigJob::Vec,
+            if (!keel::linalg::blas::eig_herm_generalized(keel::linalg::GenEigType::Type3, keel::linalg::EigJob::Vec,
                                                     keel::linalg::MatrixUplo::Upper, gn2, A3.data(), gn2, B3.data(),
                                                     gn2, D3.data()))
                 return 3;
@@ -2602,9 +2606,9 @@ keel::i32 dump_reference(keel::StringRef dir) {
             keel::Array<keel::f64> Sr(n96 * n96), Ur(n96 * n96), Tr(n96 * n96);
             for (keel::usize j = 0; j < n96; ++j)
                 for (keel::usize i = 0; i < n96; ++i) Sr[i + j * n96] = det_val(i, j, 964);
-            keel::linalg::schur_real(Sr.data(), n96, Ur.data(), Tr.data());
+            keel::linalg::blas::schur_real(Sr.data(), n96, Ur.data(), Tr.data());
             keel::Array<keel::c64> uc(n96 * n96), tc(n96 * n96), eval96(n96);
-            keel::linalg::rsf2csf(Ur.data(), Tr.data(), n96, uc.data(), tc.data());
+            keel::linalg::blas::rsf2csf(Ur.data(), Tr.data(), n96, uc.data(), tc.data());
             for (keel::usize i = 0; i < n96; ++i) eval96[i] = tc[i + i * n96];
             if (!write_bin(dir, "s7_schur_A96.bin", Sr.data(), Sr.size())) return 2;
             if (!write_bin(dir, "s7_schur_U96.bin", Ur.data(), Ur.size())) return 2;
@@ -2620,10 +2624,10 @@ keel::i32 dump_reference(keel::StringRef dir) {
                 }
                 qB[j + j * nq] += 4.0;
             }
-            if (!keel::linalg::qz_real(qA.data(), qB.data(), nq, qAA.data(), qBB.data(), qQ.data(), qZ.data())) return 3;
+            if (!keel::linalg::blas::qz_real(qA.data(), qB.data(), nq, qAA.data(), qBB.data(), qQ.data(), qZ.data())) return 3;
             keel::Array<keel::u8> qsel(nq, keel::u8{0});
             qsel[nq - 1] = keel::u8{1};
-            keel::linalg::ordqz_real(qAA.data(), qBB.data(), qQ.data(), qZ.data(), nq, qsel.data());
+            keel::linalg::blas::ordqz_real(qAA.data(), qBB.data(), qQ.data(), qZ.data(), nq, qsel.data());
             if (!write_bin(dir, "s7_qz_A.bin", qA.data(), qA.size())) return 2;
             if (!write_bin(dir, "s7_qz_B.bin", qB.data(), qB.size())) return 2;
             if (!write_bin(dir, "s7_qz_AA.bin", qAA.data(), qAA.size())) return 2;
@@ -2641,7 +2645,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
                 }
                 cB[j + j * nc80] += keel::c64(6.0, 0.5);
             }
-            if (!keel::linalg::qz_factor(cA.data(), cB.data(), nc80, cAA.data(), cBB.data(), cQ.data(), cZ.data()))
+            if (!keel::linalg::blas::qz_factor(cA.data(), cB.data(), nc80, cAA.data(), cBB.data(), cQ.data(), cZ.data()))
                 return 3;
             for (keel::usize i = 0; i < nc80; ++i) ceig[i] = cAA[i + i * nc80] / cBB[i + i * nc80];
             if (!write_bin(dir, "s7_qz_cA.bin", cA.data(), cA.size())) return 2;
@@ -2655,7 +2659,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
             for (keel::usize i = 0; i < SB.size(); ++i) SB[i] = det_val(i, 2, 970);
             for (keel::usize i = 0; i < sn2; ++i) SB[i + i * sn2] += 5.5;
             for (keel::usize i = 0; i < SC.size(); ++i) SC[i] = det_val(i, 3, 971);
-            if (!keel::linalg::sylvester(SA.data(), sm2, SB.data(), sn2, SC.data(), SX.data())) return 3;
+            if (!keel::linalg::blas::sylvester(SA.data(), sm2, SB.data(), sn2, SC.data(), SX.data())) return 3;
             if (!write_bin(dir, "s7_sylv_A.bin", SA.data(), SA.size())) return 2;
             if (!write_bin(dir, "s7_sylv_B.bin", SB.data(), SB.size())) return 2;
             if (!write_bin(dir, "s7_sylv_C.bin", SC.data(), SC.size())) return 2;
@@ -2667,8 +2671,8 @@ keel::i32 dump_reference(keel::StringRef dir) {
                 for (keel::usize i = 0; i < nf; ++i) FA[i + j * nf] = 0.25 * det_val(i, j, 972);
                 FA[j + j * nf] += 4.0;
             }
-            if (!keel::linalg::sqrtm(FA.data(), nf, FS.data())) return 3;
-            if (!keel::linalg::logm(FA.data(), nf, FL.data())) return 3;
+            if (!keel::linalg::blas::sqrtm(FA.data(), nf, FS.data())) return 3;
+            if (!keel::linalg::blas::logm(FA.data(), nf, FL.data())) return 3;
             if (!write_bin(dir, "s7_mf_A.bin", FA.data(), FA.size())) return 2;
             if (!write_bin(dir, "s7_mf_sqrtm.bin", FS.data(), FS.size())) return 2;
             if (!write_bin(dir, "s7_mf_logm.bin", FL.data(), FL.size())) return 2;
@@ -2692,31 +2696,31 @@ keel::i32 dump_reference(keel::StringRef dir) {
             cx[i] = keel::c32(keel::as<keel::f32>(zx[i].real()), keel::as<keel::f32>(zx[i].imag()));
             cy[i] = keel::c32(keel::as<keel::f32>(zy[i].real()), keel::as<keel::f32>(zy[i].imag()));
         }
-        keel::linalg::copy(bn, dy.data(), dy_axpy.data());
-        keel::linalg::axpy(65, 1.75, dx.data(), -2, dy_axpy.data(), 2);
+        keel::linalg::blas::copy(bn, dy.data(), dy_axpy.data());
+        keel::linalg::blas::axpy(65, 1.75, dx.data(), -2, dy_axpy.data(), 2);
 
         keel::f64 za_re_im[2] = {};
-        const keel::c64 zdc = keel::linalg::dotc(bn, zx.data(), zy.data());
-        const keel::c64 zdu = keel::linalg::dotu(bn, zx.data(), zy.data());
+        const keel::c64 zdc = keel::linalg::blas::dotc(bn, zx.data(), zy.data());
+        const keel::c64 zdu = keel::linalg::blas::dotu(bn, zx.data(), zy.data());
         za_re_im[0] = zdc.real();
         za_re_im[1] = zdc.imag();
 
         keel::f64 ra = 1.25, rb = -3.75, rc = 0.0, rs = 0.0;
-        keel::linalg::rotg(ra, rb, rc, rs);
+        keel::linalg::blas::rotg(ra, rb, rc, rs);
         keel::c64 zca(1.0, 2.0), zcs(0.0, 0.0);
         keel::f64 zcc = 0.0;
-        keel::linalg::rotg(zca, keel::c64(3.0, -4.0), zcc, zcs);
+        keel::linalg::blas::rotg(zca, keel::c64(3.0, -4.0), zcc, zcs);
 
         keel::f64 scalars_f64[18] = {
-            keel::linalg::dot(bn, dx.data(), dy.data()),
-            keel::linalg::dsdot(bn, sx.data(), sy.data()),
-            keel::as<keel::f64>(keel::linalg::sdsdot(bn, 2.5f, sx.data(), sy.data())),
-            keel::linalg::nrm2(bn, dx.data()),
-            keel::linalg::nrm2(bn, zx.data()),
-            keel::linalg::asum(bn, dx.data()),
-            keel::linalg::asum(bn, zx.data()),
-            keel::as<keel::f64>(keel::linalg::iamax(bn, dx.data())),
-            keel::as<keel::f64>(keel::linalg::iamax(bn, zx.data())),
+            keel::linalg::blas::dot(bn, dx.data(), dy.data()),
+            keel::linalg::blas::dsdot(bn, sx.data(), sy.data()),
+            keel::as<keel::f64>(keel::linalg::blas::sdsdot(bn, 2.5f, sx.data(), sy.data())),
+            keel::linalg::blas::nrm2(bn, dx.data()),
+            keel::linalg::blas::nrm2(bn, zx.data()),
+            keel::linalg::blas::asum(bn, dx.data()),
+            keel::linalg::blas::asum(bn, zx.data()),
+            keel::as<keel::f64>(keel::linalg::blas::iamax(bn, dx.data())),
+            keel::as<keel::f64>(keel::linalg::blas::iamax(bn, zx.data())),
             za_re_im[0],
             za_re_im[1],
             zdu.real(),
@@ -2727,12 +2731,12 @@ keel::i32 dump_reference(keel::StringRef dir) {
             zca.real(),
             zca.imag(),
         };
-        const keel::c32 cdc = keel::linalg::dotc(bn, cx.data(), cy.data());
+        const keel::c32 cdc = keel::linalg::blas::dotc(bn, cx.data(), cy.data());
         keel::f32 scalars_f32[6] = {
-            keel::linalg::dot(bn, sx.data(), sy.data()),
-            keel::linalg::nrm2(bn, sx.data()),
-            keel::linalg::nrm2(bn, cx.data()),
-            keel::linalg::asum(bn, cx.data()),
+            keel::linalg::blas::dot(bn, sx.data(), sy.data()),
+            keel::linalg::blas::nrm2(bn, sx.data()),
+            keel::linalg::blas::nrm2(bn, cx.data()),
+            keel::linalg::blas::asum(bn, cx.data()),
             cdc.real(),
             cdc.imag(),
         };
@@ -2829,6 +2833,7 @@ void gemm_reference_naive(keel::linalg::MatrixLayout layout, keel::linalg::Matri
 template <typename T>
 void test_gemm_type_suite(keel::f64 tol) {
     using namespace keel::linalg;
+    using namespace keel::linalg::blas;
     using R = RealOf<T>;
     const MatrixLayout layouts[2] = {MatrixLayout::ColMajor, MatrixLayout::RowMajor};
     const MatrixTranspose trans_modes[3] = {
@@ -2950,6 +2955,7 @@ void test_gemm_stage2_full() {
 template <typename T>
 void test_blas3_stage3_type(keel::f64 tol) {
     using namespace keel::linalg;
+    using namespace keel::linalg::blas;
     using R = RealOf<T>;
     const T nan_val = []() {
         if constexpr (ComplexScalar<T>) {
@@ -3383,6 +3389,7 @@ void test_blas3_stage3_full() {
 template <typename T>
 void test_blas2_stage4_type(keel::f64 tol) {
     using namespace keel::linalg;
+    using namespace keel::linalg::blas;
     using R = RealOf<T>;
     const T nan_val = []() {
         if constexpr (ComplexScalar<T>) {
@@ -3917,6 +3924,7 @@ void test_blas2_stage4_full() {
 template <typename T>
 void test_stage5_solvers_type(keel::f64 tol) {
     using namespace keel::linalg;
+    using namespace keel::linalg::blas;
     using R = RealOf<T>;
     const R nan_r = keel::Limits<R>::quiet_nan();
     const T nan_val = [&]() noexcept {
@@ -4044,7 +4052,7 @@ void test_stage5_solvers_type(keel::f64 tol) {
                 }
             }
             keel::Array<keel::i32> piv(n);
-            CHECK(lu_factor(LU.data(), lda, piv.data(), n, n));
+            CHECK(lu_factor(n, n, LU.data(), lda, piv.data()));
 
             for (MatrixTranspose tr : transes) {
                 for (keel::usize nrhs : {keel::usize(1), keel::usize(4)}) {
@@ -4516,6 +4524,7 @@ void test_stage5_solvers_full() {
 template <typename T>
 void test_stage6_type(keel::f64 tol) {
     using namespace keel::linalg;
+    using namespace keel::linalg::blas;
     using R = RealOf<T>;
     const auto conj_c = [](const T& x) noexcept -> T {
         if constexpr (ComplexScalar<T>) {
@@ -4847,6 +4856,7 @@ void test_stage6_qr_lstsq_full() {
 template <typename T>
 void test_stage7_common_type(keel::f64 tol) {
     using namespace keel::linalg;
+    using namespace keel::linalg::blas;
     using R = RealOf<T>;
     using C = keel::Complex<R>;
 
@@ -5153,6 +5163,7 @@ void test_stage7_common_type(keel::f64 tol) {
 template <typename R, typename C>
 void test_stage7_real_complex_pairs(keel::f64 tol) {
     using namespace keel::linalg;
+    using namespace keel::linalg::blas;
     // Real AED schur_real (n=96), ordschur_real, tridiag_eig, qz_real & ordqz_real
     {
         keel::Array<R> td{R(2), R(3), R(4), R(5)}, te{R(0.5), R(-0.5), R(0.5)}, tZ(16);
@@ -5243,7 +5254,7 @@ void test_stage7_eigen_svd_matfun_full() {
     const keel::f32 Cf[6] = {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f};
     const keel::f32 df[2] = {2.0f, 3.0f};
     keel::f32 xf[3] = {0.0f, 0.0f, 0.0f};
-    CHECK(keel::linalg::lsqnonneg(Cf, 2, 3, df, xf).converged);
+    CHECK(keel::linalg::blas::lsqnonneg(Cf, 2, 3, df, xf).converged);
     CHECK(keel::abs((xf[0] + xf[2]) - 2.0f) < 1e-4f && keel::abs((xf[1] + xf[2]) - 3.0f) < 1e-4f);
 }
 
@@ -5265,15 +5276,15 @@ void test_thread_control_and_types() {
 
     keel::linalg::set_num_threads(1u);
     CHECK(keel::linalg::get_num_threads() == 1u);
-    keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+    keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                        n, n, n, 1.0, A.data(), n, B.data(), n, 0.0, C.data(), n);
-    CHECK(keel::linalg::linalg_last_gemm_threads_used() == 1);
+    CHECK(keel::linalg::last_gemm_threads_used() == 1);
 
     keel::linalg::set_num_threads(2u);
     CHECK(keel::linalg::get_num_threads() >= 1u);
-    keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+    keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
                        n, n, n, 1.0, A.data(), n, B.data(), n, 0.0, C.data(), n);
-    CHECK(keel::linalg::linalg_last_gemm_threads_used() <= 2);
+    CHECK(keel::linalg::last_gemm_threads_used() <= 2);
 
     keel::linalg::set_num_threads(0u);
     CHECK(keel::linalg::get_num_threads() >= 1u);
@@ -5281,6 +5292,7 @@ void test_thread_control_and_types() {
 
 void test_stage8_multithreading() {
     using namespace keel::linalg;
+    using namespace keel::linalg::blas;
     const keel::u32 saved_threads = get_num_threads();
 
     const keel::u32 modes[2] = {4u, 0u};
@@ -5527,6 +5539,107 @@ void test_stage8_multithreading() {
     set_num_threads(saved_threads);
 }
 
+
+void test_api_v1_safe_wrappers() {
+    using keel::Array;
+    using keel::ArrayRef;
+    using keel::ErrorCode;
+    using keel::MatRef;
+    using keel::MutArrayRef;
+    using keel::MutMatRef;
+    using keel::MutStridedVecRef;
+    using keel::StaticArray;
+    using keel::StridedVecRef;
+    using keel::c64;
+    using keel::f64;
+    using keel::i32;
+    using keel::usize;
+
+    // 1. BLAS 1 safe wrappers (ArrayRef, StridedVecRef, StaticArray)
+    {
+        f64 x_arr[4] = {1.0, 2.0, 3.0, 4.0};
+        f64 y_arr[4] = {4.0, 3.0, 2.0, 1.0};
+        f64 bad_arr[3] = {1.0, 2.0, 3.0};
+        CHECK(keel::linalg::axpy(2.0, ArrayRef<f64>(x_arr, 4), MutArrayRef<f64>(y_arr, 4)).is_ok());
+        CHECK(keel::abs(y_arr[0] - 6.0) < 1e-12 && keel::abs(y_arr[3] - 9.0) < 1e-12);
+        CHECK(keel::linalg::axpy(1.0, ArrayRef<f64>(x_arr, 4), MutArrayRef<f64>(bad_arr, 3)).code ==
+              ErrorCode::InvalidArgument);
+
+        auto d_res = keel::linalg::dot(ArrayRef<f64>(x_arr, 4), ArrayRef<f64>(x_arr, 4));
+        CHECK(d_res.is_ok() && keel::abs(d_res.value() - 30.0) < 1e-12);
+        CHECK(keel::abs(keel::linalg::nrm2(ArrayRef<f64>(x_arr, 4)) - keel::sqrt(30.0)) < 1e-12);
+
+        f64 inter[8] = {1.0, 99.0, 2.0, 99.0, 3.0, 99.0, 4.0, 99.0};
+        StridedVecRef<f64> sv(ArrayRef<f64>(inter, 8), 4, 2);
+        CHECK(keel::abs(keel::linalg::nrm2(sv) - keel::sqrt(30.0)) < 1e-12);
+
+        f64 d1 = 2.0, d2 = 3.0, x1 = 4.0;
+        StaticArray<f64, 5> param{};
+        keel::linalg::rotmg(d1, d2, x1, 1.5, param);
+        CHECK(keel::linalg::rotm(MutArrayRef<f64>(x_arr, 4), MutArrayRef<f64>(y_arr, 4), param).is_ok());
+    }
+
+    // 2. BLAS 2 & 3 MatRef / MutMatRef wrappers
+    {
+        f64 a_buf[6] = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0}; // 2x3 col-major
+        f64 b_buf[6] = {1.0, 0.0, 2.0, 1.0, -1.0, 3.0}; // 3x2 col-major
+        f64 c_buf[4] = {};
+        MatRef<f64> a(a_buf, 2, 3);
+        MatRef<f64> b(b_buf, 3, 2);
+        MutMatRef<f64> c(c_buf, 2, 2);
+        CHECK(keel::linalg::matmul(a, b, c).is_ok());
+        // c(0,0) = 1*1 + 3*0 + 5*2 = 11; c(1,0) = 2*1 + 4*0 + 6*2 = 14
+        CHECK(keel::abs(c(0, 0) - 11.0) < 1e-12 && keel::abs(c(1, 0) - 14.0) < 1e-12);
+
+        f64 bad_c_buf[9] = {};
+        CHECK(keel::linalg::matmul(a, b, MutMatRef<f64>(bad_c_buf, 3, 3)).code == ErrorCode::InvalidArgument);
+    }
+
+    // 3. Linear solvers, LU, Cholesky, 0-based equilibrate, SVD, Eig, Schur & Matrix Functions
+    {
+        f64 a_buf[9] = {10.0, 1.0, 2.0, 1.0, 8.0, -1.0, 2.0, -1.0, 7.0};
+        f64 rhs_buf[3] = {13.0, 8.0, 8.0}; // exact solution [1, 1, 1]
+        f64 x_buf[3] = {};
+        MatRef<f64> a(a_buf, 3, 3);
+        CHECK(keel::linalg::solve(a, ArrayRef<f64>(rhs_buf, 3), MutArrayRef<f64>(x_buf, 3)).is_ok());
+        for (usize i = 0; i < 3; ++i) CHECK(keel::abs(x_buf[i] - 1.0) < 1e-12);
+
+        f64 r_out[9] = {};
+        CHECK(keel::linalg::cholesky_upper(a, MutMatRef<f64>(r_out, 3, 3)).is_ok());
+
+        // 0-based zero-row detection in equilibrate
+        f64 z_buf[4] = {1.0, 0.0, 2.0, 0.0}; // row 1 is all zeros
+        f64 r_sc[2] = {}, c_sc[2] = {};
+        auto eq = keel::linalg::equilibrate(
+            MatRef<f64>(z_buf, 2, 2), MutArrayRef<f64>(r_sc, 2), MutArrayRef<f64>(c_sc, 2)
+        );
+        CHECK(eq.is_ok() && eq.value().zero_row.has_value() && eq.value().zero_row.value() == 1);
+
+        // Singular matrix returns ErrorCode::Singular
+        CHECK(keel::linalg::inv(MatRef<f64>(z_buf, 2, 2), MutMatRef<f64>(r_out, 2, 2)).code == ErrorCode::Singular);
+
+        // SVD, eig_sym, schur_real, expm, logm
+        f64 u_buf[9] = {}, v_buf[9] = {}, s_buf[3] = {};
+        CHECK(keel::linalg::svd_full(
+                  a, MutMatRef<f64>(u_buf, 3, 3), MutArrayRef<f64>(s_buf, 3), MutMatRef<f64>(v_buf, 3, 3)
+              )
+                  .is_ok());
+        CHECK(s_buf[0] >= s_buf[1] && s_buf[1] >= s_buf[2] && s_buf[2] > 0.0);
+
+        f64 eig_v[9] = {}, eig_d[3] = {};
+        CHECK(keel::linalg::eig_sym(a, MutMatRef<f64>(eig_v, 3, 3), MutArrayRef<f64>(eig_d, 3)).is_ok());
+        CHECK(eig_d[0] <= eig_d[1] && eig_d[1] <= eig_d[2]);
+
+        f64 schur_u[9] = {}, schur_t[9] = {};
+        CHECK(keel::linalg::schur_real(a, MutMatRef<f64>(schur_u, 3, 3), MutMatRef<f64>(schur_t, 3, 3)).is_ok());
+
+        f64 ea[9] = {}, la[9] = {};
+        CHECK(keel::linalg::expm(a, MutMatRef<f64>(ea, 3, 3)).is_ok());
+        CHECK(keel::linalg::logm(MatRef<f64>(ea, 3, 3), MutMatRef<f64>(la, 3, 3)).is_ok());
+        CHECK(max_diff(la, a_buf, 9) < 1e-9);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -5557,6 +5670,7 @@ int main(int argc, char** argv) {
     test_eig_schur_qz();
     test_matrix_functions_and_solvers();
     test_stage8_multithreading();
+    test_api_v1_safe_wrappers();
 
     if (g_failures == 0) {
         keel::println("All keel::linalg::linalg tests passed.");

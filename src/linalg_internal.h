@@ -5,6 +5,11 @@
 #include "keel/function_ref.h"
 #include "keel/linalg.h"
 
+#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || defined(_M_IX86))
+extern "C" void _mm_pause(void);
+#pragma intrinsic(_mm_pause)
+#endif
+
 namespace keel::linalg::linalg_detail {
 
 inline constexpr u32 kMaxTeamThreads = 64u;
@@ -13,8 +18,8 @@ inline keel::Atomic<usize> g_last_gemm_threads_used{0};
 inline keel::Atomic<u32> g_configured_threads{0u};
 
 inline void cpu_pause() noexcept {
-#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
-    __builtin_ia32_pause();
+#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || defined(_M_IX86))
+    _mm_pause();
 #elif (defined(__clang__) || defined(__GNUC__)) && (defined(__x86_64__) || defined(__i386__))
     __builtin_ia32_pause();
 #elif (defined(__clang__) || defined(__GNUC__)) && defined(__aarch64__)
@@ -243,3 +248,8 @@ void zlaqr5_slab_highway_c64(usize bdim, usize cur, usize win_end, usize l, usiz
 #endif
 
 } // namespace keel::linalg::linalg_detail
+
+namespace keel::linalg {
+using namespace blas;
+} // namespace keel::linalg
+

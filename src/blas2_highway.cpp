@@ -309,7 +309,7 @@ void GemvNoTransRealKernel(keel::usize m, keel::usize n, R alpha, const R* A, ke
 
     for (keel::usize i0 = 0; i0 < m; i0 += kStrip) {
         const keel::usize cur_m = keel::min(kStrip, m - i0);
-        R* __restrict__ yp = y + i0;
+        R* HWY_RESTRICT yp = y + i0;
 
         bool first_col_zero = false;
         if (beta_zero) {
@@ -329,14 +329,14 @@ void GemvNoTransRealKernel(keel::usize m, keel::usize n, R alpha, const R* A, ke
             const R s4 = x_at(j + 4), s5 = x_at(j + 5), s6 = x_at(j + 6), s7 = x_at(j + 7);
             const auto vx0 = hn::Set(d, s0), vx1 = hn::Set(d, s1), vx2 = hn::Set(d, s2), vx3 = hn::Set(d, s3);
             const auto vx4 = hn::Set(d, s4), vx5 = hn::Set(d, s5), vx6 = hn::Set(d, s6), vx7 = hn::Set(d, s7);
-            const R* __restrict__ a0 = A + i0 + (j + 0) * lda;
-            const R* __restrict__ a1 = A + i0 + (j + 1) * lda;
-            const R* __restrict__ a2 = A + i0 + (j + 2) * lda;
-            const R* __restrict__ a3 = A + i0 + (j + 3) * lda;
-            const R* __restrict__ a4 = A + i0 + (j + 4) * lda;
-            const R* __restrict__ a5 = A + i0 + (j + 5) * lda;
-            const R* __restrict__ a6 = A + i0 + (j + 6) * lda;
-            const R* __restrict__ a7 = A + i0 + (j + 7) * lda;
+            const R* HWY_RESTRICT a0 = A + i0 + (j + 0) * lda;
+            const R* HWY_RESTRICT a1 = A + i0 + (j + 1) * lda;
+            const R* HWY_RESTRICT a2 = A + i0 + (j + 2) * lda;
+            const R* HWY_RESTRICT a3 = A + i0 + (j + 3) * lda;
+            const R* HWY_RESTRICT a4 = A + i0 + (j + 4) * lda;
+            const R* HWY_RESTRICT a5 = A + i0 + (j + 5) * lda;
+            const R* HWY_RESTRICT a6 = A + i0 + (j + 6) * lda;
+            const R* HWY_RESTRICT a7 = A + i0 + (j + 7) * lda;
 
             keel::usize i = 0;
             if (first_col_zero) {
@@ -398,10 +398,10 @@ void GemvNoTransRealKernel(keel::usize m, keel::usize n, R alpha, const R* A, ke
         if (j + 4 <= n) {
             const R s0 = x_at(j + 0), s1 = x_at(j + 1), s2 = x_at(j + 2), s3 = x_at(j + 3);
             const auto vx0 = hn::Set(d, s0), vx1 = hn::Set(d, s1), vx2 = hn::Set(d, s2), vx3 = hn::Set(d, s3);
-            const R* __restrict__ a0 = A + i0 + (j + 0) * lda;
-            const R* __restrict__ a1 = A + i0 + (j + 1) * lda;
-            const R* __restrict__ a2 = A + i0 + (j + 2) * lda;
-            const R* __restrict__ a3 = A + i0 + (j + 3) * lda;
+            const R* HWY_RESTRICT a0 = A + i0 + (j + 0) * lda;
+            const R* HWY_RESTRICT a1 = A + i0 + (j + 1) * lda;
+            const R* HWY_RESTRICT a2 = A + i0 + (j + 2) * lda;
+            const R* HWY_RESTRICT a3 = A + i0 + (j + 3) * lda;
             keel::usize i = 0;
             if (first_col_zero) {
                 for (; i + 2 * N <= cur_m; i += 2 * N) {
@@ -603,8 +603,8 @@ void GemvNoTransComplexKernel(bool conj_a, keel::usize m, keel::usize n, C alpha
     for (keel::usize i0 = 0; i0 < m; i0 += kStrip) {
         const keel::usize cur_m = keel::min(kStrip, m - i0);
         const keel::usize cur_r = 2 * cur_m;
-        R* __restrict__ yp = reinterpret_cast<R*>(y + i0);
-        C* __restrict__ yc = y + i0;
+        R* HWY_RESTRICT yp = reinterpret_cast<R*>(y + i0);
+        C* HWY_RESTRICT yc = y + i0;
 
         bool first_col_zero = false;
         if (beta_zero) {
@@ -630,10 +630,10 @@ void GemvNoTransComplexKernel(bool conj_a, keel::usize m, keel::usize n, C alpha
             const auto r2 = hn::Set(d, w2.real()), im2 = hn::Set(d, w2.imag());
             const auto r3 = hn::Set(d, w3.real()), im3 = hn::Set(d, w3.imag());
 
-            const R* __restrict__ a0 = reinterpret_cast<const R*>(A + i0 + (j + 0) * lda);
-            const R* __restrict__ a1 = reinterpret_cast<const R*>(A + i0 + (j + 1) * lda);
-            const R* __restrict__ a2 = reinterpret_cast<const R*>(A + i0 + (j + 2) * lda);
-            const R* __restrict__ a3 = reinterpret_cast<const R*>(A + i0 + (j + 3) * lda);
+            const R* HWY_RESTRICT a0 = reinterpret_cast<const R*>(A + i0 + (j + 0) * lda);
+            const R* HWY_RESTRICT a1 = reinterpret_cast<const R*>(A + i0 + (j + 1) * lda);
+            const R* HWY_RESTRICT a2 = reinterpret_cast<const R*>(A + i0 + (j + 2) * lda);
+            const R* HWY_RESTRICT a3 = reinterpret_cast<const R*>(A + i0 + (j + 3) * lda);
 
             keel::usize s = 0;
             for (; s + 2 * N <= cur_r; s += 2 * N) {
@@ -1103,11 +1103,11 @@ void GerRealKernel(keel::usize m, keel::usize n, R alpha, const R* x, keel::isiz
         keel::usize i = 0;
         if (cols_disjoint && m >= 2 * N) {
             keel::usize blocks = m / (2 * N);
-            const R* __restrict__ xrp = xp;
-            R* __restrict__ c0 = a0;
-            R* __restrict__ c1 = a1;
-            R* __restrict__ c2 = a2;
-            R* __restrict__ c3 = a3;
+            const R* HWY_RESTRICT xrp = xp;
+            R* HWY_RESTRICT c0 = a0;
+            R* HWY_RESTRICT c1 = a1;
+            R* HWY_RESTRICT c2 = a2;
+            R* HWY_RESTRICT c3 = a3;
             i = blocks * 2 * N;
             for (; blocks > 0; --blocks, xrp += 2 * N, c0 += 2 * N, c1 += 2 * N, c2 += 2 * N, c3 += 2 * N) {
                 const auto vx0 = hn::LoadU(d, xrp);
@@ -1258,7 +1258,7 @@ void GerComplexKernel(bool conj_x, bool conj_y, keel::usize m, keel::usize n, C 
 
     const keel::usize rem_m = m - start_c;
     const keel::usize count = 2 * rem_m;
-    const R* __restrict__ xr_base = reinterpret_cast<const R*>(x + start_c);
+    const R* HWY_RESTRICT xr_base = reinterpret_cast<const R*>(x + start_c);
     const keel::isize y_off = blas2_detail::start_offset(n, incy);
     auto y_at = [&](keel::usize j) HWY_ATTR -> C {
         return alpha * blas2_detail::conj_if(y[y_off + keel::as<keel::isize>(j) * incy], conj_y);
@@ -1278,9 +1278,9 @@ void GerComplexKernel(bool conj_x, bool conj_y, keel::usize m, keel::usize n, C 
         const auto vyr1 = hn::Set(d, yj1.real());
         const auto vyi1 = hn::OddEven(hn::Set(d, yj1.imag()), hn::Set(d, -yj1.imag()));
 
-        const R* __restrict__ xrp = xr_base;
-        R* __restrict__ c0 = reinterpret_cast<R*>(col + start_c);
-        R* __restrict__ c1 = reinterpret_cast<R*>(col + lda + start_c);
+        const R* HWY_RESTRICT xrp = xr_base;
+        R* HWY_RESTRICT c0 = reinterpret_cast<R*>(col + start_c);
+        R* HWY_RESTRICT c1 = reinterpret_cast<R*>(col + lda + start_c);
         keel::usize r_idx = 0;
         if (count >= 4 * N) {
             keel::usize blocks4 = count / (4 * N);
@@ -2952,6 +2952,8 @@ void syr2_her2_mt(MatrixUplo uplo, bool ih, bool cxy, usize n, T alpha, const T*
 
 } // namespace
 
+namespace blas {
+
 #define KEEL_DEFINE_BLAS2_PUBLIC(T, R, NAME)                                                                           \
     void gemv(usize m, usize n, T alpha, const T* A, usize lda, const T* x, isize incx, T beta, T* y,                  \
               isize incy) noexcept {                                                                                   \
@@ -3232,6 +3234,8 @@ KEEL_DEFINE_BLAS2_PUBLIC(c32, f32, ComplexFloat)
 KEEL_DEFINE_BLAS2_PUBLIC(c64, f64, ComplexDouble)
 
 #undef KEEL_DEFINE_BLAS2_PUBLIC
+
+} // namespace blas
 
 } // namespace keel::linalg
 

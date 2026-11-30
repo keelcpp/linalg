@@ -504,7 +504,7 @@ bool la_solve_impl(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, A
         Array<T> A_lu(n * n, arena.allocator());
         keel::mem_copy(A_lu.data(), A, n * n * sizeof(T));
         Array<i32> piv(n, arena.allocator());
-        if (!lu_factor(A_lu.data(), n, piv.data(), n, n)) return false;
+        if (!lu_factor(n, n, A_lu.data(), n, piv.data())) return false;
         keel::mem_copy(X, B, n * nrhs * sizeof(T));
         return lu_solve(MatrixTranspose::NoTrans, n, nrhs, A_lu.data(), n, piv.data(), X, n);
     }
@@ -518,30 +518,31 @@ bool matrix_inv_impl(const T* A, usize n, T* A_inv, Allocator* alloc) noexcept {
     if (A != A_inv) keel::mem_copy(A_inv, A, n * n * sizeof(T));
     ArenaTemp scratch = get_scratch(alloc);
     Array<i32> piv(n, scratch.allocator());
-    if (!lu_factor(A_inv, n, piv.data(), n, n)) return false;
+    if (!lu_factor(n, n, A_inv, n, piv.data())) return false;
     return lu_inv(n, A_inv, n, piv.data(), scratch.allocator());
 }
 
 } // namespace
 
+namespace blas {
+
 #define KEEL_LINALG_DEFINE_SOLVE_FRONT(T, R)                                                                           \
-    R matrix_norm(MatrixNorm norm, usize m, usize n, const T* A, usize lda, Allocator* alloc) noexcept {               \
+    R matrix_norm(MatrixNorm norm, usize m, usize n, const T* A, usize lda, Allocator* alloc) {                        \
         return matrix_norm_impl(norm, m, n, A, lda, alloc);                                                            \
     }                                                                                                                  \
-    R sym_norm(MatrixNorm norm, MatrixUplo uplo, usize n, const T* A, usize lda, Allocator* alloc) noexcept {          \
+    R sym_norm(MatrixNorm norm, MatrixUplo uplo, usize n, const T* A, usize lda, Allocator* alloc) {                   \
         return sym_or_herm_norm_impl(norm, uplo, false, n, A, lda, alloc);                                             \
     }                                                                                                                  \
-    R herm_norm(MatrixNorm norm, MatrixUplo uplo, usize n, const T* A, usize lda, Allocator* alloc) noexcept {         \
+    R herm_norm(MatrixNorm norm, MatrixUplo uplo, usize n, const T* A, usize lda, Allocator* alloc) {                  \
         return sym_or_herm_norm_impl(norm, uplo, kIsComplex<T>, n, A, lda, alloc);                                     \
     }                                                                                                                  \
-    R tri_norm(MatrixNorm norm, MatrixUplo uplo, MatrixDiag diag, usize n, const T* A, usize lda,                      \
-               Allocator* alloc) noexcept {                                                                            \
+    R tri_norm(MatrixNorm norm, MatrixUplo uplo, MatrixDiag diag, usize n, const T* A, usize lda, Allocator* alloc) {  \
         return tri_norm_impl(norm, uplo, diag, n, A, lda, alloc);                                                      \
     }                                                                                                                  \
-    bool la_solve(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, Allocator* alloc) noexcept {             \
+    bool la_solve(const T* A, usize m, usize n, const T* B, usize nrhs, T* X, Allocator* alloc) {                      \
         return la_solve_impl(A, m, n, B, nrhs, X, alloc);                                                              \
     }                                                                                                                  \
-    bool matrix_inv(const T* A, usize n, T* A_inv, Allocator* alloc) noexcept {                                        \
+    bool matrix_inv(const T* A, usize n, T* A_inv, Allocator* alloc) {                                                 \
         return matrix_inv_impl(A, n, A_inv, alloc);                                                                    \
     }
 
@@ -551,5 +552,7 @@ KEEL_LINALG_DEFINE_SOLVE_FRONT(c32, f32)
 KEEL_LINALG_DEFINE_SOLVE_FRONT(c64, f64)
 
 #undef KEEL_LINALG_DEFINE_SOLVE_FRONT
+
+} // namespace blas
 
 } // namespace keel::linalg

@@ -75,7 +75,7 @@ void ScaleMatKernel(keel::usize m, keel::usize n, T alpha, T* B, keel::usize ldb
             }
         } else {
             for (keel::usize j = j_beg; j < j_end; ++j) {
-                keel::linalg::scal(m, alpha, B + j * ldb);
+                keel::linalg::blas::scal(m, alpha, B + j * ldb);
             }
         }
     };
@@ -1361,7 +1361,7 @@ void SymmRealKernel(MatrixSide side, MatrixUplo uplo, keel::usize m, keel::usize
         if (beta == R(0)) {
             for (keel::usize j = 0; j < n; ++j) keel::mem_set(C + j * ldc, 0, m * sizeof(R));
         } else if (beta != R(1)) {
-            for (keel::usize j = 0; j < n; ++j) keel::linalg::scal(m, beta, C + j * ldc);
+            for (keel::usize j = 0; j < n; ++j) keel::linalg::blas::scal(m, beta, C + j * ldc);
         }
         return;
     }
@@ -1658,7 +1658,7 @@ void SymmHermComplexKernel(MatrixSide side, MatrixUplo uplo, keel::usize m, keel
         if (beta == C(R(0), R(0))) {
             for (keel::usize j = 0; j < n; ++j) keel::mem_set(C_mat + j * ldc, 0, m * sizeof(C));
         } else if (beta != C(R(1), R(0))) {
-            for (keel::usize j = 0; j < n; ++j) keel::linalg::scal(m, beta, C_mat + j * ldc);
+            for (keel::usize j = 0; j < n; ++j) keel::linalg::blas::scal(m, beta, C_mat + j * ldc);
         }
         return;
     }
@@ -2586,7 +2586,7 @@ void TrsmBaseComplexKernel(MatrixSide side, MatrixUplo uplo, MatrixTranspose tra
             if (!is_unit) {
                 const C dk(inv_r[k], inv_i[k]);
                 if (dk != C(R(1), R(0))) {
-                    keel::linalg::scal(m, dk, kcol);
+                    keel::linalg::blas::scal(m, dk, kcol);
                 }
             }
             if (simd_cmul && cplx_per_vec >= 1) {
@@ -2612,7 +2612,7 @@ void TrsmBaseComplexKernel(MatrixSide side, MatrixUplo uplo, MatrixTranspose tra
                 for (keel::usize j = j_beg; j < j_end; ++j) {
                     const C akj = ConjIf(no_trans ? A[k + j * lda] : A[j + k * lda], !no_trans && is_conj);
                     if (akj == C(R(0), R(0))) continue;
-                    keel::linalg::axpy(m, -akj, kcol, B + j * ldb);
+                    keel::linalg::blas::axpy(m, -akj, kcol, B + j * ldb);
                 }
             }
         };
@@ -3978,6 +3978,8 @@ void her2k_impl(MatrixUplo uplo, MatrixTranspose trans, usize n, usize k, T alph
 
 } // namespace
 
+namespace blas {
+
 #define KEEL_DEFINE_BLAS3_HWY_SET(T, R)                                                                                \
     void trsm(MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize m, usize n, T alpha,     \
               const T* A, usize lda, T* B, usize ldb) noexcept {                                                       \
@@ -4188,6 +4190,8 @@ KEEL_DEFINE_BLAS3_HWY_SET(c32, f32)
 KEEL_DEFINE_BLAS3_HWY_SET(c64, f64)
 
 #undef KEEL_DEFINE_BLAS3_HWY_SET
+
+} // namespace blas
 
 } // namespace keel::linalg
 

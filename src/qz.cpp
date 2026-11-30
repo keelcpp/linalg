@@ -1342,14 +1342,16 @@ void qz_real_eigenvectors_impl(const R* AA, const R* BB, const R* Z, usize n, Co
 
 } // namespace
 
+namespace blas {
+
 #define KEEL_LINALG_DEFINE_QZ_COMPLEX(C)                                                                               \
-    bool qz_factor(const C* A, const C* B, usize n, C* AA, C* BB, C* Q, C* Z, Allocator* alloc) noexcept {             \
+    bool qz_factor(const C* A, const C* B, usize n, C* AA, C* BB, C* Q, C* Z, Allocator* alloc) {                      \
         return qz_factor_c_impl(A, B, n, AA, BB, Q, Z, alloc);                                                         \
     }                                                                                                                  \
-    void ordqz_complex(C* AA, C* BB, C* Q, C* Z, usize n, const u8* select, Allocator* alloc) noexcept {               \
+    void ordqz_complex(C* AA, C* BB, C* Q, C* Z, usize n, const u8* select, Allocator* alloc) {                        \
         ordqz_complex_impl(AA, BB, Q, Z, n, select, alloc);                                                            \
     }                                                                                                                  \
-    void qz_eigenvectors(const C* AA, const C* BB, const C* Z, usize n, C* V, C* evals, Allocator* alloc) noexcept {   \
+    void qz_eigenvectors(const C* AA, const C* BB, const C* Z, usize n, C* V, C* evals, Allocator* alloc) {            \
         qz_eigenvectors_c_impl(AA, BB, Z, n, V, evals, alloc);                                                         \
     }
 
@@ -1359,14 +1361,13 @@ KEEL_LINALG_DEFINE_QZ_COMPLEX(c64)
 #undef KEEL_LINALG_DEFINE_QZ_COMPLEX
 
 #define KEEL_LINALG_DEFINE_QZ_REAL(R, C)                                                                               \
-    bool qz_real(const R* A, const R* B, usize n, R* AA, R* BB, R* Q, R* Z, Allocator* alloc) noexcept {               \
+    bool qz_real(const R* A, const R* B, usize n, R* AA, R* BB, R* Q, R* Z, Allocator* alloc) {                        \
         return qz_real_impl(A, B, n, AA, BB, Q, Z, alloc);                                                             \
     }                                                                                                                  \
-    void ordqz_real(R* AA, R* BB, R* Q, R* Z, usize n, const u8* select, Allocator* alloc) noexcept {                  \
+    void ordqz_real(R* AA, R* BB, R* Q, R* Z, usize n, const u8* select, Allocator* alloc) {                           \
         ordqz_real_impl(AA, BB, Q, Z, n, select, alloc);                                                               \
     }                                                                                                                  \
-    void qz_real_eigenvectors(const R* AA, const R* BB, const R* Z, usize n, C* V, C* evals,                           \
-                              Allocator* alloc) noexcept {                                                             \
+    void qz_real_eigenvectors(const R* AA, const R* BB, const R* Z, usize n, C* V, C* evals, Allocator* alloc) {       \
         qz_real_eigenvectors_impl(AA, BB, Z, n, V, evals, alloc);                                                      \
     }
 
@@ -1374,5 +1375,7 @@ KEEL_LINALG_DEFINE_QZ_REAL(f32, c32)
 KEEL_LINALG_DEFINE_QZ_REAL(f64, c64)
 
 #undef KEEL_LINALG_DEFINE_QZ_REAL
+
+} // namespace blas
 
 } // namespace keel::linalg

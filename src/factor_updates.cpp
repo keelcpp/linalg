@@ -433,12 +433,14 @@ bool cholesky_update_impl(T* R_mat, usize n, const T* x, bool downdate, Allocato
     return true;
 }
 
+namespace blas {
+
 #define KEEL_LINALG_DEFINE_UPDATES(T)                                                                                  \
-    void qr_update(T* Q, T* R_mat, usize m, usize n, const T* u, const T* v, Allocator* alloc) noexcept {              \
+    void qr_update(T* Q, T* R_mat, usize m, usize n, const T* u, const T* v, Allocator* alloc) {                       \
         qr_update_impl(Q, R_mat, m, n, u, v, alloc);                                                                   \
     }                                                                                                                  \
     void qr_insert_col(const T* Q_in, const T* R_in, usize m, usize n, usize col, const T* x, T* Q_out, T* R_out,      \
-                       Allocator* alloc) noexcept {                                                                    \
+                       Allocator* alloc) {                                                                             \
         qr_insert_col_impl(Q_in, R_in, m, n, col, x, Q_out, R_out, alloc);                                             \
     }                                                                                                                  \
     void qr_delete_col(const T* Q_in, const T* R_in, usize m, usize n, usize col, T* Q_out, T* R_out) noexcept {       \
@@ -449,10 +451,10 @@ bool cholesky_update_impl(T* R_mat, usize n, const T* x, bool downdate, Allocato
         qr_insert_row_impl(Q_in, R_in, m, n, row, x, Q_out, R_out);                                                    \
     }                                                                                                                  \
     void qr_delete_row(const T* Q_in, const T* R_in, usize m, usize n, usize row, T* Q_out, T* R_out,                  \
-                       Allocator* alloc) noexcept {                                                                    \
+                       Allocator* alloc) {                                                                             \
         qr_delete_row_impl(Q_in, R_in, m, n, row, Q_out, R_out, alloc);                                                \
     }                                                                                                                  \
-    bool cholesky_update(T* R_mat, usize n, const T* x, bool downdate, Allocator* alloc) noexcept {                    \
+    bool cholesky_update(T* R_mat, usize n, const T* x, bool downdate, Allocator* alloc) {                             \
         return cholesky_update_impl(R_mat, n, x, downdate, alloc);                                                     \
     }
 
@@ -482,5 +484,7 @@ void balance_matrix(c32* B, usize n, bool permute, f32* scale, usize* perm, usiz
 void balance_matrix(c64* B, usize n, bool permute, f64* scale, usize* perm, usize* low_out, usize* high_out) noexcept {
     balance_matrix_impl(B, n, permute, scale, perm, low_out, high_out);
 }
+
+} // namespace blas
 
 } // namespace keel::linalg

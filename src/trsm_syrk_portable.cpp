@@ -148,7 +148,7 @@ void symm_hemm_portable(MatrixSide side, MatrixUplo uplo, usize m, usize n, T al
             if (beta_zero) {
                 keel::mem_set(C + j * ldc, 0, m * sizeof(T));
             } else if (!beta_one) {
-                keel::linalg::scal(m, beta, C + j * ldc);
+                keel::linalg::blas::scal(m, beta, C + j * ldc);
             }
         }
         return;
@@ -284,17 +284,17 @@ void trsm_base_portable(MatrixSide side, MatrixUplo uplo, MatrixTranspose trans,
         if (op_upper) {
             for (usize k = 0; k < n; ++k) {
                 T* kcol = B + k * ldb;
-                if (!is_unit) keel::linalg::scal(m, T(1) / get_a(k, k), kcol);
+                if (!is_unit) keel::linalg::blas::scal(m, T(1) / get_a(k, k), kcol);
                 for (usize j = k + 1; j < n; ++j) {
-                    keel::linalg::axpy(m, -get_a(k, j), kcol, B + j * ldb);
+                    keel::linalg::blas::axpy(m, -get_a(k, j), kcol, B + j * ldb);
                 }
             }
         } else {
             for (usize k = n; k-- > 0;) {
                 T* kcol = B + k * ldb;
-                if (!is_unit) keel::linalg::scal(m, T(1) / get_a(k, k), kcol);
+                if (!is_unit) keel::linalg::blas::scal(m, T(1) / get_a(k, k), kcol);
                 for (usize j = 0; j < k; ++j) {
-                    keel::linalg::axpy(m, -get_a(k, j), kcol, B + j * ldb);
+                    keel::linalg::blas::axpy(m, -get_a(k, j), kcol, B + j * ldb);
                 }
             }
         }
@@ -310,7 +310,7 @@ void trsm_portable(MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, Matr
         return;
     }
     if (alpha != T(1)) {
-        for (usize j = 0; j < n; ++j) keel::linalg::scal(m, alpha, B + j * ldb);
+        for (usize j = 0; j < n; ++j) keel::linalg::blas::scal(m, alpha, B + j * ldb);
     }
     if (RealScalar<T> && trans == MatrixTranspose::ConjTrans) trans = MatrixTranspose::Trans;
     const bool op_upper = (uplo == MatrixUplo::Upper) == (trans == MatrixTranspose::NoTrans);
@@ -368,6 +368,8 @@ void trsm_portable(MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, Matr
 }
 
 } // namespace
+
+namespace blas {
 
 #define KEEL_DEFINE_BLAS3_PORTABLE_SET(T, R)                                                                           \
     void trsm(MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize m, usize n, T alpha,     \
@@ -548,5 +550,7 @@ KEEL_DEFINE_BLAS3_PORTABLE_SET(c32, f32)
 KEEL_DEFINE_BLAS3_PORTABLE_SET(c64, f64)
 
 #undef KEEL_DEFINE_BLAS3_PORTABLE_SET
+
+} // namespace blas
 
 } // namespace keel::linalg

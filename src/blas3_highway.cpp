@@ -379,7 +379,7 @@ void GemmRealKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize 
             }
         } else if (beta != R(1)) {
             for (keel::usize j = 0; j < n; ++j) {
-                keel::linalg::scal(m, beta, C + j * ldc);
+                keel::linalg::blas::scal(m, beta, C + j * ldc);
             }
         }
         keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
@@ -884,7 +884,7 @@ void GemmComplexKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usi
             }
         } else if (beta.real() != R(1) || beta.imag() != R(0)) {
             for (keel::usize j = 0; j < n; ++j) {
-                keel::linalg::scal(m, beta, C_mat + j * ldc);
+                keel::linalg::blas::scal(m, beta, C_mat + j * ldc);
             }
         }
         keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
@@ -1588,6 +1588,8 @@ void solve_lu_tiny_complex(usize n, usize nrhs, const c64 *LU, const c64 *inv_di
 
 } // namespace linalg_detail
 
+namespace blas {
+
 bool lu_panel(keel::f32 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel::usize n, keel::usize offset_row) noexcept
 {
     return HWY_DYNAMIC_DISPATCH(LuPanelFloatKernel)(A, lda, piv, m, n, offset_row);
@@ -1617,7 +1619,7 @@ static void gemm_vec_n1_blas1(MatrixTranspose transa, MatrixTranspose transb, ke
         if (beta == T(0)) {
             keel::mem_set(C, 0, m * sizeof(T));
         } else if (beta != T(1)) {
-            keel::linalg::scal(m, beta, C);
+            keel::linalg::blas::scal(m, beta, C);
         }
         return;
     }
@@ -1626,7 +1628,7 @@ static void gemm_vec_n1_blas1(MatrixTranspose transa, MatrixTranspose transb, ke
         if (beta == T(0)) {
             keel::mem_set(C, 0, m * sizeof(T));
         } else if (beta != T(1)) {
-            keel::linalg::scal(m, beta, C);
+            keel::linalg::blas::scal(m, beta, C);
         }
         const keel::usize b_step = (transb == MatrixTranspose::NoTrans) ? 1 : ldb;
         const bool conj_b = (transb == MatrixTranspose::ConjTrans);
@@ -1635,7 +1637,7 @@ static void gemm_vec_n1_blas1(MatrixTranspose transa, MatrixTranspose transb, ke
             if constexpr (ComplexScalar<T>) {
                 if (conj_b) b_val = keel::conj(b_val);
             }
-            keel::linalg::axpy(m, alpha * b_val, A + p * lda, C);
+            keel::linalg::blas::axpy(m, alpha * b_val, A + p * lda, C);
         }
         return;
     }
@@ -1649,17 +1651,17 @@ static void gemm_vec_n1_blas1(MatrixTranspose transa, MatrixTranspose transb, ke
         if constexpr (ComplexScalar<T>) {
             if (transb == MatrixTranspose::ConjTrans) {
                 if (transa == MatrixTranspose::ConjTrans) {
-                    sum = keel::conj(keel::linalg::dotu(k, a_col, as<keel::isize>(1), B, inc_b));
+                    sum = keel::conj(keel::linalg::blas::dotu(k, a_col, as<keel::isize>(1), B, inc_b));
                 } else {
-                    sum = keel::linalg::dotc(k, B, inc_b, a_col, as<keel::isize>(1));
+                    sum = keel::linalg::blas::dotc(k, B, inc_b, a_col, as<keel::isize>(1));
                 }
             } else if (transa == MatrixTranspose::ConjTrans) {
-                sum = keel::linalg::dotc(k, a_col, as<keel::isize>(1), B, inc_b);
+                sum = keel::linalg::blas::dotc(k, a_col, as<keel::isize>(1), B, inc_b);
             } else {
-                sum = keel::linalg::dotu(k, a_col, as<keel::isize>(1), B, inc_b);
+                sum = keel::linalg::blas::dotu(k, a_col, as<keel::isize>(1), B, inc_b);
             }
         } else {
-            sum = keel::linalg::dot(k, a_col, as<keel::isize>(1), B, inc_b);
+            sum = keel::linalg::blas::dot(k, a_col, as<keel::isize>(1), B, inc_b);
         }
         if (beta_zero) {
             C[i] = alpha * sum;
@@ -1822,6 +1824,8 @@ void gemm(MatrixLayout layout, MatrixTranspose transa, MatrixTranspose transb,
 {
     gemm_layout_dispatch(layout, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
 }
+
+} // namespace blas
 
 } // namespace keel::linalg
 #endif

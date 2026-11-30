@@ -480,6 +480,8 @@ bool band_cholesky_solve_impl(MatrixUplo uplo, usize n, usize kd, usize nrhs, co
 
 } // namespace
 
+namespace blas {
+
 #define KEEL_LINALG_DEFINE_BAND_TRIDIAG(T, R)                                                                          \
     bool tri_solve(MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize n, usize nrhs, const T* A,           \
                    usize lda, T* B, usize ldb) noexcept {                                                              \
@@ -489,7 +491,7 @@ bool band_cholesky_solve_impl(MatrixUplo uplo, usize n, usize kd, usize nrhs, co
         return tri_inv_impl(uplo, diag, n, A, lda);                                                                    \
     }                                                                                                                  \
     bool tri_rcond(MatrixNorm norm, MatrixUplo uplo, MatrixDiag diag, usize n, const T* A, usize lda, R* rcond,        \
-                   Allocator* alloc) noexcept {                                                                        \
+                   Allocator* alloc) {                                                                                 \
         return tri_rcond_impl(norm, uplo, diag, n, A, lda, rcond, alloc);                                              \
     }                                                                                                                  \
     bool tridiag_solve(usize n, usize nrhs, T* dl, T* d, T* du, T* B, usize ldb) noexcept {                            \
@@ -523,5 +525,7 @@ KEEL_LINALG_DEFINE_BAND_TRIDIAG(c32, f32)
 KEEL_LINALG_DEFINE_BAND_TRIDIAG(c64, f64)
 
 #undef KEEL_LINALG_DEFINE_BAND_TRIDIAG
+
+} // namespace blas
 
 } // namespace keel::linalg

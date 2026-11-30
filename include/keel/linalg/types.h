@@ -2,6 +2,7 @@
 
 #include "keel/complex.h"
 #include "keel/core.h"
+#include "keel/optional.h"
 
 namespace keel::linalg {
 
@@ -72,6 +73,7 @@ template <>
 struct ScalarTraits<f32> {
     using ValueType = f32;
     using RealType = f32;
+    using ComplexType = c32;
     static constexpr bool kIsComplex = false;
 };
 
@@ -79,6 +81,7 @@ template <>
 struct ScalarTraits<f64> {
     using ValueType = f64;
     using RealType = f64;
+    using ComplexType = c64;
     static constexpr bool kIsComplex = false;
 };
 
@@ -86,6 +89,7 @@ template <>
 struct ScalarTraits<c32> {
     using ValueType = c32;
     using RealType = f32;
+    using ComplexType = c32;
     static constexpr bool kIsComplex = true;
 };
 
@@ -93,6 +97,7 @@ template <>
 struct ScalarTraits<c64> {
     using ValueType = c64;
     using RealType = f64;
+    using ComplexType = c64;
     static constexpr bool kIsComplex = true;
 };
 
@@ -108,11 +113,30 @@ concept ComplexScalar = IsSame<T, c32> || IsSame<T, c64>;
 template <LinalgScalar T>
 using RealOf = typename ScalarTraits<T>::RealType;
 
+template <LinalgScalar T>
+using ComplexOf = typename ScalarTraits<T>::ComplexType;
+
 /// Summary returned by `lsqnonneg`.
 struct NnlsStats {
-    f64 resnorm;
-    usize iterations;
-    bool converged;
+    f64 resnorm = 0.0;
+    usize iterations = 0;
+    bool converged = false;
+};
+
+/// 0-based equilibration diagnostics returned by `equilibrate`.
+template <RealScalar R>
+struct EquilibrateInfo {
+    R row_cond = R{0};
+    R col_cond = R{0};
+    R max_abs = R{0};
+    Optional<usize> zero_row{};
+    Optional<usize> zero_col{};
+};
+
+/// 0-based active submatrix bounds `[low, high]` returned by `balance_matrix`.
+struct BalanceBounds {
+    usize low = 0;
+    usize high = 0;
 };
 
 /// Configure maximum worker threads used by `keel::linalg` kernels (`0` selects physical CPU cores automatically, `1` runs single-threaded).
@@ -122,6 +146,6 @@ void set_num_threads(u32 num_threads) noexcept;
 [[nodiscard]] u32 get_num_threads() noexcept;
 
 /// Diagnostic: number of worker threads used in the most recent `gemm` call.
-[[nodiscard]] usize linalg_last_gemm_threads_used() noexcept;
+[[nodiscard]] usize last_gemm_threads_used() noexcept;
 
 } // namespace keel::linalg

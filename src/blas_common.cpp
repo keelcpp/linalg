@@ -379,9 +379,11 @@ u32 get_num_threads() noexcept {
 #endif
 }
 
-usize linalg_last_gemm_threads_used() noexcept {
+usize last_gemm_threads_used() noexcept {
     return linalg_detail::g_last_gemm_threads_used.load();
 }
+
+namespace blas {
 
 // ============================================================================
 // BLAS Level 1: Strided Dispatch & Givens Generators
@@ -785,5 +787,7 @@ void rotm(usize n, f64* x, isize incx, f64* y, isize incy, const f64* param) noe
     if (incx == 1 && incy == 1) { rotm(n, x, y, param); return; }
     blas1_scalar::rotm_strided(n, x, incx, y, incy, param);
 }
+
+} // namespace blas
 
 } // namespace keel::linalg

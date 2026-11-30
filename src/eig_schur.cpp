@@ -1978,18 +1978,20 @@ bool cdf2rdf_impl(const Complex<R>* V, const Complex<R>* D, usize n, R* VR, R* D
 // Public API Instantiations
 // ============================================================================
 
+namespace blas {
+
 #define KEEL_LINALG_DEFINE_HESS_COMMON(T)                                                                              \
-    void hess_factor(usize n, usize ilo, usize ihi, T* A, usize lda, T* tau, Allocator* alloc) noexcept {              \
+    void hess_factor(usize n, usize ilo, usize ihi, T* A, usize lda, T* tau, Allocator* alloc) {                       \
         hess_factor_impl(n, ilo, ihi, A, lda, tau, alloc);                                                             \
     }                                                                                                                  \
-    void hess_generate(usize n, usize ilo, usize ihi, T* A, usize lda, const T* tau, Allocator* alloc) noexcept {      \
+    void hess_generate(usize n, usize ilo, usize ihi, T* A, usize lda, const T* tau, Allocator* alloc) {               \
         hess_generate_impl(n, ilo, ihi, A, lda, tau, alloc);                                                           \
     }                                                                                                                  \
     void hess_multiply(MatrixSide side, MatrixTranspose trans, usize m, usize n, usize ilo, usize ihi, const T* A,     \
-                       usize lda, const T* tau, T* C, usize ldc, Allocator* alloc) noexcept {                          \
+                       usize lda, const T* tau, T* C, usize ldc, Allocator* alloc) {                                   \
         hess_multiply_impl(side, trans, m, n, ilo, ihi, A, lda, tau, C, ldc, alloc);                                   \
     }                                                                                                                  \
-    void hess_reduce(T* H, usize n, T* P, Allocator* alloc) noexcept { hess_reduce_impl(H, n, P, alloc); }
+    void hess_reduce(T* H, usize n, T* P, Allocator* alloc) { hess_reduce_impl(H, n, P, alloc); }
 
 KEEL_LINALG_DEFINE_HESS_COMMON(f32)
 KEEL_LINALG_DEFINE_HESS_COMMON(f64)
@@ -1999,13 +2001,13 @@ KEEL_LINALG_DEFINE_HESS_COMMON(c64)
 #undef KEEL_LINALG_DEFINE_HESS_COMMON
 
 #define KEEL_LINALG_DEFINE_SCHUR_REAL(R, C)                                                                            \
-    void schur_real(const R* A, usize n, R* U, R* T, Allocator* alloc) noexcept {                                      \
+    void schur_real(const R* A, usize n, R* U, R* T, Allocator* alloc) {                                               \
         if (n == 0) return;                                                                                            \
         copy_rect(n, n, A, n, T, n);                                                                                   \
         hess_reduce_impl(T, n, U, alloc);                                                                              \
         laqr0_real_impl(true, true, n, 0, n - 1, T, n, U, n, alloc);                                                   \
     }                                                                                                                  \
-    bool schur_real(EigJob job, usize n, R* T, usize ldt, R* U, usize ldu, C* evals, Allocator* alloc) noexcept {      \
+    bool schur_real(EigJob job, usize n, R* T, usize ldt, R* U, usize ldu, C* evals, Allocator* alloc) {               \
         if (n == 0) return true;                                                                                       \
         const bool want_z = (job == EigJob::Vec);                                                                      \
         ArenaTemp scratch = get_scratch(alloc);                                                                        \
@@ -2023,16 +2025,15 @@ KEEL_LINALG_DEFINE_HESS_COMMON(c64)
         if (evals != nullptr) extract_real_schur_evals(n, T, ldt, evals);                                              \
         return true;                                                                                                   \
     }                                                                                                                  \
-    void ordschur_real(R* U, R* T, usize n, const u8* select, Allocator* alloc) noexcept {                             \
+    void ordschur_real(R* U, R* T, usize n, const u8* select, Allocator* alloc) {                                      \
         ordschur_real_impl(U, T, n, n, n, select, alloc);                                                              \
     }                                                                                                                  \
-    void schur_eigenvectors_real(const R* U, const R* T, usize n, C* VL, C* VR, C* evals,                              \
-                                 Allocator* alloc) noexcept {                                                          \
+    void schur_eigenvectors_real(const R* U, const R* T, usize n, C* VL, C* VR, C* evals, Allocator* alloc) {          \
         schur_eigenvectors_real_impl(U, T, n, VL, VR, evals, alloc);                                                   \
     }                                                                                                                  \
     void rsf2csf(const R* UR, const R* TR, usize n, C* UC, C* TC) noexcept { rsf2csf_impl(UR, TR, n, UC, TC); }        \
     bool cdf2rdf(const C* V, const C* D, usize n, R* VR, R* DR) noexcept { return cdf2rdf_impl(V, D, n, VR, DR); }     \
-    bool eig_general(const R* A, usize n, C* evals, C* VL, C* VR, Allocator* alloc) noexcept {                         \
+    bool eig_general(const R* A, usize n, C* evals, C* VL, C* VR, Allocator* alloc) {                                  \
         return eig_general_real_impl(A, n, evals, VL, VR, alloc);                                                      \
     }
 
@@ -2042,13 +2043,13 @@ KEEL_LINALG_DEFINE_SCHUR_REAL(f64, c64)
 #undef KEEL_LINALG_DEFINE_SCHUR_REAL
 
 #define KEEL_LINALG_DEFINE_SCHUR_COMPLEX(C)                                                                            \
-    bool schur_complex(const C* A, usize n, C* U, C* T, Allocator* alloc) noexcept {                                   \
+    bool schur_complex(const C* A, usize n, C* U, C* T, Allocator* alloc) {                                            \
         if (n == 0) return true;                                                                                       \
         copy_rect(n, n, A, n, T, n);                                                                                   \
         hess_reduce_impl(T, n, U, alloc);                                                                              \
         return complex_schur_aed_impl(true, true, n, 0, n - 1, T, n, U, n, static_cast<C*>(nullptr), alloc);           \
     }                                                                                                                  \
-    bool schur_complex(EigJob job, usize n, C* T, usize ldt, C* U, usize ldu, C* evals, Allocator* alloc) noexcept {   \
+    bool schur_complex(EigJob job, usize n, C* T, usize ldt, C* U, usize ldu, C* evals, Allocator* alloc) {            \
         if (n == 0) return true;                                                                                       \
         const bool want_z = (job == EigJob::Vec);                                                                      \
         ArenaTemp scratch = get_scratch(alloc);                                                                        \
@@ -2064,16 +2065,16 @@ KEEL_LINALG_DEFINE_SCHUR_REAL(f64, c64)
         return complex_schur_aed_impl(true, want_z, n, 0, n - 1, T, ldt, want_z ? U : static_cast<C*>(nullptr), ldu,   \
                                       evals, scratch.allocator());                                                     \
     }                                                                                                                  \
-    void ordschur_complex(C* U, C* T, usize n, const u8* select, Allocator* alloc) noexcept {                          \
+    void ordschur_complex(C* U, C* T, usize n, const u8* select, Allocator* alloc) {                                   \
         ordschur_complex_impl(U, T, n, select, alloc);                                                                 \
     }                                                                                                                  \
-    void schur_eigenvectors(const C* U, const C* T, usize n, C* V, C* evals, Allocator* alloc) noexcept {              \
+    void schur_eigenvectors(const C* U, const C* T, usize n, C* V, C* evals, Allocator* alloc) {                       \
         schur_eigenvectors_c_impl(U, T, n, static_cast<C*>(nullptr), V, evals, alloc);                                 \
     }                                                                                                                  \
-    void schur_eigenvectors(const C* U, const C* T, usize n, C* VL, C* VR, C* evals, Allocator* alloc) noexcept {      \
+    void schur_eigenvectors(const C* U, const C* T, usize n, C* VL, C* VR, C* evals, Allocator* alloc) {               \
         schur_eigenvectors_c_impl(U, T, n, VL, VR, evals, alloc);                                                      \
     }                                                                                                                  \
-    bool eig_general(const C* A, usize n, C* evals, C* VL, C* VR, Allocator* alloc) noexcept {                         \
+    bool eig_general(const C* A, usize n, C* evals, C* VL, C* VR, Allocator* alloc) {                                  \
         return eig_general_complex_impl(A, n, evals, VL, VR, alloc);                                                   \
     }
 
@@ -2081,5 +2082,7 @@ KEEL_LINALG_DEFINE_SCHUR_COMPLEX(c32)
 KEEL_LINALG_DEFINE_SCHUR_COMPLEX(c64)
 
 #undef KEEL_LINALG_DEFINE_SCHUR_COMPLEX
+
+} // namespace blas
 
 } // namespace keel::linalg

@@ -1880,26 +1880,27 @@ bool eigs_sym_generalized_smallest_abs_impl(const R* A, const R* B, usize n, usi
 // Public Instantiations
 // ============================================================================
 
+namespace blas {
+
 #define KEEL_LINALG_DEFINE_EIG_SYM_COMMON(T, R)                                                                        \
-    void tridiag_factor(MatrixUplo uplo, usize n, T* A, usize lda, R* d, R* e, T* tau, Allocator* alloc) noexcept {    \
+    void tridiag_factor(MatrixUplo uplo, usize n, T* A, usize lda, R* d, R* e, T* tau, Allocator* alloc) {             \
         tridiag_factor_impl(uplo, n, A, lda, d, e, tau, alloc);                                                        \
     }                                                                                                                  \
-    bool eig_herm(EigJob job, MatrixUplo uplo, usize n, T* A, usize lda, R* D, Allocator* alloc) noexcept {            \
+    bool eig_herm(EigJob job, MatrixUplo uplo, usize n, T* A, usize lda, R* D, Allocator* alloc) {                     \
         return eig_herm_inplace_impl(job, uplo, n, A, lda, D, alloc);                                                  \
     }                                                                                                                  \
-    void eig_herm(const T* A, usize n, T* V, R* D, Allocator* alloc) noexcept {                                        \
+    void eig_herm(const T* A, usize n, T* V, R* D, Allocator* alloc) {                                                 \
         if (n == 0) return;                                                                                            \
         ArenaTemp scratch = get_scratch(alloc);                                                                        \
         copy_rect(n, n, A, n, V, n);                                                                                   \
         (void)eig_herm_inplace_impl(EigJob::Vec, MatrixUplo::Lower, n, V, n, D, scratch.allocator());                  \
     }                                                                                                                  \
     bool eig_herm_select(EigJob job, EigRange range, MatrixUplo uplo, usize n, const T* A, usize lda, R vl, R vu,      \
-                         usize il, usize iu, R abstol, usize* m_out, R* D, T* V, usize ldv,                            \
-                         Allocator* alloc) noexcept {                                                                  \
+                         usize il, usize iu, R abstol, usize* m_out, R* D, T* V, usize ldv, Allocator* alloc) {        \
         return eig_herm_select_impl(job, range, uplo, n, A, lda, vl, vu, il, iu, abstol, m_out, D, V, ldv, alloc);     \
     }                                                                                                                  \
     bool eig_herm_generalized(GenEigType itype, EigJob job, MatrixUplo uplo, usize n, T* A, usize lda, T* B,           \
-                              usize ldb, R* D, Allocator* alloc) noexcept {                                            \
+                              usize ldb, R* D, Allocator* alloc) {                                                     \
         return eig_herm_generalized_impl(itype, job, uplo, n, A, lda, B, ldb, D, alloc);                               \
     }
 
@@ -1911,28 +1912,26 @@ KEEL_LINALG_DEFINE_EIG_SYM_COMMON(c64, f64)
 #undef KEEL_LINALG_DEFINE_EIG_SYM_COMMON
 
 #define KEEL_LINALG_DEFINE_EIG_SYM_REAL(R)                                                                             \
-    bool tridiag_eig(EigJob job, usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) noexcept {                    \
+    bool tridiag_eig(EigJob job, usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) {                             \
         if (job == EigJob::NoVec) return sterf_impl(n, d, e);                                                          \
         return stedc_impl(n, d, e, Z, ldz, alloc);                                                                     \
     }                                                                                                                  \
-    bool eig_sym(EigJob job, MatrixUplo uplo, usize n, R* A, usize lda, R* D, Allocator* alloc) noexcept {             \
+    bool eig_sym(EigJob job, MatrixUplo uplo, usize n, R* A, usize lda, R* D, Allocator* alloc) {                      \
         return eig_herm_inplace_impl(job, uplo, n, A, lda, D, alloc);                                                  \
     }                                                                                                                  \
-    void eig_sym(const R* A, usize n, R* V, R* D, Allocator* alloc) noexcept {                                         \
+    void eig_sym(const R* A, usize n, R* V, R* D, Allocator* alloc) {                                                  \
         if (n == 0) return;                                                                                            \
         copy_rect(n, n, A, n, V, n);                                                                                   \
         (void)eig_herm_inplace_impl(EigJob::Vec, MatrixUplo::Lower, n, V, n, D, alloc);                                \
     }                                                                                                                  \
     bool eig_sym_select(EigJob job, EigRange range, MatrixUplo uplo, usize n, const R* A, usize lda, R vl, R vu,       \
-                        usize il, usize iu, R abstol, usize* m_out, R* D, R* V, usize ldv,                             \
-                        Allocator* alloc) noexcept {                                                                   \
+                        usize il, usize iu, R abstol, usize* m_out, R* D, R* V, usize ldv, Allocator* alloc) {         \
         return eig_herm_select_impl(job, range, uplo, n, A, lda, vl, vu, il, iu, abstol, m_out, D, V, ldv, alloc);     \
     }                                                                                                                  \
-    bool eig_sym_generalized(const R* A, const R* B, usize n, R* V, R* D, Allocator* alloc) noexcept {                 \
+    bool eig_sym_generalized(const R* A, const R* B, usize n, R* V, R* D, Allocator* alloc) {                          \
         return eig_sym_generalized_compat_impl(A, B, n, V, D, alloc);                                                  \
     }                                                                                                                  \
-    bool eigs_sym_generalized_smallest_abs(const R* A, const R* B, usize n, usize k, R* V, R* D,                       \
-                                           Allocator* alloc) noexcept {                                                \
+    bool eigs_sym_generalized_smallest_abs(const R* A, const R* B, usize n, usize k, R* V, R* D, Allocator* alloc) {   \
         return eigs_sym_generalized_smallest_abs_impl(A, B, n, k, V, D, alloc);                                        \
     }
 
@@ -1940,5 +1939,7 @@ KEEL_LINALG_DEFINE_EIG_SYM_REAL(f32)
 KEEL_LINALG_DEFINE_EIG_SYM_REAL(f64)
 
 #undef KEEL_LINALG_DEFINE_EIG_SYM_REAL
+
+} // namespace blas
 
 } // namespace keel::linalg

@@ -16,6 +16,7 @@ namespace {
 
 using namespace keel;
 using namespace keel::linalg;
+using namespace keel::linalg::blas;
 
 constexpr i32 kCblasColMajor = 102;
 constexpr i32 kCblasNoTrans = 111;
@@ -636,7 +637,7 @@ void run_blas1_bench(const OpenBlasApi& ob, bool quick) {
 
         // sdot
         volatile f32 k_s32 = 0.0f, o_s32 = 0.0f;
-        const f64 k_sdot_t = measure_sec([&]() { k_s32 = keel::linalg::dot(n, sx.data(), sy.data()); }, reps);
+        const f64 k_sdot_t = measure_sec([&]() { k_s32 = keel::linalg::blas::dot(n, sx.data(), sy.data()); }, reps);
         f64 o_sdot_t = 0.0, err_sdot = 0.0;
         if (ob.cblas_sdot) {
             o_sdot_t = measure_sec([&]() { o_s32 = ob.cblas_sdot(ni, sx.data(), 1, sy.data(), 1); }, reps);
@@ -647,7 +648,7 @@ void run_blas1_bench(const OpenBlasApi& ob, bool quick) {
 
         // ddot
         volatile f64 k_sink = 0.0, o_sink = 0.0;
-        const f64 k_dot_t = measure_sec([&]() { k_sink = keel::linalg::dot(n, x.data(), y.data()); }, reps);
+        const f64 k_dot_t = measure_sec([&]() { k_sink = keel::linalg::blas::dot(n, x.data(), y.data()); }, reps);
         f64 o_dot_t = 0.0, err_dot = 0.0;
         if (ob.cblas_ddot) {
             o_dot_t = measure_sec([&]() { o_sink = ob.cblas_ddot(ni, x.data(), 1, y.data(), 1); }, reps);
@@ -657,7 +658,7 @@ void run_blas1_bench(const OpenBlasApi& ob, bool quick) {
                   o_dot_t * 1e3, (o_dot_t > 0.0) ? (2.0 * as<f64>(n)) / o_dot_t * 1e-9 : 0.0, err_dot);
 
         // dsdot
-        const f64 k_dsdot_t = measure_sec([&]() { k_sink = keel::linalg::dsdot(n, sx.data(), sy.data()); }, reps);
+        const f64 k_dsdot_t = measure_sec([&]() { k_sink = keel::linalg::blas::dsdot(n, sx.data(), sy.data()); }, reps);
         f64 o_dsdot_t = 0.0, err_dsdot = 0.0;
         if (ob.cblas_dsdot) {
             o_dsdot_t = measure_sec([&]() { o_sink = ob.cblas_dsdot(ni, sx.data(), 1, sy.data(), 1); }, reps);
@@ -668,7 +669,7 @@ void run_blas1_bench(const OpenBlasApi& ob, bool quick) {
 
         // zdotc
         c64 k_zc(0.0, 0.0), o_zc(0.0, 0.0);
-        const f64 k_zdc_t = measure_sec([&]() { k_zc = keel::linalg::dotc(n, zx.data(), zy.data()); }, reps);
+        const f64 k_zdc_t = measure_sec([&]() { k_zc = keel::linalg::blas::dotc(n, zx.data(), zy.data()); }, reps);
         f64 o_zdc_t = 0.0, err_zdc = 0.0;
         if (ob.cblas_zdotc_sub) {
             o_zdc_t = measure_sec([&]() { ob.cblas_zdotc_sub(ni, zx.data(), 1, zy.data(), 1, &o_zc); }, reps);
@@ -678,7 +679,7 @@ void run_blas1_bench(const OpenBlasApi& ob, bool quick) {
                   o_zdc_t * 1e3, (o_zdc_t > 0.0) ? (8.0 * as<f64>(n)) / o_zdc_t * 1e-9 : 0.0, err_zdc);
 
         // saxpy
-        const f64 k_saxpy_t = measure_sec([&]() { keel::linalg::axpy(n, 1.25f, sx.data(), sy.data()); }, reps);
+        const f64 k_saxpy_t = measure_sec([&]() { keel::linalg::blas::axpy(n, 1.25f, sx.data(), sy.data()); }, reps);
         f64 o_saxpy_t = 0.0, err_saxpy = 0.0;
         if (ob.cblas_saxpy) {
             o_saxpy_t = measure_sec([&]() { ob.cblas_saxpy(ni, 1.25f, sx.data(), 1, sy_ob.data(), 1); }, reps);
@@ -693,7 +694,7 @@ void run_blas1_bench(const OpenBlasApi& ob, bool quick) {
                   o_saxpy_t * 1e3, (o_saxpy_t > 0.0) ? (2.0 * as<f64>(n)) / o_saxpy_t * 1e-9 : 0.0, err_saxpy);
 
         // daxpy
-        const f64 k_axpy_t = measure_sec([&]() { keel::linalg::axpy(n, 1.25, x.data(), y.data()); }, reps);
+        const f64 k_axpy_t = measure_sec([&]() { keel::linalg::blas::axpy(n, 1.25, x.data(), y.data()); }, reps);
         f64 o_axpy_t = 0.0, err_axpy = 0.0;
         if (ob.cblas_daxpy) {
             o_axpy_t = measure_sec([&]() { ob.cblas_daxpy(ni, 1.25, x.data(), 1, y_ob.data(), 1); }, reps);
@@ -704,7 +705,7 @@ void run_blas1_bench(const OpenBlasApi& ob, bool quick) {
 
         // zaxpy
         const c64 zalpha(1.25, -0.75);
-        const f64 k_zaxpy_t = measure_sec([&]() { keel::linalg::axpy(n, zalpha, zx.data(), zy.data()); }, reps);
+        const f64 k_zaxpy_t = measure_sec([&]() { keel::linalg::blas::axpy(n, zalpha, zx.data(), zy.data()); }, reps);
         f64 o_zaxpy_t = 0.0, err_zaxpy = 0.0;
         if (ob.cblas_zaxpy) {
             o_zaxpy_t = measure_sec([&]() { ob.cblas_zaxpy(ni, &zalpha, zx.data(), 1, zy_ob.data(), 1); }, reps);
@@ -716,7 +717,7 @@ void run_blas1_bench(const OpenBlasApi& ob, bool quick) {
         // daxpby
         fill_rand_f64(y.data(), n, 25 + si);
         mem_copy(y_ob.data(), y.data(), n * sizeof(f64));
-        const f64 k_axpby_t = measure_sec([&]() { keel::linalg::axpby(n, 1.25, x.data(), 0.75, y.data()); }, reps);
+        const f64 k_axpby_t = measure_sec([&]() { keel::linalg::blas::axpby(n, 1.25, x.data(), 0.75, y.data()); }, reps);
         f64 o_axpby_t = 0.0, err_axpby = 0.0;
         if (ob.cblas_daxpby) {
             o_axpby_t = measure_sec([&]() { ob.cblas_daxpby(ni, 1.25, x.data(), 1, 0.75, y_ob.data(), 1); }, reps);
@@ -726,7 +727,7 @@ void run_blas1_bench(const OpenBlasApi& ob, bool quick) {
                   o_axpby_t * 1e3, (o_axpby_t > 0.0) ? (3.0 * as<f64>(n)) / o_axpby_t * 1e-9 : 0.0, err_axpby);
 
         // snrm2, dnrm2, scnrm2, dznrm2
-        const f64 k_snrm_t = measure_sec([&]() { k_s32 = keel::linalg::nrm2(n, sx.data()); }, reps);
+        const f64 k_snrm_t = measure_sec([&]() { k_s32 = keel::linalg::blas::nrm2(n, sx.data()); }, reps);
         f64 o_snrm_t = 0.0, err_snrm = 0.0;
         if (ob.cblas_snrm2) {
             o_snrm_t = measure_sec([&]() { o_s32 = ob.cblas_snrm2(ni, sx.data(), 1); }, reps);
@@ -735,7 +736,7 @@ void run_blas1_bench(const OpenBlasApi& ob, bool quick) {
         print_row("snrm2", n, k_snrm_t * 1e3, (2.0 * as<f64>(n)) / k_snrm_t * 1e-9, ob.cblas_snrm2 != nullptr,
                   o_snrm_t * 1e3, (o_snrm_t > 0.0) ? (2.0 * as<f64>(n)) / o_snrm_t * 1e-9 : 0.0, err_snrm);
 
-        const f64 k_nrm_t = measure_sec([&]() { k_sink = keel::linalg::nrm2(n, x.data()); }, reps);
+        const f64 k_nrm_t = measure_sec([&]() { k_sink = keel::linalg::blas::nrm2(n, x.data()); }, reps);
         f64 o_nrm_t = 0.0, err_nrm = 0.0;
         if (ob.cblas_dnrm2) {
             o_nrm_t = measure_sec([&]() { o_sink = ob.cblas_dnrm2(ni, x.data(), 1); }, reps);
@@ -744,7 +745,7 @@ void run_blas1_bench(const OpenBlasApi& ob, bool quick) {
         print_row("dnrm2", n, k_nrm_t * 1e3, (2.0 * as<f64>(n)) / k_nrm_t * 1e-9, ob.cblas_dnrm2 != nullptr,
                   o_nrm_t * 1e3, (o_nrm_t > 0.0) ? (2.0 * as<f64>(n)) / o_nrm_t * 1e-9 : 0.0, err_nrm);
 
-        const f64 k_znrm_t = measure_sec([&]() { k_sink = keel::linalg::nrm2(n, zx.data()); }, reps);
+        const f64 k_znrm_t = measure_sec([&]() { k_sink = keel::linalg::blas::nrm2(n, zx.data()); }, reps);
         f64 o_znrm_t = 0.0, err_znrm = 0.0;
         if (ob.cblas_dznrm2) {
             o_znrm_t = measure_sec([&]() { o_sink = ob.cblas_dznrm2(ni, zx.data(), 1); }, reps);
@@ -754,7 +755,7 @@ void run_blas1_bench(const OpenBlasApi& ob, bool quick) {
                   o_znrm_t * 1e3, (o_znrm_t > 0.0) ? (4.0 * as<f64>(n)) / o_znrm_t * 1e-9 : 0.0, err_znrm);
 
         // dasum, dzasum
-        const f64 k_asum_t = measure_sec([&]() { k_sink = keel::linalg::asum(n, x.data()); }, reps);
+        const f64 k_asum_t = measure_sec([&]() { k_sink = keel::linalg::blas::asum(n, x.data()); }, reps);
         f64 o_asum_t = 0.0, err_asum = 0.0;
         if (ob.cblas_dasum) {
             o_asum_t = measure_sec([&]() { o_sink = ob.cblas_dasum(ni, x.data(), 1); }, reps);
@@ -765,7 +766,7 @@ void run_blas1_bench(const OpenBlasApi& ob, bool quick) {
 
         // idamax
         volatile usize k_idx = 0, o_idx = 0;
-        const f64 k_idamax_t = measure_sec([&]() { k_idx = keel::linalg::iamax(n, x.data()); }, reps);
+        const f64 k_idamax_t = measure_sec([&]() { k_idx = keel::linalg::blas::iamax(n, x.data()); }, reps);
         f64 o_idamax_t = 0.0, err_idamax = 0.0;
         if (ob.cblas_idamax) {
             o_idamax_t = measure_sec([&]() { o_idx = ob.cblas_idamax(ni, x.data(), 1); }, reps);
@@ -781,7 +782,7 @@ void run_blas1_bench(const OpenBlasApi& ob, bool quick) {
         mem_copy(x_rot.data(), x.data(), n * sizeof(f64));
         mem_copy(x_rot_ob.data(), x.data(), n * sizeof(f64));
         const f64 k_rot_t = measure_sec(
-            [&]() { keel::linalg::rot(n, x_rot.data(), y.data(), 0.6, 0.8); }, reps);
+            [&]() { keel::linalg::blas::rot(n, x_rot.data(), y.data(), 0.6, 0.8); }, reps);
         f64 o_rot_t = 0.0, err_rot = 0.0;
         if (ob.cblas_drot) {
             o_rot_t = measure_sec(
@@ -805,7 +806,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
         fill_rand_f32(A.data(), n * n, 21 + si);
         fill_rand_f32(x.data(), n, 22 + si);
         const f64 kt = measure_sec(
-            [&]() { keel::linalg::gemv(n, n, 1.0f, A.data(), n, x.data(), 1, 0.0f, y.data(), 1); }, reps);
+            [&]() { keel::linalg::blas::gemv(n, n, 1.0f, A.data(), n, x.data(), 1, 0.0f, y.data(), 1); }, reps);
         f64 ot = 0.0, err = 0.0;
         if (ob.cblas_sgemv) {
             const i32 ni = as<i32>(n);
@@ -833,7 +834,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
         mem_copy(y_ob.data(), y.data(), n * sizeof(f64));
 
         const f64 kt = measure_sec(
-            [&]() { keel::linalg::gemv(n, n, 1.0, A.data(), n, x.data(), 1, 0.0, y.data(), 1); }, reps);
+            [&]() { keel::linalg::blas::gemv(n, n, 1.0, A.data(), n, x.data(), 1, 0.0, y.data(), 1); }, reps);
         f64 ot = 0.0, err = 0.0;
         if (ob.cblas_dgemv) {
             const i32 ni = as<i32>(n);
@@ -858,7 +859,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
         fill_rand_f64(A.data(), n * n, 34 + si);
         fill_rand_f64(x.data(), n, 35 + si);
         const f64 kt = measure_sec(
-            [&]() { keel::linalg::gemv(MatrixTranspose::Trans, n, n, 1.0, A.data(), n, x.data(), 1, 0.0, y.data(), 1); },
+            [&]() { keel::linalg::blas::gemv(MatrixTranspose::Trans, n, n, 1.0, A.data(), n, x.data(), 1, 0.0, y.data(), 1); },
             reps);
         f64 ot = 0.0, err = 0.0;
         if (ob.cblas_dgemv) {
@@ -886,7 +887,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
         const c64 one(1.0, 0.0), zero(0.0, 0.0);
 
         const f64 kt = measure_sec(
-            [&]() { keel::linalg::gemv(MatrixTranspose::NoTrans, n, n, one, A.data(), n, x.data(), 1, zero, y.data(), 1); },
+            [&]() { keel::linalg::blas::gemv(MatrixTranspose::NoTrans, n, n, one, A.data(), n, x.data(), 1, zero, y.data(), 1); },
             reps);
         f64 ot = 0.0, err = 0.0;
         if (ob.cblas_zgemv) {
@@ -913,7 +914,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
         const c64 one(1.0, 0.0), zero(0.0, 0.0);
 
         const f64 kt = measure_sec(
-            [&]() { keel::linalg::gemv(MatrixTranspose::ConjTrans, n, n, one, A.data(), n, x.data(), 1, zero, y.data(), 1); },
+            [&]() { keel::linalg::blas::gemv(MatrixTranspose::ConjTrans, n, n, one, A.data(), n, x.data(), 1, zero, y.data(), 1); },
             reps);
         f64 ot = 0.0, err = 0.0;
         if (ob.cblas_zgemv) {
@@ -939,7 +940,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
         fill_rand_f64(A.data(), n * n, 41 + si);
         fill_rand_f64(x.data(), n, 42 + si);
         const f64 kt = measure_sec(
-            [&]() { keel::linalg::symv(MatrixUplo::Upper, n, 1.0, A.data(), n, x.data(), 1, 0.0, y.data(), 1); },
+            [&]() { keel::linalg::blas::symv(MatrixUplo::Upper, n, 1.0, A.data(), n, x.data(), 1, 0.0, y.data(), 1); },
             reps);
         f64 ot = 0.0, err = 0.0;
         if (ob.cblas_dsymv) {
@@ -963,7 +964,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
         const c64 one(1.0, 0.0), zero(0.0, 0.0);
 
         const f64 kt = measure_sec(
-            [&]() { keel::linalg::hemv(MatrixUplo::Lower, n, one, A.data(), n, x.data(), 1, zero, y.data(), 1); },
+            [&]() { keel::linalg::blas::hemv(MatrixUplo::Lower, n, one, A.data(), n, x.data(), 1, zero, y.data(), 1); },
             reps);
         f64 ot = 0.0, err = 0.0;
         if (ob.cblas_zhemv) {
@@ -992,7 +993,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
         const f64 kt_mv = measure_sec(
             [&]() {
                 mem_copy(xk.data(), x0.data(), n * sizeof(f64));
-                keel::linalg::trmv(MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, n, A.data(), n,
+                keel::linalg::blas::trmv(MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, n, A.data(), n,
                                    xk.data(), 1);
             },
             reps);
@@ -1015,7 +1016,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
         const f64 kt_sv = measure_sec(
             [&]() {
                 mem_copy(xk.data(), x0.data(), n * sizeof(f64));
-                keel::linalg::trsv(MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, n, A.data(), n,
+                keel::linalg::blas::trsv(MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, n, A.data(), n,
                                    xk.data(), 1);
             },
             reps);
@@ -1045,7 +1046,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
         const f64 kt = measure_sec(
             [&]() {
                 mem_copy(xk.data(), x0.data(), n * sizeof(c64));
-                keel::linalg::trsv(MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, n, A.data(), n,
+                keel::linalg::blas::trsv(MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, n, A.data(), n,
                                    xk.data(), 1);
             },
             reps);
@@ -1074,7 +1075,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
         fill_rand_f64(x.data(), n, 47 + si);
         fill_rand_f64(y.data(), n, 48 + si);
 
-        const f64 kt_g = measure_sec([&]() { keel::linalg::ger(n, n, 1.0, x.data(), 1, y.data(), 1, Ak.data(), n); }, reps);
+        const f64 kt_g = measure_sec([&]() { keel::linalg::blas::ger(n, n, 1.0, x.data(), 1, y.data(), 1, Ak.data(), n); }, reps);
         f64 ot_g = 0.0, err_g = 0.0;
         if (ob.cblas_dger) {
             const i32 ni = as<i32>(n);
@@ -1088,7 +1089,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
 
         Array<f64> Sk(n * n, 0.0), S_ob(n * n, 0.0);
         const f64 kt_s2 = measure_sec(
-            [&]() { keel::linalg::syr2(MatrixUplo::Upper, n, 1.0, x.data(), 1, y.data(), 1, Sk.data(), n); }, reps);
+            [&]() { keel::linalg::blas::syr2(MatrixUplo::Upper, n, 1.0, x.data(), 1, y.data(), 1, Sk.data(), n); }, reps);
         f64 ot_s2 = 0.0, err_s2 = 0.0;
         if (ob.cblas_dsyr2) {
             const i32 ni = as<i32>(n);
@@ -1118,7 +1119,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
         }
         const c64 one(1.0, 0.0);
         const f64 kt = measure_sec(
-            [&]() { keel::linalg::gerc(n, n, one, x.data(), 1, y.data(), 1, Ak.data(), n); }, reps);
+            [&]() { keel::linalg::blas::gerc(n, n, one, x.data(), 1, y.data(), 1, Ak.data(), n); }, reps);
         f64 ot = 0.0, err = 0.0;
         if (ob.cblas_zgerc) {
             const i32 ni = as<i32>(n);
@@ -1148,7 +1149,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
         fill_rand_f64(x.data(), n, 53);
 
         const f64 kt_gb = measure_sec(
-            [&]() { keel::linalg::gbmv(MatrixTranspose::NoTrans, n, n, k, k, 1.0, Ab.data(), 2 * k + 1, x.data(), 1, 0.0, y.data(), 1); },
+            [&]() { keel::linalg::blas::gbmv(MatrixTranspose::NoTrans, n, n, k, k, 1.0, Ab.data(), 2 * k + 1, x.data(), 1, 0.0, y.data(), 1); },
             reps);
         f64 ot_gb = 0.0, err_gb = 0.0;
         if (ob.cblas_dgbmv) {
@@ -1163,7 +1164,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
                   (ot_gb > 0.0) ? flops_gb / ot_gb * 1e-9 : 0.0, err_gb);
 
         const f64 kt_sp = measure_sec(
-            [&]() { keel::linalg::spmv(MatrixUplo::Upper, n, 1.0, Ap.data(), x.data(), 1, 0.0, y.data(), 1); }, 40u);
+            [&]() { keel::linalg::blas::spmv(MatrixUplo::Upper, n, 1.0, Ap.data(), x.data(), 1, 0.0, y.data(), 1); }, 40u);
         f64 ot_sp = 0.0, err_sp = 0.0;
         if (ob.cblas_dspmv) {
             const i32 ni = as<i32>(n);
@@ -1181,7 +1182,7 @@ void run_gemv_bench(const OpenBlasApi& ob, bool quick) {
         const f64 kt_tp = measure_sec(
             [&]() {
                 mem_copy(xtk.data(), xt0.data(), n * sizeof(f64));
-                keel::linalg::tpsv(MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, n, Tp.data(), xtk.data(), 1);
+                keel::linalg::blas::tpsv(MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, n, Tp.data(), xtk.data(), 1);
             },
             40u);
         f64 ot_tp = 0.0, err_tp = 0.0;
@@ -1215,7 +1216,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
 
         const f64 kt = measure_sec(
             [&]() {
-                keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0f, A.data(), n,
+                keel::linalg::blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0f, A.data(), n,
                                    B.data(), n, 0.0f, C.data(), n);
             },
             reps);
@@ -1246,7 +1247,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
 
         const f64 kt = measure_sec(
             [&]() {
-                keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0, A.data(), n,
+                keel::linalg::blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0, A.data(), n,
                                    B.data(), n, 0.0, C.data(), n);
             },
             reps);
@@ -1279,7 +1280,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
 
             const f64 kt = measure_sec(
                 [&]() {
-                    keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::Trans, n, n, n, 1.0, A.data(), n,
+                    keel::linalg::blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::Trans, n, n, n, 1.0, A.data(), n,
                                        B.data(), n, 0.0, C.data(), n);
                 },
                 reps);
@@ -1313,7 +1314,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
 
         const f64 kt = measure_sec(
             [&]() {
-                keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one, A.data(), n,
+                keel::linalg::blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one, A.data(), n,
                                    B.data(), n, zero, C.data(), n);
             },
             reps);
@@ -1346,7 +1347,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
 
         const f64 kt = measure_sec(
             [&]() {
-                keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one, A.data(), n,
+                keel::linalg::blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one, A.data(), n,
                                    B.data(), n, zero, C.data(), n);
             },
             reps);
@@ -1381,7 +1382,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
 
             const f64 kt = measure_sec(
                 [&]() {
-                    keel::linalg::gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, n, n, n, one, A.data(),
+                    keel::linalg::blas::gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, n, n, n, one, A.data(),
                                        n, B.data(), n, zero, C.data(), n);
                 },
                 reps);
@@ -1416,7 +1417,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
         const f64 kt = measure_sec(
             [&]() {
                 mem_copy(B_k.data(), B.data(), n * n * sizeof(f64));
-                keel::linalg::trsm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit,
+                keel::linalg::blas::trsm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit,
                                    n, n, 1.0, A.data(), n, B_k.data(), n);
             },
             reps);
@@ -1446,7 +1447,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
 
         const f64 kt = measure_sec(
             [&]() {
-                keel::linalg::syrk(MatrixUplo::Upper, MatrixTranspose::NoTrans, n, n, 1.0, A.data(), n, 0.0,
+                keel::linalg::blas::syrk(MatrixUplo::Upper, MatrixTranspose::NoTrans, n, n, 1.0, A.data(), n, 0.0,
                                    C_k.data(), n);
             },
             reps);
@@ -1484,7 +1485,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
         const f64 kt = measure_sec(
             [&]() {
                 mem_copy(B_k.data(), B.data(), n * n * sizeof(f32));
-                keel::linalg::trsm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit,
+                keel::linalg::blas::trsm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit,
                                    n, n, 1.0f, A.data(), n, B_k.data(), n);
             },
             reps);
@@ -1518,7 +1519,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
         const f64 kt = measure_sec(
             [&]() {
                 mem_copy(B_k.data(), B.data(), n * n * sizeof(c64));
-                keel::linalg::trsm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit,
+                keel::linalg::blas::trsm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit,
                                    n, n, one, A.data(), n, B_k.data(), n);
             },
             reps);
@@ -1551,7 +1552,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
         const f64 kt = measure_sec(
             [&]() {
                 mem_copy(B_k.data(), B.data(), n * n * sizeof(f64));
-                keel::linalg::trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit,
+                keel::linalg::blas::trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit,
                                    n, n, 1.0, A.data(), n, B_k.data(), n);
             },
             reps);
@@ -1584,7 +1585,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
         const f64 kt = measure_sec(
             [&]() {
                 mem_copy(B_k.data(), B.data(), n * n * sizeof(c64));
-                keel::linalg::trmm(MatrixSide::Right, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::NonUnit,
+                keel::linalg::blas::trmm(MatrixSide::Right, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::NonUnit,
                                    n, n, one, A.data(), n, B_k.data(), n);
             },
             reps);
@@ -1615,7 +1616,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
 
         const f64 kt = measure_sec(
             [&]() {
-                keel::linalg::syrk(MatrixUplo::Upper, MatrixTranspose::NoTrans, n, n, 1.0f, A.data(), n, 0.0f,
+                keel::linalg::blas::syrk(MatrixUplo::Upper, MatrixTranspose::NoTrans, n, n, 1.0f, A.data(), n, 0.0f,
                                    C_k.data(), n);
             },
             reps);
@@ -1649,7 +1650,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
 
         const f64 kt = measure_sec(
             [&]() {
-                keel::linalg::herk(MatrixUplo::Upper, MatrixTranspose::NoTrans, n, n, 1.0, A.data(), n, 0.0,
+                keel::linalg::blas::herk(MatrixUplo::Upper, MatrixTranspose::NoTrans, n, n, 1.0, A.data(), n, 0.0,
                                    C_k.data(), n);
             },
             reps);
@@ -1686,7 +1687,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
 
         const f64 kt = measure_sec(
             [&]() {
-                keel::linalg::syr2k(MatrixUplo::Lower, MatrixTranspose::NoTrans, n, n, 1.0, A.data(), n, B.data(), n,
+                keel::linalg::blas::syr2k(MatrixUplo::Lower, MatrixTranspose::NoTrans, n, n, 1.0, A.data(), n, B.data(), n,
                                     0.0, C_k.data(), n);
             },
             reps);
@@ -1722,7 +1723,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
 
         const f64 kt = measure_sec(
             [&]() {
-                keel::linalg::her2k(MatrixUplo::Lower, MatrixTranspose::NoTrans, n, n, one, A.data(), n, B.data(), n,
+                keel::linalg::blas::her2k(MatrixUplo::Lower, MatrixTranspose::NoTrans, n, n, one, A.data(), n, B.data(), n,
                                     0.0, C_k.data(), n);
             },
             reps);
@@ -1759,7 +1760,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
 
         const f64 kt = measure_sec(
             [&]() {
-                keel::linalg::symm(MatrixSide::Left, MatrixUplo::Upper, n, n, 1.0, A.data(), n, B.data(), n, 0.0,
+                keel::linalg::blas::symm(MatrixSide::Left, MatrixUplo::Upper, n, n, 1.0, A.data(), n, B.data(), n, 0.0,
                                    C_k.data(), n);
             },
             reps);
@@ -1791,7 +1792,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
 
         const f64 kt = measure_sec(
             [&]() {
-                keel::linalg::hemm(MatrixSide::Left, MatrixUplo::Lower, n, n, one, A.data(), n, B.data(), n, zero,
+                keel::linalg::blas::hemm(MatrixSide::Left, MatrixUplo::Lower, n, n, one, A.data(), n, B.data(), n, zero,
                                    C_k.data(), n);
             },
             reps);
@@ -1822,7 +1823,7 @@ void run_blas3_bench(const OpenBlasApi& ob, bool quick) {
 
         const f64 kt = measure_sec(
             [&]() {
-                keel::linalg::gemmt(MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, 1.0,
+                keel::linalg::blas::gemmt(MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, 1.0,
                                     A.data(), n, B.data(), n, 0.0, C_k.data(), n);
             },
             reps);
@@ -1862,7 +1863,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         fill_rand_f64(b.data(), n, 82 + si);
 
         const f64 kt = measure_sec(
-            [&]() { (void)keel::linalg::la_solve(A.data(), n, n, b.data(), 1, x_k.data()); }, reps);
+            [&]() { (void)keel::linalg::blas::la_solve(A.data(), n, n, b.data(), 1, x_k.data()); }, reps);
         f64 ot = 0.0;
         f64 err = 0.0;
         if (ob.dgesv) {
@@ -1892,7 +1893,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         Array<f64> A(n * n), R_k(n * n), R_ob(n * n);
         fill_spd_f64(A.data(), n, 91 + si);
 
-        const f64 kt = measure_sec([&]() { (void)keel::linalg::cholesky_upper(A.data(), R_k.data(), n); }, reps);
+        const f64 kt = measure_sec([&]() { (void)keel::linalg::blas::cholesky_upper(A.data(), R_k.data(), n); }, reps);
         f64 ot = 0.0;
         f64 err = 0.0;
         if (ob.dpotrf) {
@@ -1932,7 +1933,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f32));
-                    (void)keel::linalg::cholesky_factor(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n);
+                    (void)keel::linalg::blas::cholesky_factor(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n);
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -1962,7 +1963,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    (void)keel::linalg::cholesky_factor(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n);
+                    (void)keel::linalg::blas::cholesky_factor(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n);
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -1992,7 +1993,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
-                    (void)keel::linalg::cholesky_factor(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n);
+                    (void)keel::linalg::blas::cholesky_factor(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n);
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2025,7 +2026,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f32));
-                    (void)keel::linalg::lu_factor(Ak.data(), n, piv_k.data(), n, n);
+                    (void)keel::linalg::blas::lu_factor(n, n, Ak.data(), n, piv_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2052,7 +2053,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    (void)keel::linalg::lu_factor(Ak.data(), n, piv_k.data(), n, n);
+                    (void)keel::linalg::blas::lu_factor(n, n, Ak.data(), n, piv_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2079,7 +2080,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
-                    (void)keel::linalg::lu_factor(Ak.data(), n, piv_k.data(), n, n);
+                    (void)keel::linalg::blas::lu_factor(n, n, Ak.data(), n, piv_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2111,12 +2112,12 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             Array<f64> A(n * n), Ak(n * n), Ao(n * n);
             fill_diag_dom_f64(A.data(), n, 110);
             Array<i32> piv_k(n), piv_o(n);
-            (void)keel::linalg::lu_factor(A.data(), n, piv_k.data(), n, n);
+            (void)keel::linalg::blas::lu_factor(n, n, A.data(), n, piv_k.data());
             for (usize i = 0; i < n; ++i) piv_o[i] = piv_k[i] + 1;
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    (void)keel::linalg::lu_inv(n, Ak.data(), n, piv_k.data());
+                    (void)keel::linalg::blas::lu_inv(n, Ak.data(), n, piv_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2143,11 +2144,11 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         {
             Array<f64> A(n * n), Ak(n * n), Ao(n * n);
             fill_spd_f64(A.data(), n, 111);
-            (void)keel::linalg::cholesky_factor(keel::linalg::MatrixUplo::Upper, n, A.data(), n);
+            (void)keel::linalg::blas::cholesky_factor(keel::linalg::MatrixUplo::Upper, n, A.data(), n);
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    (void)keel::linalg::cholesky_inv(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n);
+                    (void)keel::linalg::blas::cholesky_inv(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n);
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2177,7 +2178,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    (void)keel::linalg::tri_inv(keel::linalg::MatrixUplo::Upper, keel::linalg::MatrixDiag::NonUnit, n,
+                    (void)keel::linalg::blas::tri_inv(keel::linalg::MatrixUplo::Upper, keel::linalg::MatrixDiag::NonUnit, n,
                                                 Ak.data(), n);
                 },
                 reps);
@@ -2210,7 +2211,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    (void)keel::linalg::ldl_bunch_kaufman(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n,
+                    (void)keel::linalg::blas::ldl_bunch_kaufman(keel::linalg::MatrixUplo::Lower, n, Ak.data(), n,
                                                           piv_k.data());
                 },
                 reps);
@@ -2242,7 +2243,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
-                    (void)keel::linalg::ldl_bunch_kaufman(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n,
+                    (void)keel::linalg::blas::ldl_bunch_kaufman(keel::linalg::MatrixUplo::Upper, n, Ak.data(), n,
                                                           piv_k.data());
                 },
                 reps);
@@ -2278,7 +2279,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                     mem_copy(dw.data(), d.data(), nt * sizeof(f64));
                     mem_copy(duw.data(), du.data(), (nt - 1) * sizeof(f64));
                     mem_copy(Xk.data(), B.data(), nt * sizeof(f64));
-                    (void)keel::linalg::tridiag_solve(nt, 1, dlw.data(), dw.data(), duw.data(), Xk.data(), nt);
+                    (void)keel::linalg::blas::tridiag_solve(nt, 1, dlw.data(), dw.data(), duw.data(), Xk.data(), nt);
                 },
                 300u);
             f64 ot_g = 0.0, err_g = 0.0;
@@ -2303,7 +2304,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                     mem_copy(dw.data(), d.data(), nt * sizeof(f64));
                     mem_copy(dlw.data(), dl.data(), (nt - 1) * sizeof(f64));
                     mem_copy(Xk.data(), B.data(), nt * sizeof(f64));
-                    (void)keel::linalg::spd_tridiag_solve(nt, 1, dw.data(), dlw.data(), Xk.data(), nt);
+                    (void)keel::linalg::blas::spd_tridiag_solve(nt, 1, dw.data(), dlw.data(), Xk.data(), nt);
                 },
                 300u);
             f64 ot_p = 0.0, err_p = 0.0;
@@ -2332,7 +2333,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(ABk.data(), AB.data(), ldab_g * n * sizeof(f64));
-                    (void)keel::linalg::band_lu_factor(n, n, kl, ku, ABk.data(), ldab_g, piv_k.data());
+                    (void)keel::linalg::blas::band_lu_factor(n, n, kl, ku, ABk.data(), ldab_g, piv_k.data());
                 },
                 200u);
             f64 ot = 0.0, err = 0.0;
@@ -2357,7 +2358,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt_p = measure_sec(
                 [&]() {
                     mem_copy(PBk.data(), PB.data(), ldab_p * n * sizeof(f64));
-                    (void)keel::linalg::band_cholesky_factor(keel::linalg::MatrixUplo::Lower, n, kd, PBk.data(),
+                    (void)keel::linalg::blas::band_cholesky_factor(keel::linalg::MatrixUplo::Lower, n, kd, PBk.data(),
                                                              ldab_p);
                 },
                 200u);
@@ -2390,7 +2391,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
 
         // QR
         const f64 kt_qr = measure_sec(
-            [&]() { keel::linalg::qr_householder(A.data(), n, n, Q_k.data(), R_k.data()); }, reps);
+            [&]() { keel::linalg::blas::qr_householder(A.data(), n, n, Q_k.data(), R_k.data()); }, reps);
         f64 ot_qr = 0.0;
         f64 err_qr = 0.0;
         if (ob.dgeqrf && ob.dorgqr) {
@@ -2429,7 +2430,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         // eig_sym
         Array<f64> V_k(n * n), D_k(n), A_eig(n * n), D_ob(n);
         const f64 kt_eig = measure_sec(
-            [&]() { keel::linalg::eig_sym(A.data(), n, V_k.data(), D_k.data()); }, reps);
+            [&]() { keel::linalg::blas::eig_sym(A.data(), n, V_k.data(), D_k.data()); }, reps);
         f64 ot_eig = 0.0;
         f64 err_eig = 0.0;
         if (ob.dsyevd) {
@@ -2459,7 +2460,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         // svd_full
         Array<f64> U_k(n * n), S_k(n), Vt_k(n * n), A_svd(n * n), U_ob(n * n), S_ob(n), Vt_ob(n * n);
         const f64 kt_svd = measure_sec(
-            [&]() { keel::linalg::svd_full(A.data(), n, n, U_k.data(), S_k.data(), Vt_k.data()); }, reps);
+            [&]() { keel::linalg::blas::svd_full(A.data(), n, n, U_k.data(), S_k.data(), Vt_k.data()); }, reps);
         f64 ot_svd = 0.0;
         f64 err_svd = 0.0;
         if (ob.dgesdd) {
@@ -2503,7 +2504,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f32));
-                    keel::linalg::qr_factor(n, n, Ak.data(), n, tau_k.data());
+                    keel::linalg::blas::qr_factor(n, n, Ak.data(), n, tau_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2536,7 +2537,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    keel::linalg::qr_factor(n, n, Ak.data(), n, tau_k.data());
+                    keel::linalg::blas::qr_factor(n, n, Ak.data(), n, tau_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2566,7 +2567,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
-                    keel::linalg::qr_factor(n, n, Ak.data(), n, tau_k.data());
+                    keel::linalg::blas::qr_factor(n, n, Ak.data(), n, tau_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2601,11 +2602,11 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         {
             Array<f64> A(n * n), Qk(n * n), Qo(n * n), tau(n);
             fill_rand_f64(A.data(), n * n, 130);
-            keel::linalg::qr_factor(n, n, A.data(), n, tau.data());
+            keel::linalg::blas::qr_factor(n, n, A.data(), n, tau.data());
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Qk.data(), A.data(), n * n * sizeof(f64));
-                    keel::linalg::qr_generate(n, n, n, Qk.data(), n, tau.data());
+                    keel::linalg::blas::qr_generate(n, n, n, Qk.data(), n, tau.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2632,11 +2633,11 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
         {
             Array<c64> A(n * n), Qk(n * n), Qo(n * n), tau(n);
             fill_cmat(A.data(), n, 131);
-            keel::linalg::qr_factor(n, n, A.data(), n, tau.data());
+            keel::linalg::blas::qr_factor(n, n, A.data(), n, tau.data());
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Qk.data(), A.data(), n * n * sizeof(c64));
-                    keel::linalg::qr_generate(n, n, n, Qk.data(), n, tau.data());
+                    keel::linalg::blas::qr_generate(n, n, n, Qk.data(), n, tau.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2664,11 +2665,11 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             Array<f64> A(n * n), C0(n * n), Ck(n * n), Co(n * n), tau(n);
             fill_rand_f64(A.data(), n * n, 132);
             fill_rand_f64(C0.data(), n * n, 133);
-            keel::linalg::qr_factor(n, n, A.data(), n, tau.data());
+            keel::linalg::blas::qr_factor(n, n, A.data(), n, tau.data());
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ck.data(), C0.data(), n * n * sizeof(f64));
-                    keel::linalg::qr_multiply(MatrixSide::Left, MatrixTranspose::Trans, n, n, n, A.data(), n,
+                    keel::linalg::blas::qr_multiply(MatrixSide::Left, MatrixTranspose::Trans, n, n, n, A.data(), n,
                                               tau.data(), Ck.data(), n);
                 },
                 reps);
@@ -2700,7 +2701,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    keel::linalg::lq_factor(n, n, Ak.data(), n, tau_k.data());
+                    keel::linalg::blas::lq_factor(n, n, Ak.data(), n, tau_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2727,7 +2728,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt_z = measure_sec(
                 [&]() {
                     mem_copy(Zk.data(), Z.data(), n * n * sizeof(c64));
-                    keel::linalg::lq_factor(n, n, Zk.data(), n, ztau_k.data());
+                    keel::linalg::blas::lq_factor(n, n, Zk.data(), n, ztau_k.data());
                 },
                 reps);
             f64 ot_z = 0.0, err_z = 0.0;
@@ -2759,7 +2760,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt = measure_sec(
                 [&]() {
                     mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                    keel::linalg::qr_pivoted_factor(n, n, Ak.data(), n, perm.data(), tau_k.data());
+                    keel::linalg::blas::qr_pivoted_factor(n, n, Ak.data(), n, perm.data(), tau_k.data());
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2790,7 +2791,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
             const f64 kt_z = measure_sec(
                 [&]() {
                     mem_copy(Zk.data(), Z.data(), n * n * sizeof(c64));
-                    keel::linalg::qr_pivoted_factor(n, n, Zk.data(), n, perm.data(), ztau_k.data());
+                    keel::linalg::blas::qr_pivoted_factor(n, n, Zk.data(), n, perm.data(), ztau_k.data());
                 },
                 reps);
             f64 ot_z = 0.0, err_z = 0.0;
@@ -2830,7 +2831,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 [&]() {
                     mem_copy(Ak.data(), A.data(), A.size() * sizeof(f64));
                     mem_copy(Bk.data(), B.data(), B.size() * sizeof(f64));
-                    (void)keel::linalg::lstsq(MatrixTranspose::NoTrans, mg, ng, nr, Ak.data(), mg, Bk.data(), mg);
+                    (void)keel::linalg::blas::lstsq(MatrixTranspose::NoTrans, mg, ng, nr, Ak.data(), mg, Bk.data(), mg);
                 },
                 reps);
             f64 ot = 0.0, err = 0.0;
@@ -2874,7 +2875,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 [&]() {
                     mem_copy(Ak.data(), A.data(), A.size() * sizeof(c64));
                     mem_copy(Bk.data(), B.data(), B.size() * sizeof(c64));
-                    (void)keel::linalg::lstsq(MatrixTranspose::NoTrans, mz, nz, nr, Ak.data(), mz, Bk.data(), mz);
+                    (void)keel::linalg::blas::lstsq(MatrixTranspose::NoTrans, mz, nz, nr, Ak.data(), mz, Bk.data(), mz);
                 },
                 reps * 2u);
             f64 ot = 0.0, err = 0.0;
@@ -2916,7 +2917,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                     mem_copy(Ak.data(), A.data(), A.size() * sizeof(f64));
                     mem_copy(Bk.data(), B.data(), B.size() * sizeof(f64));
                     usize rnk = 0;
-                    (void)keel::linalg::lstsq_pivoted(ny, ny, nr, Ak.data(), ny, Bk.data(), ny, rcond, &rnk);
+                    (void)keel::linalg::blas::lstsq_pivoted(ny, ny, nr, Ak.data(), ny, Bk.data(), ny, rcond, &rnk);
                 },
                 reps * 2u);
             f64 ot = 0.0, err = 0.0;
@@ -2966,7 +2967,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt = measure_sec(
                     [&]() {
                         mem_copy(Ak.data(), A.data(), n * n * sizeof(f32));
-                        (void)keel::linalg::eig_sym(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
+                        (void)keel::linalg::blas::eig_sym(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
                     },
                     reps);
                 f64 ot = 0.0, err = 0.0;
@@ -3004,7 +3005,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt = measure_sec(
                     [&]() {
                         mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                        (void)keel::linalg::eig_sym(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
+                        (void)keel::linalg::blas::eig_sym(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
                     },
                     reps);
                 f64 ot = 0.0, err = 0.0;
@@ -3039,7 +3040,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt = measure_sec(
                     [&]() {
                         mem_copy(Ak.data(), A.data(), n * n * sizeof(c64));
-                        (void)keel::linalg::eig_herm(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
+                        (void)keel::linalg::blas::eig_herm(EigJob::Vec, MatrixUplo::Lower, n, Ak.data(), n, Dk.data());
                     },
                     reps);
                 f64 ot = 0.0, err = 0.0;
@@ -3078,7 +3079,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                     [&]() {
                         mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
                         mem_copy(Bk.data(), B.data(), n * n * sizeof(f64));
-                        (void)keel::linalg::eig_herm_generalized(GenEigType::Type1, EigJob::Vec, MatrixUplo::Lower, n,
+                        (void)keel::linalg::blas::eig_herm_generalized(GenEigType::Type1, EigJob::Vec, MatrixUplo::Lower, n,
                                                                  Ak.data(), n, Bk.data(), n, Dk.data());
                     },
                     reps);
@@ -3114,7 +3115,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt32 = measure_sec(
                     [&]() {
                         mem_copy(A32k.data(), A32.data(), n * n * sizeof(f32));
-                        (void)keel::linalg::svd(SvdJob::Thin, n, n, A32k.data(), n, S32k.data(), U32.data(), n,
+                        (void)keel::linalg::blas::svd(SvdJob::Thin, n, n, A32k.data(), n, S32k.data(), U32.data(), n,
                                                 Vt32.data(), n);
                     },
                     reps);
@@ -3145,7 +3146,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt64 = measure_sec(
                     [&]() {
                         mem_copy(Ak.data(), Ad.data(), n * n * sizeof(f64));
-                        (void)keel::linalg::svd(SvdJob::Thin, n, n, Ak.data(), n, Sk.data(), Uk.data(), n, Vk.data(),
+                        (void)keel::linalg::blas::svd(SvdJob::Thin, n, n, Ak.data(), n, Sk.data(), Uk.data(), n, Vk.data(),
                                                 n);
                     },
                     reps);
@@ -3174,7 +3175,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 ktz = measure_sec(
                     [&]() {
                         mem_copy(Zk.data(), Z.data(), n * n * sizeof(c64));
-                        (void)keel::linalg::svd(SvdJob::Thin, n, n, Zk.data(), n, Sk.data(), ZU.data(), n, ZVt.data(),
+                        (void)keel::linalg::blas::svd(SvdJob::Thin, n, n, Zk.data(), n, Sk.data(), ZU.data(), n, ZVt.data(),
                                                 n);
                     },
                     reps);
@@ -3207,7 +3208,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt = measure_sec(
                     [&]() {
                         mem_copy(Ak.data(), A.data(), n * n * sizeof(f64));
-                        keel::linalg::hess_factor(n, 0, n - 1, Ak.data(), n, tauk.data());
+                        keel::linalg::blas::hess_factor(n, 0, n - 1, Ak.data(), n, tauk.data());
                     },
                     reps);
                 f64 ot = 0.0, err = 0.0;
@@ -3244,7 +3245,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt_es = measure_sec(
                     [&]() {
                         mem_copy(Tk.data(), A.data(), n * n * sizeof(f64));
-                        (void)keel::linalg::schur_real(EigJob::Vec, n, Tk.data(), n, Uk.data(), n, evk.data());
+                        (void)keel::linalg::blas::schur_real(EigJob::Vec, n, Tk.data(), n, Uk.data(), n, evk.data());
                     },
                     reps);
                 f64 ot_es = 0.0;
@@ -3274,7 +3275,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 const f64 kt_zes = measure_sec(
                     [&]() {
                         mem_copy(ZTk.data(), ZA.data(), n * n * sizeof(c64));
-                        (void)keel::linalg::schur_complex(EigJob::Vec, n, ZTk.data(), n, ZUk.data(), n, evk.data());
+                        (void)keel::linalg::blas::schur_complex(EigJob::Vec, n, ZTk.data(), n, ZUk.data(), n, evk.data());
                     },
                     reps);
                 f64 ot_zes = 0.0;
@@ -3300,7 +3301,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 Array<c64> Vrk(n * n);
                 const f64 kt_ev = measure_sec(
                     [&]() {
-                        (void)keel::linalg::eig_general(A.data(), n, evk.data(), static_cast<c64*>(nullptr),
+                        (void)keel::linalg::blas::eig_general(A.data(), n, evk.data(), static_cast<c64*>(nullptr),
                                                         Vrk.data());
                     },
                     reps);
@@ -3326,7 +3327,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 // dgges & zgges
                 const f64 kt_qz = measure_sec(
                     [&]() {
-                        (void)keel::linalg::qz_real(A.data(), B.data(), n, Tk.data(), Uk.data(), Qk.data(), Zk.data());
+                        (void)keel::linalg::blas::qz_real(A.data(), B.data(), n, Tk.data(), Uk.data(), Qk.data(), Zk.data());
                     },
                     reps);
                 f64 ot_qz = 0.0;
@@ -3353,7 +3354,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                 Array<c64> ZAA(n * n), ZBB(n * n), ZQ(n * n), ZZ(n * n);
                 const f64 kt_zqz = measure_sec(
                     [&]() {
-                        (void)keel::linalg::qz_factor(ZA.data(), ZB.data(), n, ZAA.data(), ZBB.data(), ZQ.data(),
+                        (void)keel::linalg::blas::qz_factor(ZA.data(), ZB.data(), n, ZAA.data(), ZBB.data(), ZQ.data(),
                                                       ZZ.data());
                     },
                     reps);
@@ -3391,7 +3392,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                     }
                     fill_rand_f64(C.data(), n * n, 245 + si);
                     const f64 kt_sy = measure_sec(
-                        [&]() { (void)keel::linalg::sylvester(As.data(), n, Bs.data(), n, C.data(), Xk.data()); },
+                        [&]() { (void)keel::linalg::blas::sylvester(As.data(), n, Bs.data(), n, C.data(), Xk.data()); },
                         reps);
                     f64 ot_sy = 0.0;
                     if (ob.dtrsyl && ob.dgees) {
@@ -3423,7 +3424,7 @@ void run_lapack_bench(const OpenBlasApi& ob, bool quick) {
                     Array<f64> Ae(n * n), Xe(n * n);
                     fill_rand_f64(Ae.data(), n * n, 246 + si);
                     for (usize i = 0; i < n * n; ++i) Ae[i] *= 0.1;
-                    const f64 kt_ex = measure_sec([&]() { (void)keel::linalg::expm(Ae.data(), n, Xe.data()); }, reps);
+                    const f64 kt_ex = measure_sec([&]() { (void)keel::linalg::blas::expm(Ae.data(), n, Xe.data()); }, reps);
                     print_row("expm_f64", n, kt_ex * 1e3, 0.0, false, 0.0, 0.0, 0.0);
                 }
             }
@@ -3442,7 +3443,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
         fill_rand_f32(A.data(), n * n, 301);
         fill_rand_f32(B.data(), n * n, 302);
         const f64 kt = measure_sec([&]() {
-            keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0f, A.data(), n,
+            keel::linalg::blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0f, A.data(), n,
                                B.data(), n, 0.0f, Ck.data(), n);
         }, 2u);
         f64 ot = 0.0, err = 0.0;
@@ -3462,7 +3463,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
         fill_rand_f64(A.data(), n * n, 303);
         fill_rand_f64(B.data(), n * n, 304);
         const f64 kt = measure_sec([&]() {
-            keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0, A.data(), n,
+            keel::linalg::blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0, A.data(), n,
                                B.data(), n, 0.0, Ck.data(), n);
         }, 2u);
         f64 ot = 0.0, err = 0.0;
@@ -3483,7 +3484,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
         for (usize j = 0; j < n; ++j) T[j + j * n] += 8.0;
         const f64 kt_trsm = measure_sec([&]() {
             mem_copy(Xk.data(), B.data(), n * n * sizeof(f64));
-            keel::linalg::trsm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::NonUnit,
+            keel::linalg::blas::trsm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::NonUnit,
                                n, n, 1.0, T.data(), n, Xk.data(), n);
         }, 2u);
         f64 ot_trsm = 0.0, err_trsm = 0.0;
@@ -3499,7 +3500,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
                   ot_trsm * 1e3, (ot_trsm > 0.0) ? (dn * dn * dn) / ot_trsm * 1e-9 : 0.0, err_trsm);
 
         const f64 kt_syrk = measure_sec([&]() {
-            keel::linalg::syrk(MatrixUplo::Lower, MatrixTranspose::NoTrans, n, n, 1.0, A.data(), n, 0.0, Xk.data(), n);
+            keel::linalg::blas::syrk(MatrixUplo::Lower, MatrixTranspose::NoTrans, n, n, 1.0, A.data(), n, 0.0, Xk.data(), n);
         }, 2u);
         f64 ot_syrk = 0.0, err_syrk = 0.0;
         if (ob.cblas_dsyrk) {
@@ -3521,7 +3522,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
         fill_spd_f64(Spd.data(), n, 306);
         const f64 kt_po = measure_sec([&]() {
             mem_copy(Xk.data(), Spd.data(), n * n * sizeof(f64));
-            (void)keel::linalg::cholesky_factor(MatrixUplo::Lower, n, Xk.data(), n);
+            (void)keel::linalg::blas::cholesky_factor(MatrixUplo::Lower, n, Xk.data(), n);
         }, 2u);
         f64 ot_po = 0.0, err_po = 0.0;
         if (ob.dpotrf) {
@@ -3543,7 +3544,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
         Array<i32> piv_k(n);
         const f64 kt_ge = measure_sec([&]() {
             mem_copy(Xk.data(), T.data(), n * n * sizeof(f64));
-            (void)keel::linalg::lu_factor(Xk.data(), n, piv_k.data(), n, n);
+            (void)keel::linalg::blas::lu_factor(n, n, Xk.data(), n, piv_k.data());
         }, 2u);
         f64 ot_ge = 0.0, err_ge = 0.0;
         if (ob.dgetrf) {
@@ -3560,7 +3561,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
         Array<f64> tau(n), to(n);
         const f64 kt_qr = measure_sec([&]() {
             mem_copy(Xk.data(), A.data(), n * n * sizeof(f64));
-            (void)keel::linalg::qr_factor(n, n, Xk.data(), n, tau.data());
+            (void)keel::linalg::blas::qr_factor(n, n, Xk.data(), n, tau.data());
         }, 1u);
         f64 ot_qr = 0.0, err_qr = 0.0;
         if (ob.dgeqrf) {
@@ -3588,7 +3589,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
         fill_c32_mat(B.data(), n, 308);
         const c32 one(1.0f, 0.0f), zero(0.0f, 0.0f);
         const f64 kt = measure_sec([&]() {
-            keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one, A.data(), n,
+            keel::linalg::blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one, A.data(), n,
                                B.data(), n, zero, Ck.data(), n);
         }, 1u);
         f64 ot = 0.0, err = 0.0;
@@ -3609,7 +3610,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
         fill_cmat(B.data(), n, 310);
         const c64 one(1.0, 0.0), zero(0.0, 0.0);
         const f64 kt = measure_sec([&]() {
-            keel::linalg::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one, A.data(), n,
+            keel::linalg::blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one, A.data(), n,
                                B.data(), n, zero, Ck.data(), n);
         }, 1u);
         f64 ot = 0.0, err = 0.0;
@@ -3639,7 +3640,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
             }
         const f64 kt_ev = measure_sec([&]() {
             mem_copy(Ak.data(), A.data(), ne * ne * sizeof(f64));
-            (void)keel::linalg::eig_herm(EigJob::Vec, MatrixUplo::Lower, ne, Ak.data(), ne, wk.data());
+            (void)keel::linalg::blas::eig_herm(EigJob::Vec, MatrixUplo::Lower, ne, Ak.data(), ne, wk.data());
         }, 1u);
         f64 ot_ev = 0.0, err_ev = 0.0;
         if (ob.dsyevd) {
@@ -3662,7 +3663,7 @@ void run_mt_large_bench(const OpenBlasApi& ob) {
         fill_rand_f64(M.data(), ne * ne, 312);
         const f64 kt_sv = measure_sec([&]() {
             mem_copy(Ak.data(), M.data(), ne * ne * sizeof(f64));
-            (void)keel::linalg::svd(SvdJob::Thin, ne, ne, Ak.data(), ne, sk.data(), U.data(), ne, Vt.data(), ne);
+            (void)keel::linalg::blas::svd(SvdJob::Thin, ne, ne, Ak.data(), ne, sk.data(), U.data(), ne, Vt.data(), ne);
         }, 1u);
         f64 ot_sv = 0.0, err_sv = 0.0;
         if (ob.dgesdd) {

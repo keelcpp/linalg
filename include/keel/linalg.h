@@ -1,6 +1,11 @@
 #pragma once
 
+#include "keel/error.h"
+#include "keel/md_ref.h"
 #include "keel/ref.h"
+#include "keel/result.h"
+#include "keel/static_array.h"
+
 #include "keel/linalg/types.h"
 #include "keel/linalg/blas1.h"
 #include "keel/linalg/blas2.h"

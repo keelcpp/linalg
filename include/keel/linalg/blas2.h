@@ -1,14 +1,15 @@
 #pragma once
 
+#include "keel/error.h"
 #include "keel/linalg/types.h"
+#include "keel/md_ref.h"
+#include "keel/ref.h"
 
-namespace keel::linalg {
+namespace keel::linalg::blas {
 
 // ============================================================================
-// BLAS Level 2 (Matrix-Vector & Rank-1/2 Operations: f32, f64, c32, c64)
+// Low-Level BLAS Level 2 Kernels (Raw Pointers, Leading Dimensions & Strides)
 // ============================================================================
-
-// --- GEMV: y = alpha * op(A) * x + beta * y ---
 
 void gemv(usize m, usize n, f32 alpha, const f32* A, usize lda, const f32* x, isize incx, f32 beta, f32* y,
           isize incy) noexcept;
@@ -36,8 +37,6 @@ void gemv(MatrixLayout layout, MatrixTranspose trans, usize m, usize n, c32 alph
           const c32* x, isize incx, c32 beta, c32* y, isize incy) noexcept;
 void gemv(MatrixLayout layout, MatrixTranspose trans, usize m, usize n, c64 alpha, const c64* A, usize lda,
           const c64* x, isize incx, c64 beta, c64* y, isize incy) noexcept;
-
-// --- SYMV / HEMV: y = alpha * A * x + beta * y ---
 
 void symv(MatrixUplo uplo, usize n, f32 alpha, const f32* A, usize lda, const f32* x, isize incx, f32 beta, f32* y,
           isize incy) noexcept;
@@ -75,8 +74,6 @@ void hemv(MatrixLayout layout, MatrixUplo uplo, usize n, c32 alpha, const c32* A
 void hemv(MatrixLayout layout, MatrixUplo uplo, usize n, c64 alpha, const c64* A, usize lda, const c64* x, isize incx,
           c64 beta, c64* y, isize incy) noexcept;
 
-// --- TRMV / TRSV: x = op(A) * x  |  op(A) * x_out = x ---
-
 void trmv(MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize n, const f32* A, usize lda, f32* x,
           isize incx) noexcept;
 void trmv(MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize n, const f64* A, usize lda, f64* x,
@@ -112,8 +109,6 @@ void trsv(MatrixLayout layout, MatrixUplo uplo, MatrixTranspose trans, MatrixDia
           usize lda, c32* x, isize incx) noexcept;
 void trsv(MatrixLayout layout, MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize n, const c64* A,
           usize lda, c64* x, isize incx) noexcept;
-
-// --- GER / GERU / GERC: A += alpha * x * y^T (or y^H) ---
 
 void ger(usize m, usize n, f32 alpha, const f32* x, isize incx, const f32* y, isize incy, f32* A, usize lda) noexcept;
 void ger(usize m, usize n, f64 alpha, const f64* x, isize incx, const f64* y, isize incy, f64* A, usize lda) noexcept;
@@ -156,8 +151,6 @@ void gerc(MatrixLayout layout, usize m, usize n, c32 alpha, const c32* x, isize 
           usize lda) noexcept;
 void gerc(MatrixLayout layout, usize m, usize n, c64 alpha, const c64* x, isize incx, const c64* y, isize incy, c64* A,
           usize lda) noexcept;
-
-// --- SYR / HER / SYR2 / HER2 ---
 
 void syr(MatrixUplo uplo, usize n, f32 alpha, const f32* x, isize incx, f32* A, usize lda) noexcept;
 void syr(MatrixUplo uplo, usize n, f64 alpha, const f64* x, isize incx, f64* A, usize lda) noexcept;
@@ -214,8 +207,6 @@ void her2(MatrixLayout layout, MatrixUplo uplo, usize n, c32 alpha, const c32* x
           c32* A, usize lda) noexcept;
 void her2(MatrixLayout layout, MatrixUplo uplo, usize n, c64 alpha, const c64* x, isize incx, const c64* y, isize incy,
           c64* A, usize lda) noexcept;
-
-// --- Banded BLAS-2: GBMV / SBMV / HBMV / TBMV / TBSV ---
 
 void gbmv(MatrixTranspose trans, usize m, usize n, usize kl, usize ku, f32 alpha, const f32* A, usize lda, const f32* x,
           isize incx, f32 beta, f32* y, isize incy) noexcept;
@@ -306,8 +297,6 @@ void tbsv(MatrixLayout layout, MatrixUplo uplo, MatrixTranspose trans, MatrixDia
           usize lda, c32* x, isize incx) noexcept;
 void tbsv(MatrixLayout layout, MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize n, usize k, const c64* A,
           usize lda, c64* x, isize incx) noexcept;
-
-// --- Packed BLAS-2: SPMV / HPMV / TPMV / TPSV / SPR / HPR / SPR2 / HPR2 ---
 
 void spmv(MatrixUplo uplo, usize n, f32 alpha, const f32* Ap, const f32* x, isize incx, f32 beta, f32* y,
           isize incy) noexcept;
@@ -420,5 +409,159 @@ void hpr2(MatrixLayout layout, MatrixUplo uplo, usize n, c32 alpha, const c32* x
           c32* Ap) noexcept;
 void hpr2(MatrixLayout layout, MatrixUplo uplo, usize n, c64 alpha, const c64* x, isize incx, const c64* y, isize incy,
           c64* Ap) noexcept;
+
+} // namespace keel::linalg::blas
+
+namespace keel::linalg {
+
+// ============================================================================
+// Safe Application-Level BLAS Level 2 (MatRef / MutMatRef / ArrayRef)
+// ============================================================================
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error gemv(
+    MatRef<T> a,
+    ArrayRef<T> x,
+    T alpha,
+    T beta,
+    MutArrayRef<T> y,
+    MatrixTranspose trans = MatrixTranspose::NoTrans
+) noexcept {
+    if (a.empty()) return Error{ErrorCode::InvalidArgument};
+    const usize m = a.rows();
+    const usize n = a.cols();
+    const usize x_len = (trans == MatrixTranspose::NoTrans) ? n : m;
+    const usize y_len = (trans == MatrixTranspose::NoTrans) ? m : n;
+    if (x.size() != x_len || y.size() != y_len) return Error{ErrorCode::InvalidArgument};
+    blas::gemv(trans, m, n, alpha, a.data(), m, x.data(), 1, beta, y.data(), 1);
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error gemv(
+    MatRef<T> a,
+    ArrayRef<T> x,
+    MutArrayRef<T> y,
+    MatrixTranspose trans = MatrixTranspose::NoTrans
+) noexcept {
+    return gemv(a, x, T{1}, T{0}, y, trans);
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error symv(
+    MatRef<T> a,
+    ArrayRef<T> x,
+    T alpha,
+    T beta,
+    MutArrayRef<T> y,
+    MatrixUplo uplo = MatrixUplo::Lower
+) noexcept {
+    if (a.empty() || a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
+    const usize n = a.rows();
+    if (x.size() != n || y.size() != n) return Error{ErrorCode::InvalidArgument};
+    blas::symv(uplo, n, alpha, a.data(), n, x.data(), 1, beta, y.data(), 1);
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hemv(
+    MatRef<T> a,
+    ArrayRef<T> x,
+    T alpha,
+    T beta,
+    MutArrayRef<T> y,
+    MatrixUplo uplo = MatrixUplo::Lower
+) noexcept {
+    if (a.empty() || a.rows() != a.cols()) return Error{ErrorCode::InvalidArgument};
+    const usize n = a.rows();
+    if (x.size() != n || y.size() != n) return Error{ErrorCode::InvalidArgument};
+    blas::hemv(uplo, n, alpha, a.data(), n, x.data(), 1, beta, y.data(), 1);
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error trmv(
+    MatRef<T> a,
+    MutArrayRef<T> x,
+    MatrixUplo uplo = MatrixUplo::Upper,
+    MatrixTranspose trans = MatrixTranspose::NoTrans,
+    MatrixDiag diag = MatrixDiag::NonUnit
+) noexcept {
+    if (a.empty() || a.rows() != a.cols() || x.size() != a.rows()) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    blas::trmv(uplo, trans, diag, a.rows(), a.data(), a.rows(), x.data(), 1);
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error trsv(
+    MatRef<T> a,
+    MutArrayRef<T> x,
+    MatrixUplo uplo = MatrixUplo::Upper,
+    MatrixTranspose trans = MatrixTranspose::NoTrans,
+    MatrixDiag diag = MatrixDiag::NonUnit
+) noexcept {
+    if (a.empty() || a.rows() != a.cols() || x.size() != a.rows()) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    blas::trsv(uplo, trans, diag, a.rows(), a.data(), a.rows(), x.data(), 1);
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error ger(ArrayRef<T> x, ArrayRef<T> y, T alpha, MutMatRef<T> a) noexcept {
+    if (a.empty() || x.size() != a.rows() || y.size() != a.cols()) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    blas::ger(a.rows(), a.cols(), alpha, x.data(), 1, y.data(), 1, a.data(), a.rows());
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error geru(ArrayRef<T> x, ArrayRef<T> y, T alpha, MutMatRef<T> a) noexcept {
+    if (a.empty() || x.size() != a.rows() || y.size() != a.cols()) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    blas::geru(a.rows(), a.cols(), alpha, x.data(), 1, y.data(), 1, a.data(), a.rows());
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error gerc(ArrayRef<T> x, ArrayRef<T> y, T alpha, MutMatRef<T> a) noexcept {
+    if (a.empty() || x.size() != a.rows() || y.size() != a.cols()) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    blas::gerc(a.rows(), a.cols(), alpha, x.data(), 1, y.data(), 1, a.data(), a.rows());
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error syr(
+    ArrayRef<T> x,
+    T alpha,
+    MutMatRef<T> a,
+    MatrixUplo uplo = MatrixUplo::Lower
+) noexcept {
+    if (a.empty() || a.rows() != a.cols() || x.size() != a.rows()) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    blas::syr(uplo, a.rows(), alpha, x.data(), 1, a.data(), a.rows());
+    return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error her(
+    ArrayRef<T> x,
+    RealOf<T> alpha,
+    MutMatRef<T> a,
+    MatrixUplo uplo = MatrixUplo::Lower
+) noexcept {
+    if (a.empty() || a.rows() != a.cols() || x.size() != a.rows()) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    blas::her(uplo, a.rows(), alpha, x.data(), 1, a.data(), a.rows());
+    return Error::ok();
+}
 
 } // namespace keel::linalg

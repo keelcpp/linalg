@@ -1,7 +1,7 @@
 #include "keel/linalg.h"
 #include "blas1_scalar.h"
 
-namespace keel::linalg {
+namespace keel::linalg::blas {
 
 void swap(usize n, f32* x, f32* y) noexcept { blas1_scalar::swap_unit(n, x, y); }
 void swap(usize n, f64* x, f64* y) noexcept { blas1_scalar::swap_unit(n, x, y); }
@@ -76,4 +76,4 @@ void rot(usize n, c64* x, c64* y, f64 c, c64 s) noexcept { blas1_scalar::rot_uni
 void rotm(usize n, f32* x, f32* y, const f32* param) noexcept { blas1_scalar::rotm_unit(n, x, y, param); }
 void rotm(usize n, f64* x, f64* y, const f64* param) noexcept { blas1_scalar::rotm_unit(n, x, y, param); }
 
-} // namespace keel::linalg
+} // namespace keel::linalg::blas

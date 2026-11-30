@@ -19,7 +19,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        4b37783925fe7af7a64daaff90f268df267fbbf3
+        GIT_TAG        cb3ae76d5e77343d164c51ddd2240ed1b891df9c
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -35,6 +35,7 @@ if(KEEL_LINALG_WITH_HIGHWAY)
         include(FetchContent)
         if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_HIGHWAY)
             foreach(_hwy_cand
+                "${CMAKE_CURRENT_SOURCE_DIR}/../fft/build/_deps/highway-src"
                 "${CMAKE_CURRENT_SOURCE_DIR}/../../numkit/bundle/build/_deps/highway-src"
                 "${CMAKE_CURRENT_SOURCE_DIR}/../../numkit/ops/build/_deps/highway-src"
             )
@@ -144,6 +145,10 @@ else()
     endif()
 endif()
 
+if(KEEL_LINALG_BUILD_TESTS)
+    enable_testing()
+endif()
+
 if(COMMAND keel_enforce_guidelines)
     keel_enforce_guidelines(keel_linalg
         SCOPE ALL
@@ -186,8 +191,6 @@ install(FILES
 )
 
 if(KEEL_LINALG_BUILD_TESTS)
-    enable_testing()
-
     add_executable(test_linalg tests/test_linalg.cpp)
     target_link_libraries(test_linalg PRIVATE keel::linalg)
     if(MSVC)

@@ -1455,6 +1455,8 @@ bool bunch_kaufman_inv_impl(MatrixUplo uplo, bool herm_conj, usize n, T* A, usiz
 
 } // namespace
 
+namespace blas {
+
 #define KEEL_LINALG_DEFINE_CHOLESKY_LDL(T, R)                                                                          \
     usize cholesky_factor(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {                                        \
         return cholesky_factor_impl(uplo, n, A, lda);                                                                  \
@@ -1466,35 +1468,34 @@ bool bunch_kaufman_inv_impl(MatrixUplo uplo, bool herm_conj, usize n, T* A, usiz
     bool cholesky_inv(MatrixUplo uplo, usize n, T* L_or_U, usize lda) noexcept {                                       \
         return cholesky_inv_impl(uplo, n, L_or_U, lda);                                                                \
     }                                                                                                                  \
-    bool cholesky_rcond(MatrixUplo uplo, usize n, const T* L_or_U, usize lda, R anorm, R* rcond,                       \
-                        Allocator* alloc) noexcept {                                                                   \
+    bool cholesky_rcond(MatrixUplo uplo, usize n, const T* L_or_U, usize lda, R anorm, R* rcond, Allocator* alloc) {   \
         return cholesky_rcond_impl(uplo, n, L_or_U, lda, anorm, rcond, alloc);                                         \
     }                                                                                                                  \
     usize cholesky_pivoted(MatrixUplo uplo, usize n, T* A, usize lda, i32* piv, usize* rank_out, R tol,                \
-                           Allocator* alloc) noexcept {                                                                \
+                           Allocator* alloc) {                                                                         \
         return cholesky_pivoted_impl(uplo, n, A, lda, piv, tol, rank_out, alloc);                                      \
     }                                                                                                                  \
-    usize ldl_factor(const T* A, usize n, T* L, R* D, Allocator* alloc) noexcept {                                     \
+    usize ldl_factor(const T* A, usize n, T* L, R* D, Allocator* alloc) {                                              \
         return ldl_factor_impl(A, n, L, D, alloc);                                                                     \
     }                                                                                                                  \
-    usize ldl_bunch_kaufman(MatrixUplo uplo, usize n, T* A, usize lda, i32* ipiv, Allocator* alloc) noexcept {         \
+    usize ldl_bunch_kaufman(MatrixUplo uplo, usize n, T* A, usize lda, i32* ipiv, Allocator* alloc) {                  \
         return bunch_kaufman_factor_impl(uplo, kIsComplex<T>, n, A, lda, ipiv, alloc);                                 \
     }                                                                                                                  \
     bool ldl_bunch_kaufman_solve(MatrixUplo uplo, usize n, usize nrhs, const T* A, usize lda, const i32* ipiv, T* B,   \
                                  usize ldb) noexcept {                                                                 \
         return bunch_kaufman_solve_impl(uplo, kIsComplex<T>, n, nrhs, A, lda, ipiv, B, ldb);                           \
     }                                                                                                                  \
-    bool ldl_bunch_kaufman_inv(MatrixUplo uplo, usize n, T* A, usize lda, const i32* ipiv, Allocator* alloc) noexcept { \
+    bool ldl_bunch_kaufman_inv(MatrixUplo uplo, usize n, T* A, usize lda, const i32* ipiv, Allocator* alloc) {          \
         return bunch_kaufman_inv_impl(uplo, kIsComplex<T>, n, A, lda, ipiv, alloc);                                    \
     }                                                                                                                  \
-    usize sym_bunch_kaufman(MatrixUplo uplo, usize n, T* A, usize lda, i32* ipiv, Allocator* alloc) noexcept {         \
+    usize sym_bunch_kaufman(MatrixUplo uplo, usize n, T* A, usize lda, i32* ipiv, Allocator* alloc) {                  \
         return bunch_kaufman_factor_impl(uplo, false, n, A, lda, ipiv, alloc);                                         \
     }                                                                                                                  \
     bool sym_bunch_kaufman_solve(MatrixUplo uplo, usize n, usize nrhs, const T* A, usize lda, const i32* ipiv, T* B,   \
                                  usize ldb) noexcept {                                                                 \
         return bunch_kaufman_solve_impl(uplo, false, n, nrhs, A, lda, ipiv, B, ldb);                                   \
     }                                                                                                                  \
-    bool sym_bunch_kaufman_inv(MatrixUplo uplo, usize n, T* A, usize lda, const i32* ipiv, Allocator* alloc) noexcept { \
+    bool sym_bunch_kaufman_inv(MatrixUplo uplo, usize n, T* A, usize lda, const i32* ipiv, Allocator* alloc) {          \
         return bunch_kaufman_inv_impl(uplo, false, n, A, lda, ipiv, alloc);                                            \
     }
 
@@ -1504,5 +1505,7 @@ KEEL_LINALG_DEFINE_CHOLESKY_LDL(c32, f32)
 KEEL_LINALG_DEFINE_CHOLESKY_LDL(c64, f64)
 
 #undef KEEL_LINALG_DEFINE_CHOLESKY_LDL
+
+} // namespace blas
 
 } // namespace keel::linalg

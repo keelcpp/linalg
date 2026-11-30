@@ -93,6 +93,8 @@ void gemm_portable(MatrixTranspose transa, MatrixTranspose transb,
     keel::linalg::linalg_detail::g_last_gemm_threads_used.store(active_threads.load());
 }
 
+namespace blas {
+
 void gemm(MatrixTranspose transa, MatrixTranspose transb, keel::usize m, keel::usize n, keel::usize k,
           f32 alpha, const f32 *A, keel::usize lda,
           const f32 *B, keel::usize ldb,
@@ -275,6 +277,8 @@ bool lu_panel(keel::c64 *A, keel::usize lda, keel::i32 *piv, keel::usize m, keel
 {
     return lu_panel_cplx_portable(A, lda, piv, m, n, offset_row);
 }
+
+} // namespace blas
 
 namespace linalg_detail {
 

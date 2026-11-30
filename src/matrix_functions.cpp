@@ -885,17 +885,19 @@ bool expmv_impl(RealOf<T> t, const T* A, usize n, const T* v, T* out, Allocator*
 
 } // namespace
 
+namespace blas {
+
 #define KEEL_LINALG_DEFINE_MATFUN_REAL(R, C)                                                                           \
-    bool expm(const R* A, usize n, R* X, Allocator* alloc) noexcept { return expm_impl(A, n, X, alloc); }              \
-    bool sqrtm(const R* A, usize n, R* X, Allocator* alloc) noexcept { return sqrtm_real_impl(A, n, X, alloc); }       \
-    bool logm(const R* A, usize n, R* X, Allocator* alloc) noexcept { return logm_real_impl(A, n, X, alloc); }         \
-    bool funm(const R* A, usize n, FunctionRef<C(C)> f, R* X, Allocator* alloc) noexcept {                             \
+    bool expm(const R* A, usize n, R* X, Allocator* alloc) { return expm_impl(A, n, X, alloc); }                       \
+    bool sqrtm(const R* A, usize n, R* X, Allocator* alloc) { return sqrtm_real_impl(A, n, X, alloc); }                \
+    bool logm(const R* A, usize n, R* X, Allocator* alloc) { return logm_real_impl(A, n, X, alloc); }                  \
+    bool funm(const R* A, usize n, FunctionRef<C(C)> f, R* X, Allocator* alloc) {                                      \
         return funm_real_impl(A, n, f, X, alloc);                                                                      \
     }                                                                                                                  \
-    bool sylvester(const R* A, usize m, const R* B, usize n, const R* C_mat, R* X, Allocator* alloc) noexcept {        \
+    bool sylvester(const R* A, usize m, const R* B, usize n, const R* C_mat, R* X, Allocator* alloc) {                 \
         return sylvester_real_impl(A, m, B, n, C_mat, X, alloc);                                                       \
     }                                                                                                                  \
-    bool expmv(R t, const R* A, usize n, const R* v, R* out, Allocator* alloc) noexcept {                              \
+    bool expmv(R t, const R* A, usize n, const R* v, R* out, Allocator* alloc) {                                       \
         return expmv_impl(t, A, n, v, out, alloc);                                                                     \
     }
 
@@ -905,16 +907,16 @@ KEEL_LINALG_DEFINE_MATFUN_REAL(f64, c64)
 #undef KEEL_LINALG_DEFINE_MATFUN_REAL
 
 #define KEEL_LINALG_DEFINE_MATFUN_COMPLEX(C, R)                                                                        \
-    bool expm(const C* A, usize n, C* X, Allocator* alloc) noexcept { return expm_impl(A, n, X, alloc); }              \
-    bool sqrtm(const C* A, usize n, C* X, Allocator* alloc) noexcept { return sqrtm_complex_impl(A, n, X, alloc); }    \
-    bool logm(const C* A, usize n, C* X, Allocator* alloc) noexcept { return logm_complex_impl(A, n, X, alloc); }      \
-    bool funm(const C* A, usize n, FunctionRef<C(C)> f, C* X, Allocator* alloc) noexcept {                             \
+    bool expm(const C* A, usize n, C* X, Allocator* alloc) { return expm_impl(A, n, X, alloc); }                       \
+    bool sqrtm(const C* A, usize n, C* X, Allocator* alloc) { return sqrtm_complex_impl(A, n, X, alloc); }             \
+    bool logm(const C* A, usize n, C* X, Allocator* alloc) { return logm_complex_impl(A, n, X, alloc); }               \
+    bool funm(const C* A, usize n, FunctionRef<C(C)> f, C* X, Allocator* alloc) {                                      \
         return funm_complex_impl(A, n, f, X, alloc);                                                                   \
     }                                                                                                                  \
-    bool sylvester(const C* A, usize m, const C* B, usize n, const C* C_mat, C* X, Allocator* alloc) noexcept {        \
+    bool sylvester(const C* A, usize m, const C* B, usize n, const C* C_mat, C* X, Allocator* alloc) {                 \
         return sylvester_complex_impl(A, m, B, n, C_mat, X, alloc);                                                    \
     }                                                                                                                  \
-    bool expmv(R t, const C* A, usize n, const C* v, C* out, Allocator* alloc) noexcept {                              \
+    bool expmv(R t, const C* A, usize n, const C* v, C* out, Allocator* alloc) {                                       \
         return expmv_impl(t, A, n, v, out, alloc);                                                                     \
     }
 
@@ -922,5 +924,7 @@ KEEL_LINALG_DEFINE_MATFUN_COMPLEX(c32, f32)
 KEEL_LINALG_DEFINE_MATFUN_COMPLEX(c64, f64)
 
 #undef KEEL_LINALG_DEFINE_MATFUN_COMPLEX
+
+} // namespace blas
 
 } // namespace keel::linalg
