@@ -402,7 +402,7 @@ void GemmRealKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize 
 
     const keel::usize work_units = linalg_detail::gemm_work_units<R>(m, n, k);
 
-    if (work_units < 1800000 && transa == MatrixTranspose::NoTrans && transb == MatrixTranspose::NoTrans &&
+    if (work_units <= 2200000 && transa == MatrixTranspose::NoTrans && transb == MatrixTranspose::NoTrans &&
         m <= GemmBlocking<R>::kUnpackedMaxM && n <= GemmBlocking<R>::kUnpackedMaxN &&
         k <= GemmBlocking<R>::kUnpackedMaxK) {
         GemmRealUnpackedSmall(m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
@@ -435,10 +435,12 @@ void GemmRealKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize 
     const keel::usize n_tiles = (n + nr - 1) / nr;
     const keel::u32 max_tile_threads =
         as<keel::u32>(keel::min(m_tiles * n_panel_tiles, as<keel::usize>(linalg_detail::kMaxTeamThreads)));
-    const keel::usize min_mt_work = (m >= 96 && n >= 96) ? 1600000 : 1800000;
+    const keel::usize min_mt_work = (m >= 96 && n >= 96) ? 1600000 : 2400000;
     const keel::usize work_per_thread = (m >= 96 && n >= 96) ? 550000 : 600000;
     const keel::u32 req_threads =
-        (work_units >= min_mt_work) ? linalg_detail::effective_threads(work_units, work_per_thread, max_tile_threads) : 1u;
+        ((m > 64 || n > 64) && work_units >= min_mt_work)
+            ? linalg_detail::effective_threads(work_units, work_per_thread, max_tile_threads)
+            : 1u;
 
     keel::u32 tm = 1u;
     keel::u32 tn = 1u;
@@ -931,7 +933,7 @@ void GemmComplexKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usi
 
     const keel::usize work_units = linalg_detail::gemm_work_units<C>(m, n, k);
 
-    if (work_units < 1800000 && transa == MatrixTranspose::NoTrans && transb == MatrixTranspose::NoTrans &&
+    if (work_units <= 2200000 && transa == MatrixTranspose::NoTrans && transb == MatrixTranspose::NoTrans &&
         m <= GemmBlocking<C>::kUnpackedMaxM && n <= GemmBlocking<C>::kUnpackedMaxN &&
         k <= GemmBlocking<C>::kUnpackedMaxK) {
         GemmComplexUnpackedSmall(m, n, k, alpha, A, lda, B, ldb, beta, C_mat, ldc);
@@ -990,10 +992,12 @@ void GemmComplexKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usi
     const keel::usize n_tiles = (n + nr - 1) / nr;
     const keel::u32 max_tile_threads =
         as<keel::u32>(keel::min(m_tiles * n_panel_tiles, as<keel::usize>(linalg_detail::kMaxTeamThreads)));
-    const keel::usize min_mt_work = (m >= 96 && n >= 96) ? 1600000 : 1800000;
+    const keel::usize min_mt_work = (m >= 96 && n >= 96) ? 1600000 : 2400000;
     const keel::usize work_per_thread = (m >= 96 && n >= 96) ? 550000 : 600000;
     const keel::u32 req_threads =
-        (work_units >= min_mt_work) ? linalg_detail::effective_threads(work_units, work_per_thread, max_tile_threads) : 1u;
+        ((m > 64 || n > 64) && work_units >= min_mt_work)
+            ? linalg_detail::effective_threads(work_units, work_per_thread, max_tile_threads)
+            : 1u;
 
     keel::u32 tm = 1u;
     keel::u32 tn = 1u;

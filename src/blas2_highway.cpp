@@ -3014,7 +3014,7 @@ void gemv_mt(bool ta, bool ca, usize m, usize n, T alpha, const T* A, usize lda,
             (reinterpret_cast<usize>(y + m) <= reinterpret_cast<usize>(A)) ||
             (reinterpret_cast<usize>(A + (n - 1) * lda + m) <= reinterpret_cast<usize>(y));
         if (no_alias) {
-            const u32 col_max_t = keel::min(as<u32>(n / 32), u32{16});
+            const u32 col_max_t = keel::min(as<u32>(n / 32), (bytes <= 16 * 1024 * 1024) ? u32{8} : u32{16});
             const u32 nt_col = linalg_detail::effective_threads(bytes, 196608, col_max_t);
             if (nt_col > 1u) {
                 ArenaTemp scratch = keel::get_scratch(nullptr);
@@ -3092,9 +3092,9 @@ void symv_hemv_mt(MatrixUplo uplo, bool ih, bool cs, usize n, T alpha, const T* 
                   T beta, T* y, isize incy) noexcept {
     const usize bytes = linalg_detail::saturating_mul(n, linalg_detail::saturating_mul(n, sizeof(T)));
     const u32 raw_max_t = (n >= 64) ? as<u32>(n / 32) : 1u;
-    const u32 max_t = keel::min(raw_max_t, u32{16});
-    const u32 nt = (alpha != T(0) && n >= 512 && incy > 0 && bytes >= 1024 * 1024)
-                       ? linalg_detail::effective_threads(bytes / 2, 196608, max_t)
+    const u32 max_t = keel::min(raw_max_t, (bytes <= 8 * 1024 * 1024) ? u32{8} : u32{16});
+    const u32 nt = (alpha != T(0) && n >= 512 && incy > 0 && bytes >= 2 * 1024 * 1024)
+                       ? linalg_detail::effective_threads(bytes / 2, 393216, max_t)
                        : 1u;
     if (nt <= 1u) {
         hwy_symv_hemv(uplo, ih, cs, n, alpha, A, lda, x, incx, beta, y, incy);
@@ -3191,8 +3191,8 @@ void ger_mt(bool cx, bool cy, usize m, usize n, T alpha, const T* x, isize incx,
     const usize bytes = linalg_detail::saturating_mul(m, linalg_detail::saturating_mul(n, sizeof(T)));
     const u32 raw_max_t = (n >= 16) ? as<u32>(n / 8) : 1u;
     const u32 max_t = keel::min(raw_max_t, u32{16});
-    const u32 nt = (alpha != T(0) && m >= 128 && n >= 128 && bytes >= 512 * 1024)
-                       ? linalg_detail::effective_threads(bytes, 196608, max_t)
+    const u32 nt = (alpha != T(0) && m >= 256 && n >= 256 && bytes >= 2 * 1024 * 1024)
+                       ? linalg_detail::effective_threads(bytes, 393216, max_t)
                        : 1u;
     if (nt <= 1u) {
         hwy_ger(cx, cy, m, n, alpha, x, incx, y, incy, A, lda);
@@ -3219,8 +3219,8 @@ void syr_her_mt(MatrixUplo uplo, bool ih, bool cx, usize n, T alpha, const T* x,
     const usize bytes = linalg_detail::saturating_mul(n, linalg_detail::saturating_mul(n, sizeof(T))) / 2;
     const u32 raw_max_t = (n >= 32) ? as<u32>(n / 16) : 1u;
     const u32 max_t = keel::min(raw_max_t, u32{16});
-    const u32 nt = (alpha != T(0) && n >= 256 && bytes >= 256 * 1024)
-                       ? linalg_detail::effective_threads(bytes, 196608, max_t)
+    const u32 nt = (alpha != T(0) && n >= 512 && bytes >= 1024 * 1024)
+                       ? linalg_detail::effective_threads(bytes, 393216, max_t)
                        : 1u;
     if (nt <= 1u) {
         hwy_syr_her(uplo, ih, cx, n, alpha, x, incx, A, lda);
@@ -3252,8 +3252,8 @@ void syr2_her2_mt(MatrixUplo uplo, bool ih, bool cxy, usize n, T alpha, const T*
     const usize bytes = linalg_detail::saturating_mul(n, linalg_detail::saturating_mul(n, sizeof(T))) / 2;
     const u32 raw_max_t = (n >= 32) ? as<u32>(n / 16) : 1u;
     const u32 max_t = keel::min(raw_max_t, u32{16});
-    const u32 nt = (alpha != T(0) && n >= 256 && bytes >= 256 * 1024)
-                       ? linalg_detail::effective_threads(bytes, 196608, max_t)
+    const u32 nt = (alpha != T(0) && n >= 512 && bytes >= 1024 * 1024)
+                       ? linalg_detail::effective_threads(bytes, 393216, max_t)
                        : 1u;
     if (nt <= 1u) {
         hwy_syr2_her2(uplo, ih, cxy, n, alpha, x, incx, y, incy, A, lda);

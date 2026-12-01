@@ -9,8 +9,8 @@ struct GemmBlocking<keel::f64> {
     static constexpr keel::usize kMc = 144;
     static constexpr keel::usize kKc = 256;
     static constexpr keel::usize kNc = 1008;
-    static constexpr keel::usize kUnpackedMaxM = 48;
-    static constexpr keel::usize kUnpackedMaxN = 48;
+    static constexpr keel::usize kUnpackedMaxM = 64;
+    static constexpr keel::usize kUnpackedMaxN = 64;
     static constexpr keel::usize kUnpackedMaxK = 64;
 };
 
@@ -29,9 +29,9 @@ struct GemmBlocking<keel::c64> {
     static constexpr keel::usize kMc = 96;
     static constexpr keel::usize kKc = 256;
     static constexpr keel::usize kNc = 1008;
-    static constexpr keel::usize kUnpackedMaxM = 48;
-    static constexpr keel::usize kUnpackedMaxN = 48;
-    static constexpr keel::usize kUnpackedMaxK = 48;
+    static constexpr keel::usize kUnpackedMaxM = 64;
+    static constexpr keel::usize kUnpackedMaxN = 64;
+    static constexpr keel::usize kUnpackedMaxK = 64;
 };
 
 template <>
@@ -39,8 +39,8 @@ struct GemmBlocking<keel::c32> {
     static constexpr keel::usize kMc = 192;
     static constexpr keel::usize kKc = 256;
     static constexpr keel::usize kNc = 2016;
-    static constexpr keel::usize kUnpackedMaxM = 48;
-    static constexpr keel::usize kUnpackedMaxN = 48;
+    static constexpr keel::usize kUnpackedMaxM = 64;
+    static constexpr keel::usize kUnpackedMaxN = 64;
     static constexpr keel::usize kUnpackedMaxK = 64;
 };
 
@@ -386,6 +386,13 @@ HWY_INLINE void MicrokernelReal(keel::usize kc, keel::usize cur_mr, keel::usize 
     }
 }
 
+template <keel::usize kMrVec, keel::usize kNr, RealScalar R>
+HWY_NOINLINE void MicrokernelRealIsolated(keel::usize kc, keel::usize cur_mr, keel::usize cur_nr, R alpha,
+                                          const R* a_p, const R* b_p, R eff_beta, R* c_ptr,
+                                          keel::usize ldc) noexcept {
+    MicrokernelReal<kMrVec, kNr, R>(kc, cur_mr, cur_nr, alpha, a_p, b_p, eff_beta, c_ptr, ldc);
+}
+
 template <ComplexScalar C>
 void PackBComplexStrided(keel::usize kc, keel::usize nc, keel::usize nr, keel::usize kc_stride,
                          MatrixTranspose transb, const C* B, keel::usize ldb, RealOf<C>* B_pack_r) noexcept {
@@ -621,13 +628,13 @@ HWY_INLINE void MicrokernelComplexInterleaved(keel::usize kc, keel::usize cur_mr
             a_vec[v] = hn::Load(d, a_step + v * N);
         }
         for (keel::usize j = 0; j < kNr; ++j) {
-            const auto br = hn::Set(d, b_step[2 * j + 0]);
+            auto b_val = hn::Set(d, b_step[2 * j + 0]);
             for (keel::usize v = 0; v < kMrRealVec; ++v) {
-                u_acc[j * kMrRealVec + v] = hn::MulAdd(a_vec[v], br, u_acc[j * kMrRealVec + v]);
+                u_acc[j * kMrRealVec + v] = hn::MulAdd(a_vec[v], b_val, u_acc[j * kMrRealVec + v]);
             }
-            const auto bi = hn::Set(d, b_step[2 * j + 1]);
+            b_val = hn::Set(d, b_step[2 * j + 1]);
             for (keel::usize v = 0; v < kMrRealVec; ++v) {
-                v_acc[j * kMrRealVec + v] = hn::MulAdd(a_vec[v], bi, v_acc[j * kMrRealVec + v]);
+                v_acc[j * kMrRealVec + v] = hn::MulAdd(a_vec[v], b_val, v_acc[j * kMrRealVec + v]);
             }
         }
     };

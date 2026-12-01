@@ -53,9 +53,20 @@ void tri_inv_unblocked(MatrixUplo uplo, MatrixDiag diag, usize n, T* A, usize ld
                 A[j + j * lda] = one_val<T>() / A[j + j * lda];
                 ajj = -A[j + j * lda];
             }
-            if (j > 0) {
-                trmv(MatrixUplo::Upper, MatrixTranspose::NoTrans, diag, j, A, lda, A + j * lda, 1);
-                scal(j, ajj, A + j * lda);
+            T* col_j = A + j * lda;
+            for (usize k = 0; k < j; ++k) {
+                const T ck = col_j[k];
+                if (is_zero_val(ck)) continue;
+                const T* col_k = A + k * lda;
+                for (usize i = 0; i < k; ++i) {
+                    col_j[i] += ck * col_k[i];
+                }
+                if (!is_unit) {
+                    col_j[k] *= col_k[k];
+                }
+            }
+            for (usize i = 0; i < j; ++i) {
+                col_j[i] *= ajj;
             }
         }
     } else {
@@ -65,11 +76,20 @@ void tri_inv_unblocked(MatrixUplo uplo, MatrixDiag diag, usize n, T* A, usize ld
                 A[j + j * lda] = one_val<T>() / A[j + j * lda];
                 ajj = -A[j + j * lda];
             }
-            const usize rem = n - j - 1;
-            if (rem > 0) {
-                trmv(MatrixUplo::Lower, MatrixTranspose::NoTrans, diag, rem, A + j + 1 + (j + 1) * lda, lda,
-                     A + j + 1 + j * lda, 1);
-                scal(rem, ajj, A + j + 1 + j * lda);
+            T* col_j = A + j * lda;
+            for (usize k = n; --k > j;) {
+                const T ck = col_j[k];
+                if (is_zero_val(ck)) continue;
+                const T* col_k = A + k * lda;
+                for (usize i = k + 1; i < n; ++i) {
+                    col_j[i] += ck * col_k[i];
+                }
+                if (!is_unit) {
+                    col_j[k] *= col_k[k];
+                }
+            }
+            for (usize i = j + 1; i < n; ++i) {
+                col_j[i] *= ajj;
             }
         }
     }
@@ -96,7 +116,7 @@ void tri_inv_merge_pair(MatrixUplo uplo, MatrixDiag diag, usize n1, usize n2, T*
 template <typename T>
 void tri_inv_recursive(MatrixUplo uplo, MatrixDiag diag, usize n, T* A, usize lda) noexcept {
     if (n == 0) return;
-    if (n <= 24) {
+    if (n <= 32) {
         tri_inv_unblocked(uplo, diag, n, A, lda);
         return;
     }

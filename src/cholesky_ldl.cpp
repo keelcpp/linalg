@@ -274,29 +274,32 @@ void lauum_recursive(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
         A[0] = T(a00 * a00);
         return;
     }
-    if (n <= 24) {
+    if (n <= 32) {
         if (uplo == MatrixUplo::Upper) {
             for (usize i = 0; i < n; ++i) {
                 const R aii = real_part(A[i + i * lda]);
+                T* col_i = A + i * lda;
                 if (i + 1 < n) {
-                    const usize rem = n - i - 1;
-                    // Row i from i..n-1 dotted with self (real sum of squares):
                     R rsum = aii * aii;
                     for (usize j = i + 1; j < n; ++j) rsum += abs_sq(A[i + j * lda]);
-                    A[i + i * lda] = T(rsum);
+                    col_i[i] = T(rsum);
                     if (i > 0) {
                         for (usize row = 0; row < i; ++row) {
-                            T s = A[row + i * lda] * T(aii);
-                            for (usize j = i + 1; j < n; ++j) {
-                                s += A[row + j * lda] * conj_val(A[i + j * lda]);
+                            col_i[row] *= T(aii);
+                        }
+                        for (usize j = i + 1; j < n; ++j) {
+                            const T* col_j = A + j * lda;
+                            const T mult = conj_val(col_j[i]);
+                            for (usize row = 0; row < i; ++row) {
+                                col_i[row] += col_j[row] * mult;
                             }
-                            A[row + i * lda] = s;
                         }
                     }
-                    (void)rem;
                 } else {
-                    scal(i, T(aii), A + i * lda);
-                    A[i + i * lda] = T(aii * aii);
+                    for (usize row = 0; row < i; ++row) {
+                        col_i[row] *= T(aii);
+                    }
+                    col_i[i] = T(aii * aii);
                 }
             }
         } else {

@@ -260,14 +260,14 @@ bool lu_inv_impl(usize n, T* A, usize lda, const i32* piv, Allocator* alloc) noe
     // 1. Form U^{-1} in place in the upper triangle of A.
     if (!tri_inv(MatrixUplo::Upper, MatrixDiag::NonUnit, n, A, lda)) return false;
 
-    // 2. Solve A_inv * L = U^{-1} in right-to-left column blocks of width nb = 64.
-    constexpr usize kNb = 64;
+    // 2. Solve A_inv * L = U^{-1} in right-to-left column blocks of width nb = 64..128.
+    const usize nb = (n >= 512) ? usize{128} : usize{64};
     ArenaTemp scratch = get_scratch(alloc);
-    Array<T> work(n * kNb, zero_val<T>(), scratch.allocator());
+    Array<T> work(n * nb, zero_val<T>(), scratch.allocator());
 
-    usize j = (n > kNb) ? ((n - 1) / kNb) * kNb : 0;
+    usize j = (n > nb) ? ((n - 1) / nb) * nb : 0;
     for (;;) {
-        const usize jb = linalg_detail::linalg_min(kNb, n - j);
+        const usize jb = linalg_detail::linalg_min(nb, n - j);
         // Copy strictly lower part of block columns j..j+jb-1 to work and zero it in A.
         for (usize jj = j; jj < j + jb; ++jj) {
             for (usize i = jj + 1; i < n; ++i) {
@@ -283,7 +283,7 @@ bool lu_inv_impl(usize n, T* A, usize lda, const i32* piv, Allocator* alloc) noe
              work.data() + j, n, A + j * lda, lda);
 
         if (j == 0) break;
-        j = (j >= kNb) ? (j - kNb) : 0;
+        j = (j >= nb) ? (j - nb) : 0;
     }
 
     // 3. Apply inverse column permutations: for j = n-2 .. 0 swap columns j and piv[j].

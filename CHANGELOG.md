@@ -2,6 +2,18 @@
 
 All notable changes to `keelcpp/linalg` are documented in this file.
 
+## [1.3.1] - 2026-12-01
+
+### Performance
+- **Eliminated AVX2/SIMD register spills & L1/L2 cache thrashing in `trmm` and `trsm` (`src/blas3_microkernels_inl.h`, `src/trsm_syrk_highway.cpp`)**:
+  - Isolated register allocation (`MicrokernelRealIsolated`) in `TrmmRealKernel` and `TrsmRealKernel` and pre-packed `Left`-side diagonal blocks in `trmm` with `jr`-outer / `ir`-inner L1-resident panel reuse (`2.6x–2.9x` faster `dtrmm` across `1T` and `12T`).
+  - Tuned `f32` `trsm` panel blocking (`kc = 256` for `m > 512`) and `nr`-aligned multi-threaded column partitioning (`strsm(1024)` `12T` improved to `103%` of OpenBLAS).
+- **Accelerated `syr2k` / `her2k` and matrix inversions (`src/trsm_syrk_highway.cpp`, `src/band_tridiag.cpp`, `src/cholesky_ldl.cpp`, `src/lu.cpp`)**:
+  - Added mirror-paired L2-blocked multi-threaded scheduling and `gemmt`-backed rank-2k execution (`dsyr2k(512)` `2.7x` faster, `dsyr2k(1024)` `262%` of OpenBLAS).
+  - Replaced unblocked `tri_inv` / `lauum` leaf strided loops with contiguous stride-1 updates and widened blocked `lu_inv` panels to `nb = 128` (`dtrtri`, `dpotri`, and `dgetri` improved by `1.4x–2.5x` to `114%–138%` of OpenBLAS).
+- **Refined small-matrix unpacked paths & multi-threading floors (`src/blas3_microkernels_inl.h`, `src/blas3_highway.cpp`, `src/blas2_highway.cpp`)**:
+  - Extended zero-allocation unpacked `gemm` fast paths up to `64x64` (`f64`, `c32`, `c64`) and `128x128` (`f32`), and enforced strict `N > 64` / bandwidth floors across BLAS-2/3 multi-threaded dispatch.
+
 ## [1.3.0] - 2026-12-01
 
 ### Added
