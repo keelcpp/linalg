@@ -1,5 +1,6 @@
 #pragma once
 
+#include "keel/arena.h"
 #include "keel/complex.h"
 #include "keel/core.h"
 #include "keel/md_ref.h"
@@ -205,6 +206,33 @@ constexpr void unpack_vec(const T* src, MutStridedVecRef<T> dst) noexcept {
     for (usize i = 0; i < n; ++i) {
         dst[i] = src[i];
     }
+}
+
+template <typename T>
+[[nodiscard]] inline bool try_scratch_slice(const ArenaTemp& scratch, usize count, MutArrayRef<T>& out) noexcept {
+    if (count == 0) {
+        out = MutArrayRef<T>{};
+        return true;
+    }
+    T* ptr = scratch.arena().try_alloc_array<T>(count);
+    if (ptr == nullptr) return false;
+    out = MutArrayRef<T>(ptr, count);
+    return true;
+}
+
+template <typename T>
+[[nodiscard]] inline bool try_scratch_mat(
+    const ArenaTemp& scratch,
+    usize rows,
+    usize cols,
+    MutArrayRef<T>& out
+) noexcept {
+    if (rows == 0 || cols == 0) {
+        out = MutArrayRef<T>{};
+        return true;
+    }
+    if (rows > Limits<usize>::kMax / cols) return false;
+    return try_scratch_slice<T>(scratch, rows * cols, out);
 }
 
 /// Validates whether a 2D strided view has unit row stride (`stride(0) == 1` when `rows > 1`)

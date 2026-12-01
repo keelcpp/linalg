@@ -1,10 +1,36 @@
 #pragma once
 
+#include "keel/arena.h"
 #include "keel/core.h"
 #include "keel/complex.h"
 #include "keel/linalg/types.h"
 #include "keel/math.h"
 #include "linalg_internal.h"
+
+namespace keel::linalg {
+
+template <typename R>
+struct DualPackBuffer {
+    static constexpr usize kMaxStackElems = 16384 / sizeof(R);
+    alignas(64) R stack_buf[kMaxStackElems];
+    ArenaTemp scratch{};
+    R* a_pack = nullptr;
+    R* b_pack = nullptr;
+
+    void init(usize a_elems, usize b_elems) noexcept {
+        const usize total = a_elems + b_elems;
+        if (total <= kMaxStackElems) {
+            a_pack = stack_buf;
+            b_pack = stack_buf + a_elems;
+        } else {
+            scratch = get_scratch(nullptr);
+            a_pack = scratch.alloc_slice<R>(a_elems, 64).data();
+            b_pack = scratch.alloc_slice<R>(b_elems, 64).data();
+        }
+    }
+};
+
+} // namespace keel::linalg
 
 namespace keel::linalg::blas3_detail {
 

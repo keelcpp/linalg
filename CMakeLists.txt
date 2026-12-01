@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(keel_linalg VERSION 1.3.1 LANGUAGES CXX)
+project(keel_linalg VERSION 1.3.2 LANGUAGES CXX)
 
 option(KEEL_LINALG_WITH_HIGHWAY "Enable Google Highway SIMD acceleration in keel_linalg" ON)
 option(KEEL_LINALG_WITH_THREADS "Enable multi-threaded parallel execution via keel::ThreadPool" ON)
@@ -82,7 +82,8 @@ if(KEEL_LINALG_WITH_HIGHWAY)
         src/blas1_highway.cpp
         src/blas2_highway.cpp
         src/blas3_highway.cpp
-        src/trsm_syrk_highway.cpp
+        src/symm_syrk_highway.cpp
+        src/trsm_trmm_highway.cpp
     )
 else()
     list(APPEND KEEL_LINALG_SOURCES
@@ -133,7 +134,8 @@ if(MSVC)
             src/blas1_highway.cpp
             src/blas2_highway.cpp
             src/blas3_highway.cpp
-            src/trsm_syrk_highway.cpp
+            src/symm_syrk_highway.cpp
+            src/trsm_trmm_highway.cpp
             PROPERTIES COMPILE_OPTIONS "/wd4127"
         )
     endif()

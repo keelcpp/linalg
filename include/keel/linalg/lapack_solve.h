@@ -1135,8 +1135,11 @@ template <LinalgScalar T>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto a_tmp = scratch.alloc_slice<T>(n * n);
-    auto inv_tmp = scratch.alloc_slice<T>(n * n);
+    MutArrayRef<T> a_tmp;
+    MutArrayRef<T> inv_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, a_tmp) || !detail::try_scratch_mat(scratch, n, n, inv_tmp)) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(a, a_tmp.data());
     if (!detail::matrix_inv(a_tmp.data(), n, inv_tmp.data(), alloc)) {
         return Error{ErrorCode::Singular};
@@ -1179,8 +1182,10 @@ template <LinalgScalar T>
     }
     usize lda = 1;
     if (detail::extract_col_major_lda(a, lda)) {
+        if (n > as<usize>(Limits<i32>::kMax)) return Error{ErrorCode::Overflow};
         ArenaTemp scratch = get_scratch(alloc);
-        auto piv = scratch.alloc_slice<i32>(n);
+        MutArrayRef<i32> piv;
+        if (!detail::try_scratch_slice(scratch, n, piv)) return Error{ErrorCode::Overflow};
         if (!lapack::lu_factor(n, n, a.data(), lda, piv.data())) {
             return Error{ErrorCode::Singular};
         }
@@ -1190,7 +1195,8 @@ template <LinalgScalar T>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto a_tmp = scratch.alloc_slice<T>(n * n);
+    MutArrayRef<T> a_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, a_tmp)) return Error{ErrorCode::Overflow};
     detail::pack_col_major(a.as_ref(), a_tmp.data());
     if (!detail::matrix_inv(a_tmp.data(), n, a_tmp.data(), alloc)) {
         return Error{ErrorCode::Singular};
@@ -1269,8 +1275,11 @@ template <LinalgScalar T>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto a_tmp = scratch.alloc_slice<T>(n * n);
-    auto r_tmp = scratch.alloc_slice<T>(n * n);
+    MutArrayRef<T> a_tmp;
+    MutArrayRef<T> r_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, a_tmp) || !detail::try_scratch_mat(scratch, n, n, r_tmp)) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(a, a_tmp.data());
     if (detail::cholesky_upper(a_tmp.data(), r_tmp.data(), n) != 0) {
         return Error{ErrorCode::Singular};
@@ -1570,8 +1579,11 @@ template <LinalgScalar T>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto a_tmp = scratch.alloc_slice<T>(n * n);
-    auto l_tmp = scratch.alloc_slice<T>(n * n);
+    MutArrayRef<T> a_tmp;
+    MutArrayRef<T> l_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, a_tmp) || !detail::try_scratch_mat(scratch, n, n, l_tmp)) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(a, a_tmp.data());
     if (detail::ldl_factor(a_tmp.data(), n, l_tmp.data(), d_out.data(), alloc) != 0) {
         return Error{ErrorCode::Singular};

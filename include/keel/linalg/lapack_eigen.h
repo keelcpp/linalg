@@ -1073,9 +1073,13 @@ template <RealScalar R>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto a_tmp = scratch.alloc_slice<R>(n * n);
-    auto b_tmp = scratch.alloc_slice<R>(n * n);
-    auto v_tmp = scratch.alloc_slice<R>(n * n);
+    MutArrayRef<R> a_tmp;
+    MutArrayRef<R> b_tmp;
+    MutArrayRef<R> v_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, a_tmp) || !detail::try_scratch_mat(scratch, n, n, b_tmp) ||
+        !detail::try_scratch_mat(scratch, n, n, v_tmp)) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(a, a_tmp.data());
     detail::pack_col_major(b, b_tmp.data());
     if (!detail::eig_sym_generalized(a_tmp.data(), b_tmp.data(), n, v_tmp.data(), d_out.data(), alloc)) {
@@ -1195,9 +1199,13 @@ template <RealScalar R>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto a_tmp = scratch.alloc_slice<R>(n * n);
-    auto b_tmp = scratch.alloc_slice<R>(n * n);
-    auto v_tmp = scratch.alloc_slice<R>(n * k);
+    MutArrayRef<R> a_tmp;
+    MutArrayRef<R> b_tmp;
+    MutArrayRef<R> v_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, a_tmp) || !detail::try_scratch_mat(scratch, n, n, b_tmp) ||
+        !detail::try_scratch_mat(scratch, n, k, v_tmp)) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(a, a_tmp.data());
     detail::pack_col_major(b, b_tmp.data());
     if (!detail::eigs_sym_generalized_smallest_abs(a_tmp.data(), b_tmp.data(), n, k, v_tmp.data(), d_out.data(), alloc)) {
@@ -1676,10 +1684,15 @@ template <RealScalar R>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto u_tmp = scratch.alloc_slice<R>(n * n);
-    auto t_tmp = scratch.alloc_slice<R>(n * n);
-    MutArrayRef<C> vl_tmp = vl_out.empty() ? MutArrayRef<C>{} : scratch.alloc_slice<C>(n * n);
-    MutArrayRef<C> vr_tmp = vr_out.empty() ? MutArrayRef<C>{} : scratch.alloc_slice<C>(n * n);
+    MutArrayRef<R> u_tmp;
+    MutArrayRef<R> t_tmp;
+    MutArrayRef<C> vl_tmp;
+    MutArrayRef<C> vr_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, u_tmp) || !detail::try_scratch_mat(scratch, n, n, t_tmp) ||
+        (!vl_out.empty() && !detail::try_scratch_mat(scratch, n, n, vl_tmp)) ||
+        (!vr_out.empty() && !detail::try_scratch_mat(scratch, n, n, vr_tmp))) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(u, u_tmp.data());
     detail::pack_col_major(t, t_tmp.data());
     detail::schur_eigenvectors_real(
@@ -1758,10 +1771,14 @@ template <RealScalar R>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto ur_tmp = scratch.alloc_slice<R>(n * n);
-    auto tr_tmp = scratch.alloc_slice<R>(n * n);
-    auto uc_tmp = scratch.alloc_slice<C>(n * n);
-    auto tc_tmp = scratch.alloc_slice<C>(n * n);
+    MutArrayRef<R> ur_tmp;
+    MutArrayRef<R> tr_tmp;
+    MutArrayRef<C> uc_tmp;
+    MutArrayRef<C> tc_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, ur_tmp) || !detail::try_scratch_mat(scratch, n, n, tr_tmp) ||
+        !detail::try_scratch_mat(scratch, n, n, uc_tmp) || !detail::try_scratch_mat(scratch, n, n, tc_tmp)) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(ur, ur_tmp.data());
     detail::pack_col_major(tr, tr_tmp.data());
     detail::rsf2csf(ur_tmp.data(), tr_tmp.data(), n, uc_tmp.data(), tc_tmp.data());
@@ -1829,10 +1846,14 @@ template <RealScalar R>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto v_tmp = scratch.alloc_slice<C>(n * n);
-    auto d_tmp = scratch.alloc_slice<C>(n * n);
-    auto vr_tmp = scratch.alloc_slice<R>(n * n);
-    auto dr_tmp = scratch.alloc_slice<R>(n * n);
+    MutArrayRef<C> v_tmp;
+    MutArrayRef<C> d_tmp;
+    MutArrayRef<R> vr_tmp;
+    MutArrayRef<R> dr_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, v_tmp) || !detail::try_scratch_mat(scratch, n, n, d_tmp) ||
+        !detail::try_scratch_mat(scratch, n, n, vr_tmp) || !detail::try_scratch_mat(scratch, n, n, dr_tmp)) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(v, v_tmp.data());
     detail::pack_col_major(d, d_tmp.data());
     if (!detail::cdf2rdf(v_tmp.data(), d_tmp.data(), n, vr_tmp.data(), dr_tmp.data())) {
@@ -1873,7 +1894,9 @@ template <ComplexScalar C>
         return Error{ErrorCode::InvalidArgument};
     }
     if (n == 0) return Error::ok();
-    for (usize i = 0; i < n * n; ++i) t_out.data()[i] = a.data()[i];
+    for (usize j = 0; j < n; ++j) {
+        for (usize i = 0; i < n; ++i) t_out(i, j) = a(i, j);
+    }
     if (!lapack::schur_complex(EigJob::Vec, n, t_out.data(), n, u_out.data(), n, static_cast<C*>(nullptr), alloc)) {
         return Error{ErrorCode::NotConverged};
     }
@@ -2029,10 +2052,15 @@ template <ComplexScalar C>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto u_tmp = scratch.alloc_slice<C>(n * n);
-    auto t_tmp = scratch.alloc_slice<C>(n * n);
-    MutArrayRef<C> vl_tmp = vl_out.empty() ? MutArrayRef<C>{} : scratch.alloc_slice<C>(n * n);
-    MutArrayRef<C> vr_tmp = vr_out.empty() ? MutArrayRef<C>{} : scratch.alloc_slice<C>(n * n);
+    MutArrayRef<C> u_tmp;
+    MutArrayRef<C> t_tmp;
+    MutArrayRef<C> vl_tmp;
+    MutArrayRef<C> vr_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, u_tmp) || !detail::try_scratch_mat(scratch, n, n, t_tmp) ||
+        (!vl_out.empty() && !detail::try_scratch_mat(scratch, n, n, vl_tmp)) ||
+        (!vr_out.empty() && !detail::try_scratch_mat(scratch, n, n, vr_tmp))) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(u, u_tmp.data());
     detail::pack_col_major(t, t_tmp.data());
     detail::schur_eigenvectors_complex(
@@ -2123,9 +2151,14 @@ template <LinalgScalar T>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto a_tmp = scratch.alloc_slice<T>(n * n);
-    MutArrayRef<C> vl_tmp = vl_out.empty() ? MutArrayRef<C>{} : scratch.alloc_slice<C>(n * n);
-    MutArrayRef<C> vr_tmp = vr_out.empty() ? MutArrayRef<C>{} : scratch.alloc_slice<C>(n * n);
+    MutArrayRef<T> a_tmp;
+    MutArrayRef<C> vl_tmp;
+    MutArrayRef<C> vr_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, a_tmp) ||
+        (!vl_out.empty() && !detail::try_scratch_mat(scratch, n, n, vl_tmp)) ||
+        (!vr_out.empty() && !detail::try_scratch_mat(scratch, n, n, vr_tmp))) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(a, a_tmp.data());
     if (!detail::eig_general(
             a_tmp.data(),

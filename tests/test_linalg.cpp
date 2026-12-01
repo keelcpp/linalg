@@ -7073,7 +7073,70 @@ void test_pkg7_concurrency_and_boundary_stress() {
 
         keel::linalg::set_num_threads(saved_nt);
     }
+
+    // 7. Overflowed strided matrix dimensions return ErrorCode::Overflow cleanly without UB or OOM abort
+    {
+        f64 dummy_in[4] = {1.0, 0.0, 0.0, 1.0};
+        f64 dummy_out[4] = {0.0, 0.0, 0.0, 0.0};
+        const usize byte_ovf = usize{1} << 31;
+        const keel::ArrayRef<f64> virt_in(dummy_in, usize{1} << 40);
+        const keel::MutArrayRef<f64> virt_out(dummy_out, usize{1} << 40);
+        const keel::StridedMatRef<f64> big_a(virt_in, {byte_ovf, byte_ovf}, {1, 2});
+        const keel::MutStridedMatRef<f64> big_out(virt_out, {byte_ovf, byte_ovf}, {1, 2});
+        CHECK(!big_a.empty());
+        CHECK(keel::linalg::inv(big_a, big_out).code == keel::ErrorCode::Overflow);
+        CHECK(keel::linalg::qr_householder(big_a, keel::MutStridedMatRef<f64>{}, big_out).code ==
+              keel::ErrorCode::Overflow);
+        CHECK(keel::linalg::expm(big_a, big_out).code == keel::ErrorCode::Overflow);
+
+        keel::ArenaTemp scratch = keel::get_scratch(nullptr);
+        keel::MutArrayRef<f64> scratch_out;
+        const usize mul_ovf = keel::Limits<usize>::kMax / 2 + 4;
+        CHECK(!keel::linalg::detail::try_scratch_mat(scratch, mul_ovf, mul_ovf, scratch_out));
+        CHECK(!keel::linalg::detail::try_scratch_slice(scratch, keel::Limits<usize>::kMax / sizeof(f64) + 1, scratch_out));
+    }
+
+    // 8. Rectangular syr2k in 64 < n < 128 with large k exercises MT gemmt decomposition accurately
+    {
+        const u32 saved_nt = keel::linalg::get_num_threads();
+        keel::linalg::set_num_threads(4);
+        const usize n = 96, k = 1024;
+        Array<f64> A(n * k), B(n * k), C_mt(n * n, 0.0), C_1t(n * n, 0.0);
+        for (usize i = 0; i < n * k; ++i) {
+            A[i] = det_val(i, 1, 9101);
+            B[i] = det_val(i, 2, 9102);
+        }
+        keel::linalg::blas::syr2k(keel::linalg::MatrixUplo::Lower, keel::linalg::MatrixTranspose::NoTrans, n, k, 1.25,
+                                  A.data(), n, B.data(), n, 0.0, C_mt.data(), n);
+        keel::linalg::set_num_threads(1);
+        keel::linalg::blas::syr2k(keel::linalg::MatrixUplo::Lower, keel::linalg::MatrixTranspose::NoTrans, n, k, 1.25,
+                                  A.data(), n, B.data(), n, 0.0, C_1t.data(), n);
+        CHECK(max_diff(C_mt.data(), C_1t.data(), n * n) <= 1e-10);
+        keel::linalg::set_num_threads(saved_nt);
+    }
 }
+
+struct PostExitPoolRegressionGuard {
+    bool armed = false;
+
+    ~PostExitPoolRegressionGuard() noexcept {
+        if (!armed) return;
+        // Runs after LinalgPoolExitHook::~LinalgPoolExitHook() has shut down background workers.
+        constexpr keel::usize n = 192;
+        keel::Array<keel::f64> A(n * n, 0.0), B(n * n, 0.0), C(n * n, 0.0);
+        for (keel::usize i = 0; i < n; ++i) {
+            A[i + i * n] = 2.0;
+            B[i + i * n] = 3.0;
+        }
+        const keel::Error err = keel::linalg::matmul(keel::MatRef<keel::f64>(A.as_ref(), n, n),
+                                                     keel::MatRef<keel::f64>(B.as_ref(), n, n),
+                                                     keel::MutMatRef<keel::f64>(C.as_mut_ref(), n, n));
+        KEEL_ASSERT(err.is_ok());
+        KEEL_ASSERT(keel::abs(C[0] - 6.0) < 1e-12 && keel::abs(C[(n - 1) + (n - 1) * n] - 6.0) < 1e-12);
+    }
+};
+
+PostExitPoolRegressionGuard g_post_exit_pool_guard{};
 
 } // namespace
 
@@ -7081,6 +7144,7 @@ int main(int argc, char** argv) {
     if (argc >= 3 && keel::StringRef(argv[1]) == "--dump-ref") {
         return dump_reference(keel::StringRef(argv[2]));
     }
+    g_post_exit_pool_guard.armed = true;
 
     test_thread_control_and_types();
     test_blas1();

@@ -2,6 +2,19 @@
 
 All notable changes to `keelcpp/linalg` are documented in this file.
 
+## [1.3.2] - 2026-12-01
+
+### Fixed & Hardened
+- **Process-exit thread-pool safety (`src/blas_common.cpp`)**:
+  - Placed `LinalgTeamPool` in immortal static storage with an explicit `LinalgPoolExitHook` (`detach` on Windows to avoid loader-lock deadlocks during `ExitProcess`/`FreeLibrary`, clean `join` on POSIX) and single-threaded fallback if user static destructors invoke `keel::linalg` after pool shutdown.
+- **Wide-SVE stack buffer & boundary scratch overflow guards (`src/trsm_trmm_highway.cpp`, `include/keel/linalg/types.h`, `lapack_solve.h`, `lapack_decomp.h`, `lapack_eigen.h`, `matfun.h`)**:
+  - Clamped `Left`-side diagonal block step in `TrsmRealKernel` (`diag_step <= 64`) to prevent stack buffer overruns on SVE vectors wider than 512 bits (`mr > 48`).
+  - Replaced unchecked `rows * cols` `ArenaTemp::alloc_slice` calls across all 34 non-contiguous strided LAPACK/matrix-function boundary wrappers with `detail::try_scratch_mat` / `detail::try_scratch_slice`, returning `ErrorCode::Overflow` instead of wrapping `usize` or aborting on unallocatable dimensions.
+
+### Changed & Cleaned Up
+- **Split Highway BLAS-3 triangular/symmetric TU (`src/symm_syrk_highway.cpp`, `src/trsm_trmm_highway.cpp`, `src/blas3_layout_inl.h`)**:
+  - Split `src/trsm_syrk_highway.cpp` (`6074` lines across 7 Highway ISA targets) into `src/symm_syrk_highway.cpp` (`gemmt`, `syrk`, `herk`, `syr2k`, `her2k`, `symm`, `hemm`) and `src/trsm_trmm_highway.cpp` (`trmm`, `trsm`, `potf2`), hoisted `DualPackBuffer` out of per-target `HWY_NAMESPACE`, and removed dead `Syr2kRealMtWorker` code in favor of `gemmt`-backed multi-threading.
+
 ## [1.3.1] - 2026-12-01
 
 ### Performance

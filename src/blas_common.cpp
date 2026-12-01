@@ -286,31 +286,52 @@ public:
     };
 
     LinalgTeamPool() noexcept = default;
+    ~LinalgTeamPool() noexcept = default;
 
-    ~LinalgTeamPool() noexcept {
+    void shutdown_for_process_exit() noexcept {
+#if defined(_WIN32)
+        // On Windows, RtlExitUserProcess / FreeLibrary holds the loader lock and may have
+        // already terminated worker threads; joining or locking worker mutexes can deadlock.
         m_shutdown.store(1u, keel::MemoryOrder::SeqCst);
         for (u32 i = 0u; i < m_spawned_workers; ++i) {
-            WorkerSlot& slot = m_slots[i];
-            keel::LockGuard<keel::Mutex> lk(slot.mu);
-            slot.cv.notify_one();
-        }
-        for (u32 i = 0u; i < m_spawned_workers; ++i) {
             if (m_workers[i].joinable()) {
-                m_workers[i].join();
+                m_workers[i].detach();
             }
         }
+#else
+        m_submit_mu.lock();
+        if (m_shutdown.exchange(1u, keel::MemoryOrder::SeqCst) == 0u) {
+            for (u32 i = 0u; i < m_spawned_workers; ++i) {
+                WorkerSlot& slot = m_slots[i];
+                keel::LockGuard<keel::Mutex> lk(slot.mu);
+                slot.cv.notify_one();
+            }
+            for (u32 i = 0u; i < m_spawned_workers; ++i) {
+                if (m_workers[i].joinable()) {
+                    m_workers[i].join();
+                }
+            }
+        }
+        m_submit_mu.unlock();
+#endif
     }
 
     LinalgTeamPool(const LinalgTeamPool&) = delete;
     LinalgTeamPool& operator=(const LinalgTeamPool&) = delete;
 
     void run(u32 num_threads, keel::FunctionRef<void(u32, u32, TeamBarrier&)> fn) noexcept {
-        if (num_threads <= 1u || t_in_parallel_team) {
+        if (num_threads <= 1u || t_in_parallel_team || m_shutdown.load(keel::MemoryOrder::Acquire) != 0u) {
             TeamBarrier single(1u);
             fn(0u, 1u, single);
             return;
         }
         if (!m_submit_mu.try_lock()) {
+            TeamBarrier single(1u);
+            fn(0u, 1u, single);
+            return;
+        }
+        if (m_shutdown.load(keel::MemoryOrder::Acquire) != 0u) {
+            m_submit_mu.unlock();
             TeamBarrier single(1u);
             fn(0u, 1u, single);
             return;
@@ -495,9 +516,24 @@ private:
 #pragma warning(pop)
 #endif
 
+struct LinalgPoolExitHook {
+    LinalgTeamPool* pool = nullptr;
+    explicit LinalgPoolExitHook(LinalgTeamPool* p) noexcept : pool(p) {}
+    ~LinalgPoolExitHook() noexcept {
+        if (pool) {
+            pool->shutdown_for_process_exit();
+        }
+    }
+};
+
 [[nodiscard]] inline LinalgTeamPool& global_team_pool() noexcept {
-    static LinalgTeamPool s_pool;
-    return s_pool;
+    // Immortal storage prevents static-destruction-order use-after-destroy if user static
+    // destructors invoke keel::linalg after LinalgPoolExitHook joins background workers.
+    alignas(LinalgTeamPool) static u8 s_pool_storage[sizeof(LinalgTeamPool)];
+    static LinalgTeamPool* s_pool = ::new (static_cast<void*>(s_pool_storage)) LinalgTeamPool();
+    static LinalgPoolExitHook s_exit_hook(s_pool);
+    (void)s_exit_hook;
+    return *s_pool;
 }
 
 } // namespace

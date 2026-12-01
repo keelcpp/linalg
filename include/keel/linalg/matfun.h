@@ -93,8 +93,11 @@ template <LinalgScalar T>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto a_tmp = scratch.alloc_slice<T>(n * n);
-    auto x_tmp = scratch.alloc_slice<T>(n * n);
+    MutArrayRef<T> a_tmp;
+    MutArrayRef<T> x_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, a_tmp) || !detail::try_scratch_mat(scratch, n, n, x_tmp)) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(a, a_tmp.data());
     if (!detail::expm(a_tmp.data(), n, x_tmp.data(), alloc)) {
         return Error{ErrorCode::NotConverged};
@@ -140,8 +143,11 @@ template <LinalgScalar T>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto a_tmp = scratch.alloc_slice<T>(n * n);
-    auto x_tmp = scratch.alloc_slice<T>(n * n);
+    MutArrayRef<T> a_tmp;
+    MutArrayRef<T> x_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, a_tmp) || !detail::try_scratch_mat(scratch, n, n, x_tmp)) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(a, a_tmp.data());
     if (!detail::sqrtm(a_tmp.data(), n, x_tmp.data(), alloc)) {
         return Error{ErrorCode::Singular};
@@ -187,8 +193,11 @@ template <LinalgScalar T>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto a_tmp = scratch.alloc_slice<T>(n * n);
-    auto x_tmp = scratch.alloc_slice<T>(n * n);
+    MutArrayRef<T> a_tmp;
+    MutArrayRef<T> x_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, a_tmp) || !detail::try_scratch_mat(scratch, n, n, x_tmp)) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(a, a_tmp.data());
     if (!detail::logm(a_tmp.data(), n, x_tmp.data(), alloc)) {
         return Error{ErrorCode::Singular};
@@ -244,8 +253,11 @@ template <LinalgScalar T>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto a_tmp = scratch.alloc_slice<T>(n * n);
-    auto x_tmp = scratch.alloc_slice<T>(n * n);
+    MutArrayRef<T> a_tmp;
+    MutArrayRef<T> x_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, a_tmp) || !detail::try_scratch_mat(scratch, n, n, x_tmp)) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(a, a_tmp.data());
     if (!detail::funm(a_tmp.data(), n, f, x_tmp.data(), alloc)) {
         return Error{ErrorCode::NotConverged};
@@ -313,10 +325,14 @@ template <LinalgScalar T>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto a_tmp = scratch.alloc_slice<T>(m * m);
-    auto b_tmp = scratch.alloc_slice<T>(n * n);
-    auto c_tmp = scratch.alloc_slice<T>(m * n);
-    auto x_tmp = scratch.alloc_slice<T>(m * n);
+    MutArrayRef<T> a_tmp;
+    MutArrayRef<T> b_tmp;
+    MutArrayRef<T> c_tmp;
+    MutArrayRef<T> x_tmp;
+    if (!detail::try_scratch_mat(scratch, m, m, a_tmp) || !detail::try_scratch_mat(scratch, n, n, b_tmp) ||
+        !detail::try_scratch_mat(scratch, m, n, c_tmp) || !detail::try_scratch_mat(scratch, m, n, x_tmp)) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(a, a_tmp.data());
     detail::pack_col_major(b, b_tmp.data());
     detail::pack_col_major(c, c_tmp.data());
@@ -382,9 +398,13 @@ template <LinalgScalar T>
         return Error::ok();
     }
     ArenaTemp scratch = get_scratch(alloc);
-    auto a_tmp = scratch.alloc_slice<T>(n * n);
-    auto v_tmp = scratch.alloc_slice<T>(n);
-    auto out_tmp = scratch.alloc_slice<T>(n);
+    MutArrayRef<T> a_tmp;
+    MutArrayRef<T> v_tmp;
+    MutArrayRef<T> out_tmp;
+    if (!detail::try_scratch_mat(scratch, n, n, a_tmp) || !detail::try_scratch_slice(scratch, n, v_tmp) ||
+        !detail::try_scratch_slice(scratch, n, out_tmp)) {
+        return Error{ErrorCode::Overflow};
+    }
     detail::pack_col_major(a, a_tmp.data());
     detail::pack_vec(v, v_tmp.data());
     if (!detail::expmv(t, a_tmp.data(), n, v_tmp.data(), out_tmp.data(), alloc)) {
