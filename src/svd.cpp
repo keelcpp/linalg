@@ -25,16 +25,19 @@ using eig_detail::zero_val;
 // ============================================================================
 
 template <typename T>
-void svd_jacobi_impl(T* A, usize m, usize n, T* V, RealOf<T>* S, Allocator* alloc,
-                     bool complete_zero_cols = true) noexcept {
+void svd_jacobi_strided_impl(T* A, usize lda, usize m, usize n, T* V, usize ldv, RealOf<T>* S, Allocator* alloc,
+                             bool complete_zero_cols = true) noexcept {
     using R = RealOf<T>;
     if (m == 0 || n == 0) return;
 
-    for (usize i = 0; i < n * n; ++i) V[i] = zero_val<T>();
-    for (usize i = 0; i < n; ++i) V[i + i * n] = one_val<T>();
+    for (usize j = 0; j < n; ++j) {
+        for (usize i = 0; i < n; ++i) {
+            V[i + j * ldv] = (i == j) ? one_val<T>() : zero_val<T>();
+        }
+    }
 
     auto col_dot = [&](usize p, usize q) noexcept -> T {
-        return dot_contig(m, A + p * m, A + q * m, true);
+        return dot_contig(m, A + p * lda, A + q * lda, true);
     };
 
     auto rotate_cols = [](T* M, usize ld, usize nrows, usize p, usize q, R c, const T& s) noexcept {
@@ -99,8 +102,8 @@ void svd_jacobi_impl(T* A, usize m, usize n, T* V, RealOf<T>* S, Allocator* allo
                         s = s_real * ((gamma_val >= R(0)) ? R(1) : R(-1));
                     }
 
-                    rotate_cols(A, m, m, p, q, c, s);
-                    rotate_cols(V, n, n, p, q, c, s);
+                    rotate_cols(A, lda, m, p, q, c, s);
+                    rotate_cols(V, ldv, n, p, q, c, s);
                     col_norm_sq[p] = real_part(col_dot(p, p));
                     col_norm_sq[q] = real_part(col_dot(q, q));
                 }
@@ -133,11 +136,11 @@ void svd_jacobi_impl(T* A, usize m, usize n, T* V, RealOf<T>* S, Allocator* allo
     for (usize j = 0; j < n; ++j) {
         const usize src = order[j];
         S_sorted[j] = S[src];
-        keel::mem_copy(V_sorted.data() + j * n, V + src * n, n * sizeof(T));
+        keel::mem_copy(V_sorted.data() + j * n, V + src * ldv, n * sizeof(T));
         if (S_sorted[j] > zero_tol) {
             const R inv_s = R(1) / S_sorted[j];
             for (usize i = 0; i < m; ++i) {
-                U_sorted[i + j * m] = A[i + src * m] * inv_s;
+                U_sorted[i + j * m] = A[i + src * lda] * inv_s;
             }
         }
     }
@@ -163,9 +166,15 @@ void svd_jacobi_impl(T* A, usize m, usize n, T* V, RealOf<T>* S, Allocator* allo
         }
     }
 
-    keel::mem_copy(A, U_sorted.data(), m * n * sizeof(T));
-    keel::mem_copy(V, V_sorted.data(), n * n * sizeof(T));
+    copy_rect(m, n, U_sorted.data(), m, A, lda);
+    copy_rect(n, n, V_sorted.data(), n, V, ldv);
     keel::mem_copy(S, S_sorted.data(), n * sizeof(R));
+}
+
+template <typename T>
+void svd_jacobi_impl(T* A, usize m, usize n, T* V, RealOf<T>* S, Allocator* alloc,
+                     bool complete_zero_cols = true) noexcept {
+    svd_jacobi_strided_impl(A, m, m, n, V, n, S, alloc, complete_zero_cols);
 }
 
 // ============================================================================
@@ -1673,6 +1682,11 @@ bool svd(
     return svd_inplace_impl(job, m, n, a, lda, s, u, ldu, v, ldv, alloc);
 }
 
+template <LinalgScalar T>
+void svd_jacobi_inplace(usize m, usize n, T* a, usize lda, T* v, usize ldv, RealOf<T>* s, Allocator* alloc) {
+    svd_jacobi_strided_impl(a, lda, m, n, v, ldv, s, alloc);
+}
+
 template void bidiag_factor<f32>(usize, usize, f32*, usize, f32*, f32*, f32*, f32*, Allocator*);
 template void bidiag_factor<f64>(usize, usize, f64*, usize, f64*, f64*, f64*, f64*, Allocator*);
 template void bidiag_factor<c32>(usize, usize, c32*, usize, f32*, f32*, c32*, c32*, Allocator*);
@@ -1682,6 +1696,11 @@ template bool svd<f32>(SvdJob, usize, usize, f32*, usize, f32*, f32*, usize, f32
 template bool svd<f64>(SvdJob, usize, usize, f64*, usize, f64*, f64*, usize, f64*, usize, Allocator*);
 template bool svd<c32>(SvdJob, usize, usize, c32*, usize, f32*, c32*, usize, c32*, usize, Allocator*);
 template bool svd<c64>(SvdJob, usize, usize, c64*, usize, f64*, c64*, usize, c64*, usize, Allocator*);
+
+template void svd_jacobi_inplace<f32>(usize, usize, f32*, usize, f32*, usize, f32*, Allocator*);
+template void svd_jacobi_inplace<f64>(usize, usize, f64*, usize, f64*, usize, f64*, Allocator*);
+template void svd_jacobi_inplace<c32>(usize, usize, c32*, usize, c32*, usize, f32*, Allocator*);
+template void svd_jacobi_inplace<c64>(usize, usize, c64*, usize, c64*, usize, f64*, Allocator*);
 
 } // namespace lapack
 

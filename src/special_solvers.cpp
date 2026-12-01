@@ -14,13 +14,13 @@ using namespace lapack;
 namespace {
 
 template <typename T>
-[[nodiscard]] RealOf<T> matrix_inf_norm(const T* A, usize m, usize n) noexcept {
+[[nodiscard]] RealOf<T> matrix_inf_norm(const T* A, usize m, usize n, usize lda) noexcept {
     using R = RealOf<T>;
     if (m == 0 || n == 0) return R(0);
     R maxv = R(0);
     for (usize i = 0; i < m; ++i) {
         R s = R(0);
-        for (usize j = 0; j < n; ++j) s += keel::abs(A[i + j * m]);
+        for (usize j = 0; j < n; ++j) s += keel::abs(A[i + j * lda]);
         if (s > maxv) maxv = s;
     }
     return maxv;
@@ -39,13 +39,13 @@ template <typename R>
 }
 
 template <typename T>
-usize rref_impl(T* B, usize m, usize n, RealOf<T> tol_in, usize* pivot_cols) noexcept {
+usize rref_impl(T* B, usize m, usize n, usize ldb, RealOf<T> tol_in, usize* pivot_cols) noexcept {
     using R = RealOf<T>;
     if (m == 0 || n == 0) return 0;
 
     R tol = tol_in;
     if (tol < R(0)) {
-        const R anorm = matrix_inf_norm(B, m, n);
+        const R anorm = matrix_inf_norm(B, m, n, ldb);
         const R eps_anorm = (anorm == R(0)) ? Limits<R>::kEpsilon : ulp_positive(anorm);
         tol = as<R>(linalg_detail::linalg_max(m, n)) * eps_anorm;
     }
@@ -53,9 +53,9 @@ usize rref_impl(T* B, usize m, usize n, RealOf<T> tol_in, usize* pivot_cols) noe
     usize row = 0;
     for (usize col = 0; col < n && row < m; ++col) {
         usize piv_row = row;
-        R piv_val = keel::abs(B[row + col * m]);
+        R piv_val = keel::abs(B[row + col * ldb]);
         for (usize k = row + 1; k < m; ++k) {
-            const R v = keel::abs(B[k + col * m]);
+            const R v = keel::abs(B[k + col * ldb]);
             if (v > piv_val) {
                 piv_val = v;
                 piv_row = k;
@@ -63,26 +63,26 @@ usize rref_impl(T* B, usize m, usize n, RealOf<T> tol_in, usize* pivot_cols) noe
         }
 
         if (piv_val <= tol) {
-            for (usize k = row; k < m; ++k) B[k + col * m] = T(0);
+            for (usize k = row; k < m; ++k) B[k + col * ldb] = T(0);
             continue;
         }
 
         if (piv_row != row) {
             for (usize jj = 0; jj < n; ++jj) {
-                keel::swap(B[row + jj * m], B[piv_row + jj * m]);
+                keel::swap(B[row + jj * ldb], B[piv_row + jj * ldb]);
             }
         }
 
-        const T piv = B[row + col * m];
-        for (usize jj = 0; jj < n; ++jj) B[row + jj * m] /= piv;
-        B[row + col * m] = T(1);
+        const T piv = B[row + col * ldb];
+        for (usize jj = 0; jj < n; ++jj) B[row + jj * ldb] /= piv;
+        B[row + col * ldb] = T(1);
 
         for (usize k = 0; k < m; ++k) {
             if (k == row) continue;
-            const T f = B[k + col * m];
+            const T f = B[k + col * ldb];
             if (f == T(0)) continue;
-            for (usize jj = 0; jj < n; ++jj) B[k + jj * m] -= f * B[row + jj * m];
-            B[k + col * m] = T(0);
+            for (usize jj = 0; jj < n; ++jj) B[k + jj * ldb] -= f * B[row + jj * ldb];
+            B[k + col * ldb] = T(0);
         }
 
         if (pivot_cols != nullptr) pivot_cols[row] = col;
@@ -329,6 +329,20 @@ NnlsStats lsqnonneg_impl(const R* C, usize m, usize n, const R* d, R* x, R* resi
     return stats;
 }
 
+namespace lapack {
+
+template <LinalgScalar T>
+usize rref(usize m, usize n, T* a, usize lda, RealOf<T> tol, usize* pivot_cols) noexcept {
+    return rref_impl(a, m, n, lda, tol, pivot_cols);
+}
+
+template usize rref<f32>(usize, usize, f32*, usize, f32, usize*) noexcept;
+template usize rref<f64>(usize, usize, f64*, usize, f64, usize*) noexcept;
+template usize rref<c32>(usize, usize, c32*, usize, f32, usize*) noexcept;
+template usize rref<c64>(usize, usize, c64*, usize, f64, usize*) noexcept;
+
+} // namespace lapack
+
 namespace detail {
 
 template <RealScalar R>
@@ -338,7 +352,7 @@ NnlsStats lsqnonneg(const R* c, usize m, usize n, const R* d, R* x, R* residual,
 
 template <LinalgScalar T>
 usize rref(T* a, usize m, usize n, RealOf<T> tol, usize* pivot_cols) noexcept {
-    return rref_impl(a, m, n, tol, pivot_cols);
+    return rref_impl(a, m, n, m, tol, pivot_cols);
 }
 
 template <LinalgScalar T>

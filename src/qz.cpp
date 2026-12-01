@@ -52,10 +52,11 @@ inline void apply_givens_right_c(C* M, usize ldm, usize col1, usize col2, RealOf
 }
 
 template <typename C>
-void swap_adjacent_pencil_c(C* AA, C* BB, C* Q, C* Z, usize n, usize j) noexcept {
+void swap_adjacent_pencil_c(C* AA, usize ldaa, C* BB, usize ldbb, C* Q, usize ldq, C* Z, usize ldz, usize n,
+                            usize j) noexcept {
     using R = RealOf<C>;
-    const C a11 = AA[j + j * n], a22 = AA[(j + 1) + (j + 1) * n], a12 = AA[j + (j + 1) * n];
-    const C b11 = BB[j + j * n], b22 = BB[(j + 1) + (j + 1) * n], b12 = BB[j + (j + 1) * n];
+    const C a11 = AA[j + j * ldaa], a22 = AA[(j + 1) + (j + 1) * ldaa], a12 = AA[j + (j + 1) * ldaa];
+    const C b11 = BB[j + j * ldbb], b22 = BB[(j + 1) + (j + 1) * ldbb], b12 = BB[j + (j + 1) * ldbb];
 
     const C v1 = a11 * b22 - a22 * b11;
     const C v2 = a12 * b22 - b12 * a22;
@@ -66,24 +67,29 @@ void swap_adjacent_pencil_c(C* AA, C* BB, C* Q, C* Z, usize n, usize j) noexcept
     const R c_z = nv2 / r_z;
     const C ph_z = (nv2 > R(0)) ? (v2 / nv2) : one_val<C>();
     const C s_z = -ph_z * keel::conj(v1) / r_z;
-    apply_givens_right_c(AA, n, j, j + 1, c_z, s_z, 0, n);
-    apply_givens_right_c(BB, n, j, j + 1, c_z, s_z, 0, n);
-    apply_givens_right_c(Z, n, j, j + 1, c_z, s_z, 0, n);
+    apply_givens_right_c(AA, ldaa, j, j + 1, c_z, s_z, 0, n);
+    apply_givens_right_c(BB, ldbb, j, j + 1, c_z, s_z, 0, n);
+    apply_givens_right_c(Z, ldz, j, j + 1, c_z, s_z, 0, n);
 
-    const R a_nrm = keel::abs(AA[j + j * n]) + keel::abs(AA[(j + 1) + j * n]);
-    const R b_nrm = keel::abs(BB[j + j * n]) + keel::abs(BB[(j + 1) + j * n]);
+    const R a_nrm = keel::abs(AA[j + j * ldaa]) + keel::abs(AA[(j + 1) + j * ldaa]);
+    const R b_nrm = keel::abs(BB[j + j * ldbb]) + keel::abs(BB[(j + 1) + j * ldbb]);
     R c_q = R(1);
     C s_q = zero_val<C>();
     if (b_nrm >= a_nrm) {
-        make_givens_left_c(BB[j + j * n], BB[(j + 1) + j * n], c_q, s_q);
+        make_givens_left_c(BB[j + j * ldbb], BB[(j + 1) + j * ldbb], c_q, s_q);
     } else {
-        make_givens_left_c(AA[j + j * n], AA[(j + 1) + j * n], c_q, s_q);
+        make_givens_left_c(AA[j + j * ldaa], AA[(j + 1) + j * ldaa], c_q, s_q);
     }
-    apply_givens_left_c(AA, n, j, j + 1, c_q, s_q, 0, n);
-    apply_givens_left_c(BB, n, j, j + 1, c_q, s_q, 0, n);
-    apply_givens_left_c(Q, n, j, j + 1, c_q, s_q, 0, n);
-    AA[(j + 1) + j * n] = zero_val<C>();
-    BB[(j + 1) + j * n] = zero_val<C>();
+    apply_givens_left_c(AA, ldaa, j, j + 1, c_q, s_q, 0, n);
+    apply_givens_left_c(BB, ldbb, j, j + 1, c_q, s_q, 0, n);
+    apply_givens_left_c(Q, ldq, j, j + 1, c_q, s_q, 0, n);
+    AA[(j + 1) + j * ldaa] = zero_val<C>();
+    BB[(j + 1) + j * ldbb] = zero_val<C>();
+}
+
+template <typename C>
+inline void swap_adjacent_pencil_c(C* AA, C* BB, C* Q, C* Z, usize n, usize j) noexcept {
+    swap_adjacent_pencil_c(AA, n, BB, n, Q, n, Z, n, n, j);
 }
 
 template <typename C>
@@ -423,48 +429,69 @@ bool hgeqz_complex_impl(usize n, C* AA, C* BB, C* Q_adj, C* Z, Allocator* alloc)
 }
 
 template <typename C>
-bool qz_factor_c_impl(const C* A, const C* B, usize n, C* AA, C* BB, C* Q, C* Z, Allocator* alloc) noexcept {
+bool qz_factor_c_strided_impl(const C* A, usize lda, const C* B, usize ldb, usize n, C* AA, usize ldaa, C* BB,
+                              usize ldbb, C* Q, usize ldq, C* Z, usize ldz, Allocator* alloc) noexcept {
     if (n == 0) return true;
 
-    copy_rect(n, n, B, n, BB, n);
-    copy_rect(n, n, A, n, AA, n);
-    for (usize j = 0; j < n; ++j) {
-        for (usize i = 0; i < n; ++i) Z[i + j * n] = (i == j) ? one_val<C>() : zero_val<C>();
-    }
-
     ArenaTemp scratch = get_scratch(alloc);
+    C* aa_work = AA;
+    C* bb_work = BB;
+    C* q_work = Q;
+    C* z_work = Z;
+    if (ldaa != n) aa_work = scratch.alloc_slice<C>(n * n).data();
+    if (ldbb != n) bb_work = scratch.alloc_slice<C>(n * n).data();
+    if (ldq != n) q_work = scratch.alloc_slice<C>(n * n).data();
+    if (ldz != n) z_work = scratch.alloc_slice<C>(n * n).data();
+
+    copy_rect(n, n, B, ldb, bb_work, n);
+    copy_rect(n, n, A, lda, aa_work, n);
+    for (usize j = 0; j < n; ++j) {
+        for (usize i = 0; i < n; ++i) z_work[i + j * n] = (i == j) ? one_val<C>() : zero_val<C>();
+    }
 
     // Step 1: Blocked QR on B = Q_qr * R -> Q_adj = Q_qr (= Q_init^H), BB = triu(R), AA = Q_adj^H * A
     Array<C> tau(n, zero_val<C>(), scratch.allocator());
-    qr_factor(n, n, BB, n, tau.data(), scratch.allocator());
-    qr_multiply(MatrixSide::Left, MatrixTranspose::ConjTrans, n, n, n, BB, n, tau.data(), AA, n, scratch.allocator());
-    copy_rect(n, n, BB, n, Q, n);
-    qr_generate(n, n, n, Q, n, tau.data(), scratch.allocator());
+    qr_factor(n, n, bb_work, n, tau.data(), scratch.allocator());
+    qr_multiply(MatrixSide::Left, MatrixTranspose::ConjTrans, n, n, n, bb_work, n, tau.data(), aa_work, n,
+                scratch.allocator());
+    copy_rect(n, n, bb_work, n, q_work, n);
+    qr_generate(n, n, n, q_work, n, tau.data(), scratch.allocator());
     for (usize j = 0; j < n; ++j) {
-        for (usize i = j + 1; i < n; ++i) BB[i + j * n] = zero_val<C>();
+        for (usize i = j + 1; i < n; ++i) bb_work[i + j * n] = zero_val<C>();
     }
 
     // Step 2: Hessenberg-Triangular reduction (maintaining Q_adj = Q^H unit-stride)
-    gghrd_blocked_c(n, AA, BB, Q, Z, scratch.allocator());
+    gghrd_blocked_c(n, aa_work, bb_work, q_work, z_work, scratch.allocator());
 
     // Step 3: Moler-Stewart complex QZ bulge-chasing
-    if (!hgeqz_complex_impl(n, AA, BB, Q, Z, scratch.allocator())) return false;
+    if (!hgeqz_complex_impl(n, aa_work, bb_work, q_work, z_work, scratch.allocator())) return false;
 
     // Convert Q <- Q_adj^H once at the end!
     for (usize j = 0; j < n; ++j) {
-        Q[j + j * n] = keel::conj(Q[j + j * n]);
+        q_work[j + j * n] = keel::conj(q_work[j + j * n]);
         for (usize i = j + 1; i < n; ++i) {
-            const C a_ij = keel::conj(Q[i + j * n]);
-            const C a_ji = keel::conj(Q[j + i * n]);
-            Q[i + j * n] = a_ji;
-            Q[j + i * n] = a_ij;
+            const C a_ij = keel::conj(q_work[i + j * n]);
+            const C a_ji = keel::conj(q_work[j + i * n]);
+            q_work[i + j * n] = a_ji;
+            q_work[j + i * n] = a_ij;
         }
     }
+
+    if (ldaa != n) copy_rect(n, n, aa_work, n, AA, ldaa);
+    if (ldbb != n) copy_rect(n, n, bb_work, n, BB, ldbb);
+    if (ldq != n) copy_rect(n, n, q_work, n, Q, ldq);
+    if (ldz != n) copy_rect(n, n, z_work, n, Z, ldz);
     return true;
 }
 
 template <typename C>
-void ordqz_complex_impl(C* AA, C* BB, C* Q, C* Z, usize n, const u8* select, Allocator* alloc) noexcept {
+inline bool qz_factor_c_impl(const C* A, const C* B, usize n, C* AA, C* BB, C* Q, C* Z, Allocator* alloc) noexcept {
+    return qz_factor_c_strided_impl(A, n, B, n, n, AA, n, BB, n, Q, n, Z, n, alloc);
+}
+
+template <typename C>
+void ordqz_complex_impl(C* AA, usize ldaa, C* BB, usize ldbb, C* Q, usize ldq, C* Z, usize ldz, usize n,
+                        const u8* select, Allocator* alloc) noexcept {
     if (n <= 1) return;
     ArenaTemp scratch = get_scratch(alloc);
     Array<u8> sel(n, u8{0}, scratch.allocator());
@@ -474,7 +501,7 @@ void ordqz_complex_impl(C* AA, C* BB, C* Q, C* Z, usize n, const u8* select, All
     for (usize i = 0; i < n; ++i) {
         if (sel[i] != 0) {
             for (usize j = i; j > target; --j) {
-                swap_adjacent_pencil_c(AA, BB, Q, Z, n, j - 1);
+                swap_adjacent_pencil_c(AA, ldaa, BB, ldbb, Q, ldq, Z, ldz, n, j - 1);
                 keel::swap(sel[j], sel[j - 1]);
             }
             ++target;
@@ -483,15 +510,17 @@ void ordqz_complex_impl(C* AA, C* BB, C* Q, C* Z, usize n, const u8* select, All
 }
 
 template <typename C>
-void qz_eigenvectors_c_impl(const C* AA, const C* BB, const C* Z, usize n, C* V, C* evals,
-                            Allocator* alloc) noexcept {
+void qz_eigenvectors_c_impl(const C* AA, usize ldaa, const C* BB, usize ldbb, const C* Z, usize ldz, usize n, C* V,
+                            usize ldv, C* evals, Allocator* alloc) noexcept {
     using R = RealOf<C>;
     if (n == 0) return;
 
     R a_max = R(0), b_max = R(0);
-    for (usize i = 0; i < n * n; ++i) {
-        a_max = linalg_detail::linalg_max(a_max, keel::abs(AA[i]));
-        b_max = linalg_detail::linalg_max(b_max, keel::abs(BB[i]));
+    for (usize j = 0; j < n; ++j) {
+        for (usize i = 0; i < n; ++i) {
+            a_max = linalg_detail::linalg_max(a_max, keel::abs(AA[i + j * ldaa]));
+            b_max = linalg_detail::linalg_max(b_max, keel::abs(BB[i + j * ldbb]));
+        }
     }
     const R eps = Limits<R>::kEpsilon;
     const R ab_scale = linalg_detail::linalg_max(R(1), linalg_detail::linalg_max(a_max, b_max));
@@ -504,7 +533,7 @@ void qz_eigenvectors_c_impl(const C* AA, const C* BB, const C* Z, usize n, C* V,
     Array<C> Y(n * n, zero_val<C>(), scratch.allocator());
 
     for (usize k = 0; k < n; ++k) {
-        C alpha = AA[k + k * n], beta = BB[k + k * n];
+        C alpha = AA[k + k * ldaa], beta = BB[k + k * ldbb];
         const R ps = linalg_detail::linalg_max(keel::abs(alpha), keel::abs(beta));
         if (ps > R(0)) {
             alpha /= ps;
@@ -515,8 +544,10 @@ void qz_eigenvectors_c_impl(const C* AA, const C* BB, const C* Z, usize n, C* V,
         for (isize i = as<isize>(k) - 1; i >= 0; --i) {
             const usize ui = as<usize>(i);
             C sum = zero_val<C>();
-            for (usize j = ui + 1; j <= k; ++j) sum += (beta * AA[ui + j * n] - alpha * BB[ui + j * n]) * Y[j + k * n];
-            C denom = beta * AA[ui + ui * n] - alpha * BB[ui + ui * n];
+            for (usize j = ui + 1; j <= k; ++j) {
+                sum += (beta * AA[ui + j * ldaa] - alpha * BB[ui + j * ldbb]) * Y[j + k * n];
+            }
+            C denom = beta * AA[ui + ui * ldaa] - alpha * BB[ui + ui * ldbb];
             if (keel::abs(denom) <= back_tol && keel::abs(sum) <= back_tol * max_y) {
                 Y[ui + k * n] = zero_val<C>();
             } else {
@@ -527,10 +558,10 @@ void qz_eigenvectors_c_impl(const C* AA, const C* BB, const C* Z, usize n, C* V,
         }
     }
 
-    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one_val<C>(), Z, n, Y.data(), n, zero_val<C>(),
-         V, n);
+    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one_val<C>(), Z, ldz, Y.data(), n, zero_val<C>(),
+         V, ldv);
     for (usize k = 0; k < n; ++k) {
-        const C alpha = AA[k + k * n], beta = BB[k + k * n];
+        const C alpha = AA[k + k * ldaa], beta = BB[k + k * ldbb];
         if (keel::abs(beta) > b_zero_tol) {
             evals[k] = alpha / beta;
         } else if (keel::abs(alpha) > a_zero_tol) {
@@ -538,8 +569,8 @@ void qz_eigenvectors_c_impl(const C* AA, const C* BB, const C* Z, usize n, C* V,
         } else {
             evals[k] = C(Limits<R>::quiet_nan(), R(0));
         }
-        const R nrm = nrm2(n, V + k * n);
-        if (nrm > R(0)) scal(n, R(1) / nrm, V + k * n);
+        const R nrm = nrm2(n, V + k * ldv);
+        if (nrm > R(0)) scal(n, R(1) / nrm, V + k * ldv);
     }
 }
 
@@ -1077,40 +1108,62 @@ bool hgeqz_real_impl(usize n, R* AA, R* BB, R* Q_adj, R* Z, Allocator* alloc) no
 }
 
 template <typename R>
-bool qz_real_impl(const R* A, const R* B, usize n, R* AA, R* BB, R* Q, R* Z, Allocator* alloc) noexcept {
+bool qz_real_strided_impl(const R* A, usize lda, const R* B, usize ldb, usize n, R* AA, usize ldaa, R* BB, usize ldbb,
+                          R* Q, usize ldq, R* Z, usize ldz, Allocator* alloc) noexcept {
     if (n == 0) return true;
 
-    copy_rect(n, n, B, n, BB, n);
-    copy_rect(n, n, A, n, AA, n);
+    ArenaTemp scratch = get_scratch(alloc);
+    R* aa_work = AA;
+    R* bb_work = BB;
+    R* q_work = Q;
+    R* z_work = Z;
+    if (ldaa != n) aa_work = scratch.alloc_slice<R>(n * n).data();
+    if (ldbb != n) bb_work = scratch.alloc_slice<R>(n * n).data();
+    if (ldq != n) q_work = scratch.alloc_slice<R>(n * n).data();
+    if (ldz != n) z_work = scratch.alloc_slice<R>(n * n).data();
+
+    copy_rect(n, n, B, ldb, bb_work, n);
+    copy_rect(n, n, A, lda, aa_work, n);
     for (usize j = 0; j < n; ++j) {
-        for (usize i = 0; i < n; ++i) Z[i + j * n] = (i == j) ? R(1) : R(0);
+        for (usize i = 0; i < n; ++i) z_work[i + j * n] = (i == j) ? R(1) : R(0);
     }
 
-    ArenaTemp scratch = get_scratch(alloc);
     Array<R> tau(n, R(0), scratch.allocator());
-    qr_factor(n, n, BB, n, tau.data(), scratch.allocator());
-    qr_multiply(MatrixSide::Left, MatrixTranspose::Trans, n, n, n, BB, n, tau.data(), AA, n, scratch.allocator());
-    copy_rect(n, n, BB, n, Q, n);
-    qr_generate(n, n, n, Q, n, tau.data(), scratch.allocator());
+    qr_factor(n, n, bb_work, n, tau.data(), scratch.allocator());
+    qr_multiply(MatrixSide::Left, MatrixTranspose::Trans, n, n, n, bb_work, n, tau.data(), aa_work, n,
+                scratch.allocator());
+    copy_rect(n, n, bb_work, n, q_work, n);
+    qr_generate(n, n, n, q_work, n, tau.data(), scratch.allocator());
     for (usize j = 0; j < n; ++j) {
-        for (usize i = j + 1; i < n; ++i) BB[i + j * n] = R(0);
+        for (usize i = j + 1; i < n; ++i) bb_work[i + j * n] = R(0);
     }
 
     // Step 2: Hessenberg-Triangular reduction (maintaining Q_adj = Q^T unit-stride)
-    gghrd_blocked_r(n, AA, BB, Q, Z, scratch.allocator());
+    gghrd_blocked_r(n, aa_work, bb_work, q_work, z_work, scratch.allocator());
 
     // Step 3: Real Moler-Stewart double-shift QZ
-    if (!hgeqz_real_impl(n, AA, BB, Q, Z, scratch.allocator())) return false;
+    if (!hgeqz_real_impl(n, aa_work, bb_work, q_work, z_work, scratch.allocator())) return false;
 
     // Transpose Q <- Q_adj^T once at the end!
     for (usize j = 0; j < n; ++j) {
-        for (usize i = j + 1; i < n; ++i) keel::swap(Q[i + j * n], Q[j + i * n]);
+        for (usize i = j + 1; i < n; ++i) keel::swap(q_work[i + j * n], q_work[j + i * n]);
     }
+
+    if (ldaa != n) copy_rect(n, n, aa_work, n, AA, ldaa);
+    if (ldbb != n) copy_rect(n, n, bb_work, n, BB, ldbb);
+    if (ldq != n) copy_rect(n, n, q_work, n, Q, ldq);
+    if (ldz != n) copy_rect(n, n, z_work, n, Z, ldz);
     return true;
 }
 
 template <typename R>
-void tgexc_swap_real(R* AA, R* BB, R* Q, R* Z, usize n, usize j1, usize n1, usize n2) noexcept {
+inline bool qz_real_impl(const R* A, const R* B, usize n, R* AA, R* BB, R* Q, R* Z, Allocator* alloc) noexcept {
+    return qz_real_strided_impl(A, n, B, n, n, AA, n, BB, n, Q, n, Z, n, alloc);
+}
+
+template <typename R>
+void tgexc_swap_real(R* AA, usize ldaa, R* BB, usize ldbb, R* Q, usize ldq, R* Z, usize ldz, usize n, usize j1,
+                     usize n1, usize n2) noexcept {
     if (n1 == 0 || n2 == 0) return;
     const usize m = n1 + n2;
     const usize nv = n1 * n2;
@@ -1121,15 +1174,15 @@ void tgexc_swap_real(R* AA, R* BB, R* Q, R* Z, usize n, usize j1, usize n1, usiz
     for (usize c = 0; c < n2; ++c) {
         for (usize r = 0; r < n1; ++r) {
             const usize row = r + c * n1;
-            rhs[row] = -AA[(j1 + r) + (j1 + n1 + c) * n];
-            rhs[nv + row] = -BB[(j1 + r) + (j1 + n1 + c) * n];
+            rhs[row] = -AA[(j1 + r) + (j1 + n1 + c) * ldaa];
+            rhs[nv + row] = -BB[(j1 + r) + (j1 + n1 + c) * ldbb];
             for (usize p = 0; p < n1; ++p) {
-                Mat[row + (p + c * n1) * K] += AA[(j1 + r) + (j1 + p) * n];
-                Mat[(nv + row) + (p + c * n1) * K] += BB[(j1 + r) + (j1 + p) * n];
+                Mat[row + (p + c * n1) * K] += AA[(j1 + r) + (j1 + p) * ldaa];
+                Mat[(nv + row) + (p + c * n1) * K] += BB[(j1 + r) + (j1 + p) * ldbb];
             }
             for (usize q = 0; q < n2; ++q) {
-                Mat[row + (nv + r + q * n1) * K] -= AA[(j1 + n1 + q) + (j1 + n1 + c) * n];
-                Mat[(nv + row) + (nv + r + q * n1) * K] -= BB[(j1 + n1 + q) + (j1 + n1 + c) * n];
+                Mat[row + (nv + r + q * n1) * K] -= AA[(j1 + n1 + q) + (j1 + n1 + c) * ldaa];
+                Mat[(nv + row) + (nv + r + q * n1) * K] -= BB[(j1 + n1 + q) + (j1 + n1 + c) * ldbb];
             }
         }
     }
@@ -1170,18 +1223,18 @@ void tgexc_swap_real(R* AA, R* BB, R* Q, R* Z, usize n, usize j1, usize n1, usiz
         for (usize i = 0; i < m; ++i) {
             R sa = R(0), sb = R(0), sq = R(0);
             for (usize r = 0; r < m; ++r) {
-                sa += QL_loc[r + i * m] * AA[(j1 + r) + j * n];
-                sb += QL_loc[r + i * m] * BB[(j1 + r) + j * n];
-                sq += QL_loc[r + i * m] * Q[(j1 + r) + j * n];
+                sa += QL_loc[r + i * m] * AA[(j1 + r) + j * ldaa];
+                sb += QL_loc[r + i * m] * BB[(j1 + r) + j * ldbb];
+                sq += QL_loc[r + i * m] * Q[(j1 + r) + j * ldq];
             }
             tmpA[i] = sa;
             tmpB[i] = sb;
             tmpQ[i] = sq;
         }
         for (usize i = 0; i < m; ++i) {
-            AA[(j1 + i) + j * n] = tmpA[i];
-            BB[(j1 + i) + j * n] = tmpB[i];
-            Q[(j1 + i) + j * n] = tmpQ[i];
+            AA[(j1 + i) + j * ldaa] = tmpA[i];
+            BB[(j1 + i) + j * ldbb] = tmpB[i];
+            Q[(j1 + i) + j * ldq] = tmpQ[i];
         }
     }
     R tmpZ[4]{};
@@ -1189,36 +1242,36 @@ void tgexc_swap_real(R* AA, R* BB, R* Q, R* Z, usize n, usize j1, usize n1, usiz
         for (usize j = 0; j < m; ++j) {
             R sa = R(0), sb = R(0), sz = R(0);
             for (usize c = 0; c < m; ++c) {
-                sa += AA[i + (j1 + c) * n] * QZ_loc[c + j * m];
-                sb += BB[i + (j1 + c) * n] * QZ_loc[c + j * m];
-                sz += Z[i + (j1 + c) * n] * QZ_loc[c + j * m];
+                sa += AA[i + (j1 + c) * ldaa] * QZ_loc[c + j * m];
+                sb += BB[i + (j1 + c) * ldbb] * QZ_loc[c + j * m];
+                sz += Z[i + (j1 + c) * ldz] * QZ_loc[c + j * m];
             }
             tmpA[j] = sa;
             tmpB[j] = sb;
             tmpZ[j] = sz;
         }
         for (usize j = 0; j < m; ++j) {
-            AA[i + (j1 + j) * n] = tmpA[j];
-            BB[i + (j1 + j) * n] = tmpB[j];
-            Z[i + (j1 + j) * n] = tmpZ[j];
+            AA[i + (j1 + j) * ldaa] = tmpA[j];
+            BB[i + (j1 + j) * ldbb] = tmpB[j];
+            Z[i + (j1 + j) * ldz] = tmpZ[j];
         }
     }
 
     for (usize c = 0; c < n2; ++c) {
         for (usize r = 0; r < n1; ++r) {
-            AA[(j1 + n2 + r) + (j1 + c) * n] = R(0);
-            BB[(j1 + n2 + r) + (j1 + c) * n] = R(0);
+            AA[(j1 + n2 + r) + (j1 + c) * ldaa] = R(0);
+            BB[(j1 + n2 + r) + (j1 + c) * ldbb] = R(0);
         }
     }
     auto tri_b = [&](usize b0, usize bsz) noexcept {
         if (bsz != 2) return;
-        const R rb = keel::hypot(BB[b0 + b0 * n], BB[(b0 + 1) + b0 * n]);
+        const R rb = keel::hypot(BB[b0 + b0 * ldbb], BB[(b0 + 1) + b0 * ldbb]);
         if (rb > R(0)) {
-            const R c = BB[b0 + b0 * n] / rb, s = BB[(b0 + 1) + b0 * n] / rb;
-            apply_g2_left_r(AA, n, b0, 0, c, s);
-            apply_g2_left_r(BB, n, b0, 0, c, s);
-            apply_g2_left_r(Q, n, b0, 0, c, s);
-            BB[(b0 + 1) + b0 * n] = R(0);
+            const R c = BB[b0 + b0 * ldbb] / rb, s = BB[(b0 + 1) + b0 * ldbb] / rb;
+            rot(n, AA + b0, as<isize>(ldaa), AA + (b0 + 1), as<isize>(ldaa), c, s);
+            rot(n, BB + b0, as<isize>(ldbb), BB + (b0 + 1), as<isize>(ldbb), c, s);
+            rot(n, Q + b0, as<isize>(ldq), Q + (b0 + 1), as<isize>(ldq), c, s);
+            BB[(b0 + 1) + b0 * ldbb] = R(0);
         }
     };
     tri_b(j1, n2);
@@ -1226,7 +1279,8 @@ void tgexc_swap_real(R* AA, R* BB, R* Q, R* Z, usize n, usize j1, usize n1, usiz
 }
 
 template <typename R>
-void ordqz_real_impl(R* AA, R* BB, R* Q, R* Z, usize n, const u8* select, Allocator* alloc) noexcept {
+void ordqz_real_impl(R* AA, usize ldaa, R* BB, usize ldbb, R* Q, usize ldq, R* Z, usize ldz, usize n,
+                     const u8* select, Allocator* alloc) noexcept {
     if (n <= 1) return;
     ArenaTemp scratch = get_scratch(alloc);
     Array<u8> sel(n, u8{0}, scratch.allocator());
@@ -1235,14 +1289,14 @@ void ordqz_real_impl(R* AA, R* BB, R* Q, R* Z, usize n, const u8* select, Alloca
     usize here = 0;
     usize k = 0;
     while (k < n) {
-        const usize nbf = (k + 1 < n && AA[(k + 1) + k * n] != R(0)) ? 2 : 1;
+        const usize nbf = (k + 1 < n && AA[(k + 1) + k * ldaa] != R(0)) ? 2 : 1;
         const bool want = (sel[k] != 0) || (nbf == 2 && sel[k + 1] != 0);
         if (want) {
             usize cur = k;
             while (cur > here) {
-                const usize prev_len = (cur >= 2 && AA[(cur - 1) + (cur - 2) * n] != R(0)) ? 2 : 1;
+                const usize prev_len = (cur >= 2 && AA[(cur - 1) + (cur - 2) * ldaa] != R(0)) ? 2 : 1;
                 const usize prev = cur - prev_len;
-                tgexc_swap_real(AA, BB, Q, Z, n, prev, prev_len, nbf);
+                tgexc_swap_real(AA, ldaa, BB, ldbb, Q, ldq, Z, ldz, n, prev, prev_len, nbf);
                 cur = prev;
             }
             here += nbf;
@@ -1252,15 +1306,17 @@ void ordqz_real_impl(R* AA, R* BB, R* Q, R* Z, usize n, const u8* select, Alloca
 }
 
 template <typename R>
-void qz_real_eigenvectors_impl(const R* AA, const R* BB, const R* Z, usize n, Complex<R>* V, Complex<R>* evals,
-                               Allocator* alloc) noexcept {
+void qz_real_eigenvectors_impl(const R* AA, usize ldaa, const R* BB, usize ldbb, const R* Z, usize ldz, usize n,
+                               Complex<R>* V, usize ldv, Complex<R>* evals, Allocator* alloc) noexcept {
     using C = Complex<R>;
     if (n == 0) return;
 
     R a_max = R(0), b_max = R(0);
-    for (usize i = 0; i < n * n; ++i) {
-        a_max = linalg_detail::linalg_max(a_max, keel::abs(AA[i]));
-        b_max = linalg_detail::linalg_max(b_max, keel::abs(BB[i]));
+    for (usize j = 0; j < n; ++j) {
+        for (usize i = 0; i < n; ++i) {
+            a_max = linalg_detail::linalg_max(a_max, keel::abs(AA[i + j * ldaa]));
+            b_max = linalg_detail::linalg_max(b_max, keel::abs(BB[i + j * ldbb]));
+        }
     }
     const R eps = Limits<R>::kEpsilon;
     const R ab_scale = linalg_detail::linalg_max(R(1), linalg_detail::linalg_max(a_max, b_max));
@@ -1273,11 +1329,11 @@ void qz_real_eigenvectors_impl(const R* AA, const R* BB, const R* Z, usize n, Co
 
     usize k = 0;
     while (k < n) {
-        if (k + 1 < n && AA[(k + 1) + k * n] != R(0)) {
+        if (k + 1 < n && AA[(k + 1) + k * ldaa] != R(0)) {
             // 2x2 complex conjugate generalized eigenvalue block
-            const R a00 = AA[k + k * n], a01 = AA[k + (k + 1) * n], a10 = AA[(k + 1) + k * n],
-                    a11 = AA[(k + 1) + (k + 1) * n];
-            const R b00 = BB[k + k * n], b01 = BB[k + (k + 1) * n], b11 = BB[(k + 1) + (k + 1) * n];
+            const R a00 = AA[k + k * ldaa], a01 = AA[k + (k + 1) * ldaa], a10 = AA[(k + 1) + k * ldaa],
+                    a11 = AA[(k + 1) + (k + 1) * ldaa];
+            const R b00 = BB[k + k * ldbb], b01 = BB[k + (k + 1) * ldbb], b11 = BB[(k + 1) + (k + 1) * ldbb];
             const R qa = b00 * b11;
             const R qb = -(a00 * b11 + a11 * b00 - a10 * b01);
             const R qc = a00 * a11 - a01 * a10;
@@ -1299,15 +1355,17 @@ void qz_real_eigenvectors_impl(const R* AA, const R* BB, const R* Z, usize n, Co
             for (isize i = as<isize>(k) - 1; i >= 0; --i) {
                 const usize ui = as<usize>(i);
                 C sum = zero_val<C>();
-                for (usize j = ui + 1; j <= k + 1; ++j) sum += (beta * AA[ui + j * n] - alpha * BB[ui + j * n]) * Y[j + k * n];
-                C denom = beta * AA[ui + ui * n] - alpha * BB[ui + ui * n];
+                for (usize j = ui + 1; j <= k + 1; ++j) {
+                    sum += (beta * AA[ui + j * ldaa] - alpha * BB[ui + j * ldbb]) * Y[j + k * n];
+                }
+                C denom = beta * AA[ui + ui * ldaa] - alpha * BB[ui + ui * ldbb];
                 if (keel::abs(denom) < smin) denom = C(smin, R(0));
                 Y[ui + k * n] = -sum / denom;
             }
             for (usize i = 0; i <= k + 1; ++i) Y[i + (k + 1) * n] = keel::conj(Y[i + k * n]);
             k += 2;
         } else {
-            C alpha(AA[k + k * n], R(0)), beta(BB[k + k * n], R(0));
+            C alpha(AA[k + k * ldaa], R(0)), beta(BB[k + k * ldbb], R(0));
             if (keel::abs(beta) > b_zero_tol) {
                 evals[k] = alpha / beta;
             } else if (keel::abs(alpha) > a_zero_tol) {
@@ -1324,8 +1382,10 @@ void qz_real_eigenvectors_impl(const R* AA, const R* BB, const R* Z, usize n, Co
             for (isize i = as<isize>(k) - 1; i >= 0; --i) {
                 const usize ui = as<usize>(i);
                 C sum = zero_val<C>();
-                for (usize j = ui + 1; j <= k; ++j) sum += (beta * AA[ui + j * n] - alpha * BB[ui + j * n]) * Y[j + k * n];
-                C denom = beta * AA[ui + ui * n] - alpha * BB[ui + ui * n];
+                for (usize j = ui + 1; j <= k; ++j) {
+                    sum += (beta * AA[ui + j * ldaa] - alpha * BB[ui + j * ldbb]) * Y[j + k * n];
+                }
+                C denom = beta * AA[ui + ui * ldaa] - alpha * BB[ui + ui * ldbb];
                 if (keel::abs(denom) < smin) denom = C(smin, R(0));
                 Y[ui + k * n] = -sum / denom;
             }
@@ -1334,42 +1394,174 @@ void qz_real_eigenvectors_impl(const R* AA, const R* BB, const R* Z, usize n, Co
     }
 
     Array<C> Zc(n * n, zero_val<C>(), scratch.allocator());
-    for (usize i = 0; i < n * n; ++i) Zc[i] = C(Z[i], R(0));
-    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one_val<C>(), Zc.data(), n, Y.data(), n,
-         zero_val<C>(), V, n);
     for (usize j = 0; j < n; ++j) {
-        const R nrm = nrm2(n, V + j * n);
-        if (nrm > R(0)) scal(n, R(1) / nrm, V + j * n);
+        for (usize i = 0; i < n; ++i) Zc[i + j * n] = C(Z[i + j * ldz], R(0));
+    }
+    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, one_val<C>(), Zc.data(), n, Y.data(), n,
+         zero_val<C>(), V, ldv);
+    for (usize j = 0; j < n; ++j) {
+        const R nrm = nrm2(n, V + j * ldv);
+        if (nrm > R(0)) scal(n, R(1) / nrm, V + j * ldv);
     }
 }
 
 } // namespace
 
+namespace lapack {
+
+template <RealScalar R>
+bool qz_real(
+    usize n,
+    const R* a,
+    usize lda,
+    const R* b,
+    usize ldb,
+    R* aa,
+    usize ldaa,
+    R* bb,
+    usize ldbb,
+    R* q,
+    usize ldq,
+    R* z,
+    usize ldz,
+    Allocator* alloc
+) {
+    return qz_real_strided_impl(a, lda, b, ldb, n, aa, ldaa, bb, ldbb, q, ldq, z, ldz, alloc);
+}
+
+template <RealScalar R>
+void ordqz_real(
+    usize n,
+    R* aa,
+    usize ldaa,
+    R* bb,
+    usize ldbb,
+    R* q,
+    usize ldq,
+    R* z,
+    usize ldz,
+    const u8* select,
+    Allocator* alloc
+) {
+    ordqz_real_impl(aa, ldaa, bb, ldbb, q, ldq, z, ldz, n, select, alloc);
+}
+
+template <RealScalar R>
+void qz_real_eigenvectors(
+    usize n,
+    const R* aa,
+    usize ldaa,
+    const R* bb,
+    usize ldbb,
+    const R* z,
+    usize ldz,
+    ComplexOf<R>* v,
+    usize ldv,
+    ComplexOf<R>* evals,
+    Allocator* alloc
+) {
+    qz_real_eigenvectors_impl(aa, ldaa, bb, ldbb, z, ldz, n, v, ldv, evals, alloc);
+}
+
+template <ComplexScalar C>
+bool qz_complex(
+    usize n,
+    const C* a,
+    usize lda,
+    const C* b,
+    usize ldb,
+    C* aa,
+    usize ldaa,
+    C* bb,
+    usize ldbb,
+    C* q,
+    usize ldq,
+    C* z,
+    usize ldz,
+    Allocator* alloc
+) {
+    return qz_factor_c_strided_impl(a, lda, b, ldb, n, aa, ldaa, bb, ldbb, q, ldq, z, ldz, alloc);
+}
+
+template <ComplexScalar C>
+void ordqz_complex(
+    usize n,
+    C* aa,
+    usize ldaa,
+    C* bb,
+    usize ldbb,
+    C* q,
+    usize ldq,
+    C* z,
+    usize ldz,
+    const u8* select,
+    Allocator* alloc
+) {
+    ordqz_complex_impl(aa, ldaa, bb, ldbb, q, ldq, z, ldz, n, select, alloc);
+}
+
+template <ComplexScalar C>
+void qz_complex_eigenvectors(
+    usize n,
+    const C* aa,
+    usize ldaa,
+    const C* bb,
+    usize ldbb,
+    const C* z,
+    usize ldz,
+    C* v,
+    usize ldv,
+    C* evals,
+    Allocator* alloc
+) {
+    qz_eigenvectors_c_impl(aa, ldaa, bb, ldbb, z, ldz, n, v, ldv, evals, alloc);
+}
+
+template bool qz_real<f32>(usize, const f32*, usize, const f32*, usize, f32*, usize, f32*, usize, f32*, usize, f32*, usize, Allocator*);
+template bool qz_real<f64>(usize, const f64*, usize, const f64*, usize, f64*, usize, f64*, usize, f64*, usize, f64*, usize, Allocator*);
+
+template void ordqz_real<f32>(usize, f32*, usize, f32*, usize, f32*, usize, f32*, usize, const u8*, Allocator*);
+template void ordqz_real<f64>(usize, f64*, usize, f64*, usize, f64*, usize, f64*, usize, const u8*, Allocator*);
+
+template void qz_real_eigenvectors<f32>(usize, const f32*, usize, const f32*, usize, const f32*, usize, c32*, usize, c32*, Allocator*);
+template void qz_real_eigenvectors<f64>(usize, const f64*, usize, const f64*, usize, const f64*, usize, c64*, usize, c64*, Allocator*);
+
+template bool qz_complex<c32>(usize, const c32*, usize, const c32*, usize, c32*, usize, c32*, usize, c32*, usize, c32*, usize, Allocator*);
+template bool qz_complex<c64>(usize, const c64*, usize, const c64*, usize, c64*, usize, c64*, usize, c64*, usize, c64*, usize, Allocator*);
+
+template void ordqz_complex<c32>(usize, c32*, usize, c32*, usize, c32*, usize, c32*, usize, const u8*, Allocator*);
+template void ordqz_complex<c64>(usize, c64*, usize, c64*, usize, c64*, usize, c64*, usize, const u8*, Allocator*);
+
+template void qz_complex_eigenvectors<c32>(usize, const c32*, usize, const c32*, usize, const c32*, usize, c32*, usize, c32*, Allocator*);
+template void qz_complex_eigenvectors<c64>(usize, const c64*, usize, const c64*, usize, const c64*, usize, c64*, usize, c64*, Allocator*);
+
+} // namespace lapack
+
 namespace detail {
 
 template <ComplexScalar C>
 bool qz_complex(const C* a, const C* b, usize n, C* aa, C* bb, C* q, C* z, Allocator* alloc) {
-    return qz_factor_c_impl(a, b, n, aa, bb, q, z, alloc);
+    return qz_factor_c_strided_impl(a, n, b, n, n, aa, n, bb, n, q, n, z, n, alloc);
 }
 
 template <ComplexScalar C>
 void ordqz_complex(C* aa, C* bb, C* q, C* z, usize n, const u8* select, Allocator* alloc) {
-    ordqz_complex_impl(aa, bb, q, z, n, select, alloc);
+    ordqz_complex_impl(aa, n, bb, n, q, n, z, n, n, select, alloc);
 }
 
 template <ComplexScalar C>
 void qz_complex_eigenvectors(const C* aa, const C* bb, const C* z, usize n, C* v, C* evals, Allocator* alloc) {
-    qz_eigenvectors_c_impl(aa, bb, z, n, v, evals, alloc);
+    qz_eigenvectors_c_impl(aa, n, bb, n, z, n, n, v, n, evals, alloc);
 }
 
 template <RealScalar R>
 bool qz_real(const R* a, const R* b, usize n, R* aa, R* bb, R* q, R* z, Allocator* alloc) {
-    return qz_real_impl(a, b, n, aa, bb, q, z, alloc);
+    return qz_real_strided_impl(a, n, b, n, n, aa, n, bb, n, q, n, z, n, alloc);
 }
 
 template <RealScalar R>
 void ordqz_real(R* aa, R* bb, R* q, R* z, usize n, const u8* select, Allocator* alloc) {
-    ordqz_real_impl(aa, bb, q, z, n, select, alloc);
+    ordqz_real_impl(aa, n, bb, n, q, n, z, n, n, select, alloc);
 }
 
 template <RealScalar R>
@@ -1382,7 +1574,7 @@ void qz_real_eigenvectors(
     ComplexOf<R>* evals,
     Allocator* alloc
 ) {
-    qz_real_eigenvectors_impl(aa, bb, z, n, v, evals, alloc);
+    qz_real_eigenvectors_impl(aa, n, bb, n, z, n, n, v, n, evals, alloc);
 }
 
 template bool qz_complex<c32>(const c32*, const c32*, usize, c32*, c32*, c32*, c32*, Allocator*);

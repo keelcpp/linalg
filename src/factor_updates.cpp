@@ -39,7 +39,7 @@ inline void apply_rot_cols(T* M, usize ld, usize nrows, usize i, usize j, RealOf
 }
 
 template <typename T>
-void balance_permute(T* B, usize n, usize& low, usize& high, usize* perm) noexcept {
+void balance_permute(T* B, usize ldb, usize n, usize& low, usize& high, usize* perm) noexcept {
     if (perm != nullptr) {
         for (usize i = 0; i < n; ++i) perm[i] = i;
     }
@@ -62,7 +62,7 @@ void balance_permute(T* B, usize n, usize& low, usize& high, usize* perm) noexce
             bool isolated = true;
             for (usize j = low; j <= high; ++j) {
                 if (j == ui) continue;
-                if (B[ui + j * n] != T(0)) {
+                if (B[ui + j * ldb] != T(0)) {
                     isolated = false;
                     break;
                 }
@@ -70,8 +70,8 @@ void balance_permute(T* B, usize n, usize& low, usize& high, usize* perm) noexce
             if (isolated) {
                 if (perm != nullptr) perm[high] = ui;
                 if (ui != high) {
-                    for (usize k = 0; k < n; ++k) keel::swap(B[ui + k * n], B[high + k * n]);
-                    for (usize k = 0; k < n; ++k) keel::swap(B[k + ui * n], B[k + high * n]);
+                    for (usize k = 0; k < n; ++k) keel::swap(B[ui + k * ldb], B[high + k * ldb]);
+                    for (usize k = 0; k < n; ++k) keel::swap(B[k + ui * ldb], B[k + high * ldb]);
                 }
                 if (high == 0) break;
                 --high;
@@ -86,7 +86,7 @@ void balance_permute(T* B, usize n, usize& low, usize& high, usize* perm) noexce
             bool isolated = true;
             for (usize i = low; i <= high; ++i) {
                 if (i == j) continue;
-                if (B[i + j * n] != T(0)) {
+                if (B[i + j * ldb] != T(0)) {
                     isolated = false;
                     break;
                 }
@@ -94,8 +94,8 @@ void balance_permute(T* B, usize n, usize& low, usize& high, usize* perm) noexce
             if (isolated) {
                 if (perm != nullptr) perm[low] = j;
                 if (j != low) {
-                    for (usize k = 0; k < n; ++k) keel::swap(B[j + k * n], B[low + k * n]);
-                    for (usize k = 0; k < n; ++k) keel::swap(B[k + j * n], B[k + low * n]);
+                    for (usize k = 0; k < n; ++k) keel::swap(B[j + k * ldb], B[low + k * ldb]);
+                    for (usize k = 0; k < n; ++k) keel::swap(B[k + j * ldb], B[k + low * ldb]);
                 }
                 ++low;
                 found = true;
@@ -106,7 +106,7 @@ void balance_permute(T* B, usize n, usize& low, usize& high, usize* perm) noexce
 }
 
 template <typename T>
-void balance_scale(T* B, usize n, RealOf<T>* d, usize low, usize high) noexcept {
+void balance_scale(T* B, usize ldb, usize n, RealOf<T>* d, usize low, usize high) noexcept {
     using R = RealOf<T>;
     constexpr R kRadix = R(2);
     constexpr R kSqrdx = kRadix * kRadix;
@@ -123,8 +123,8 @@ void balance_scale(T* B, usize n, RealOf<T>* d, usize low, usize high) noexcept 
             R c = R(0);
             for (usize j = low; j <= high; ++j) {
                 if (j == i) continue;
-                r += keel::abs(B[i + j * n]);
-                c += keel::abs(B[j + i * n]);
+                r += keel::abs(B[i + j * ldb]);
+                c += keel::abs(B[j + i * ldb]);
             }
             if (!keel::is_finite(r) || !keel::is_finite(c)) return;
             if (r == R(0) || c == R(0)) continue;
@@ -144,15 +144,15 @@ void balance_scale(T* B, usize n, RealOf<T>* d, usize low, usize high) noexcept 
             if ((c + r) / f < kThreshold * s) {
                 done = false;
                 d[i] *= f;
-                for (usize j = low; j <= high; ++j) B[i + j * n] /= f;
-                for (usize j = low; j <= high; ++j) B[j + i * n] *= f;
+                for (usize j = low; j <= high; ++j) B[i + j * ldb] /= f;
+                for (usize j = low; j <= high; ++j) B[j + i * ldb] *= f;
             }
         }
     }
 }
 
 template <typename T>
-void balance_matrix_impl(T* B, usize n, bool permute, RealOf<T>* scale, usize* perm, usize* low_out,
+void balance_matrix_impl(T* B, usize ldb, usize n, bool permute, RealOf<T>* scale, usize* perm, usize* low_out,
                          usize* high_out) noexcept {
     usize low = 0;
     usize high = (n > 0) ? (n - 1) : 0;
@@ -163,11 +163,11 @@ void balance_matrix_impl(T* B, usize n, bool permute, RealOf<T>* scale, usize* p
     }
 
     if (permute) {
-        balance_permute(B, n, low, high, perm);
+        balance_permute(B, ldb, n, low, high, perm);
     } else if (perm != nullptr) {
         for (usize i = 0; i < n; ++i) perm[i] = i;
     }
-    balance_scale(B, n, scale, low, high);
+    balance_scale(B, ldb, n, scale, low, high);
 
     if (low_out != nullptr) *low_out = low;
     if (high_out != nullptr) *high_out = high;
@@ -180,39 +180,41 @@ void balance_matrix_impl(T* B, usize n, bool permute, RealOf<T>* scale, usize* p
 // ============================================================================
 
 template <typename T>
-void qr_update_impl(T* Q, T* R_mat, usize m, usize n, const T* u, const T* v, Allocator* alloc) noexcept {
+void qr_update_impl(T* Q, usize ldq, T* R_mat, usize ldr, usize m, usize n, const T* u, isize incu, const T* v,
+                    isize incv, Allocator* alloc) noexcept {
     using R = RealOf<T>;
     if (m == 0) return;
 
     ArenaTemp scratch = get_scratch(alloc);
     Array<T> w(m, zero_val<T>(), scratch.allocator());
 
-    gemv(MatrixTranspose::ConjTrans, m, m, one_val<T>(), Q, m, u, 1, zero_val<T>(), w.data(), 1);
+    gemv(MatrixTranspose::ConjTrans, m, m, one_val<T>(), Q, ldq, u, incu, zero_val<T>(), w.data(), 1);
 
     for (usize i = m - 1; i > 0; --i) {
         R c = R(0);
         T s = zero_val<T>();
         givens_rot(w[i - 1], w[i], c, s);
         w[i] = zero_val<T>();
-        apply_rot_rows(R_mat, m, n, i - 1, i, c, s);
-        apply_rot_cols(Q, m, m, i - 1, i, c, s);
+        apply_rot_rows(R_mat, ldr, n, i - 1, i, c, s);
+        apply_rot_cols(Q, ldq, m, i - 1, i, c, s);
     }
 
     const T w0 = w[0];
+    const isize v_base = (incv < 0 && n > 1) ? (-as<isize>(n - 1) * incv) : isize{0};
     for (usize j = 0; j < n; ++j) {
-        R_mat[0 + j * m] += w0 * conj_val(v[j]);
+        R_mat[0 + j * ldr] += w0 * conj_val(v[v_base + as<isize>(j) * incv]);
     }
 
     const usize kmax = linalg_detail::linalg_min(m - 1, n);
     for (usize i = 0; i < kmax; ++i) {
         R c = R(0);
         T s = zero_val<T>();
-        givens_rot(R_mat[i + i * m], R_mat[i + 1 + i * m], c, s);
-        R_mat[i + 1 + i * m] = zero_val<T>();
+        givens_rot(R_mat[i + i * ldr], R_mat[i + 1 + i * ldr], c, s);
+        R_mat[i + 1 + i * ldr] = zero_val<T>();
         if (i + 1 < n) {
-            apply_rot_rows(R_mat + (i + 1) * m, m, n - i - 1, i, i + 1, c, s);
+            apply_rot_rows(R_mat + (i + 1) * ldr, ldr, n - i - 1, i, i + 1, c, s);
         }
-        apply_rot_cols(Q, m, m, i, i + 1, c, s);
+        apply_rot_cols(Q, ldq, m, i, i + 1, c, s);
     }
 }
 
@@ -354,31 +356,33 @@ void qr_delete_row_impl(const T* Q_in, const T* R_in, usize m, usize n, usize ro
 }
 
 template <typename T>
-bool cholesky_update_impl(T* R_mat, usize n, const T* x, bool downdate, Allocator* alloc) noexcept {
+bool cholesky_update_impl(T* R_mat, usize ldr, usize n, const T* x, isize incx, bool downdate,
+                          Allocator* alloc) noexcept {
     using R = RealOf<T>;
     if (n == 0) return true;
 
     ArenaTemp scratch = get_scratch(alloc);
+    const isize x_base = (incx < 0 && n > 1) ? (-as<isize>(n - 1) * incx) : isize{0};
 
     if (!downdate) {
         Array<T> xb(n, zero_val<T>(), scratch.allocator());
-        for (usize j = 0; j < n; ++j) xb[j] = conj_val(x[j]);
+        for (usize j = 0; j < n; ++j) xb[j] = conj_val(x[x_base + as<isize>(j) * incx]);
 
         for (usize k = 0; k < n; ++k) {
             R c = R(0);
             T s = zero_val<T>();
-            givens_rot(R_mat[k + k * n], xb[k], c, s);
+            givens_rot(R_mat[k + k * ldr], xb[k], c, s);
             if (k + 1 < n) {
-                rot(n - k - 1, R_mat + k + (k + 1) * n, as<isize>(n), xb.data() + k + 1, 1, c, s);
+                rot(n - k - 1, R_mat + k + (k + 1) * ldr, as<isize>(ldr), xb.data() + k + 1, 1, c, s);
             }
             if constexpr (kIsComplex<T>) {
-                const R r_abs = abs_mod(R_mat[k + k * n]);
+                const R r_abs = abs_mod(R_mat[k + k * ldr]);
                 if (r_abs > R(0)) {
-                    const T ph = conj_val(R_mat[k + k * n]) / r_abs;
-                    R_mat[k + k * n] = T(r_abs, R(0));
-                    for (usize j = k + 1; j < n; ++j) R_mat[k + j * n] *= ph;
+                    const T ph = conj_val(R_mat[k + k * ldr]) / r_abs;
+                    R_mat[k + k * ldr] = T(r_abs, R(0));
+                    for (usize j = k + 1; j < n; ++j) R_mat[k + j * ldr] *= ph;
                 } else {
-                    R_mat[k + k * n] = zero_val<T>();
+                    R_mat[k + k * ldr] = zero_val<T>();
                 }
             }
         }
@@ -387,18 +391,18 @@ bool cholesky_update_impl(T* R_mat, usize n, const T* x, bool downdate, Allocato
 
     for (usize j = 0; j < n; ++j) {
         for (usize i = j + 1; i < n; ++i) {
-            R_mat[i + j * n] = zero_val<T>();
+            R_mat[i + j * ldr] = zero_val<T>();
         }
     }
 
     Array<T> p(n, zero_val<T>(), scratch.allocator());
     R norm_sq = R(0);
     for (usize k = 0; k < n; ++k) {
-        const T rkk_conj = conj_val(R_mat[k + k * n]);
+        const T rkk_conj = conj_val(R_mat[k + k * ldr]);
         const R rkk_abs = abs_mod(rkk_conj);
         if (!(rkk_abs > R(0)) || !keel::is_finite(rkk_abs)) return false;
-        T sum = x[k];
-        for (usize i = 0; i < k; ++i) sum -= conj_val(R_mat[i + k * n]) * p[i];
+        T sum = x[x_base + as<isize>(k) * incx];
+        for (usize i = 0; i < k; ++i) sum -= conj_val(R_mat[i + k * ldr]) * p[i];
         if (!keel::is_finite(abs_mod(sum))) return false;
         const T pk = sum / rkk_conj;
         p[k] = pk;
@@ -419,28 +423,83 @@ bool cholesky_update_impl(T* R_mat, usize n, const T* x, bool downdate, Allocato
         const T s_conj = conj_val(s);
         alpha = scale;
         for (usize j = k; j < n; ++j) {
-            const T rkj = R_mat[k + j * n];
-            R_mat[k + j * n] = c * rkj - s * z[j];
+            const T rkj = R_mat[k + j * ldr];
+            R_mat[k + j * ldr] = c * rkj - s * z[j];
             z[j] = s_conj * rkj + c * z[j];
         }
         if constexpr (kIsComplex<T>) {
-            const R d_abs = abs_mod(R_mat[k + k * n]);
+            const R d_abs = abs_mod(R_mat[k + k * ldr]);
             if (!(d_abs > R(0))) return false;
-            const T ph = conj_val(R_mat[k + k * n]) / d_abs;
-            R_mat[k + k * n] = T(d_abs, R(0));
-            for (usize j = k + 1; j < n; ++j) R_mat[k + j * n] *= ph;
+            const T ph = conj_val(R_mat[k + k * ldr]) / d_abs;
+            R_mat[k + k * ldr] = T(d_abs, R(0));
+            for (usize j = k + 1; j < n; ++j) R_mat[k + j * ldr] *= ph;
         } else {
-            if (!(R_mat[k + k * n] > R(0))) return false;
+            if (!(R_mat[k + k * ldr] > R(0))) return false;
         }
     }
     return true;
 }
 
+namespace lapack {
+
+template <LinalgScalar T>
+void qr_update(
+    usize m,
+    usize n,
+    const T* u,
+    isize incu,
+    const T* v,
+    isize incv,
+    T* q,
+    usize ldq,
+    T* r_mat,
+    usize ldr,
+    Allocator* alloc
+) {
+    qr_update_impl(q, ldq, r_mat, ldr, m, n, u, incu, v, incv, alloc);
+}
+
+template <LinalgScalar T>
+bool cholesky_update(usize n, T* r_mat, usize ldr, const T* x, isize incx, bool downdate, Allocator* alloc) {
+    return cholesky_update_impl(r_mat, ldr, n, x, incx, downdate, alloc);
+}
+
+template <LinalgScalar T>
+void balance_matrix(
+    usize n,
+    T* b,
+    usize ldb,
+    bool permute,
+    RealOf<T>* scale,
+    usize* perm,
+    usize* low_out,
+    usize* high_out
+) noexcept {
+    balance_matrix_impl(b, ldb, n, permute, scale, perm, low_out, high_out);
+}
+
+template void qr_update<f32>(usize, usize, const f32*, isize, const f32*, isize, f32*, usize, f32*, usize, Allocator*);
+template void qr_update<f64>(usize, usize, const f64*, isize, const f64*, isize, f64*, usize, f64*, usize, Allocator*);
+template void qr_update<c32>(usize, usize, const c32*, isize, const c32*, isize, c32*, usize, c32*, usize, Allocator*);
+template void qr_update<c64>(usize, usize, const c64*, isize, const c64*, isize, c64*, usize, c64*, usize, Allocator*);
+
+template bool cholesky_update<f32>(usize, f32*, usize, const f32*, isize, bool, Allocator*);
+template bool cholesky_update<f64>(usize, f64*, usize, const f64*, isize, bool, Allocator*);
+template bool cholesky_update<c32>(usize, c32*, usize, const c32*, isize, bool, Allocator*);
+template bool cholesky_update<c64>(usize, c64*, usize, const c64*, isize, bool, Allocator*);
+
+template void balance_matrix<f32>(usize, f32*, usize, bool, f32*, usize*, usize*, usize*) noexcept;
+template void balance_matrix<f64>(usize, f64*, usize, bool, f64*, usize*, usize*, usize*) noexcept;
+template void balance_matrix<c32>(usize, c32*, usize, bool, f32*, usize*, usize*, usize*) noexcept;
+template void balance_matrix<c64>(usize, c64*, usize, bool, f64*, usize*, usize*, usize*) noexcept;
+
+} // namespace lapack
+
 namespace detail {
 
 template <LinalgScalar T>
 void qr_update(usize m, usize n, const T* u, const T* v, T* q, T* r_mat, Allocator* alloc) {
-    qr_update_impl(q, r_mat, m, n, u, v, alloc);
+    qr_update_impl(q, m, r_mat, m, m, n, u, 1, v, 1, alloc);
 }
 
 template <LinalgScalar T>
@@ -484,7 +543,7 @@ void qr_delete_row(
 
 template <LinalgScalar T>
 bool cholesky_update(T* r_mat, usize n, const T* x, bool downdate, Allocator* alloc) {
-    return cholesky_update_impl(r_mat, n, x, downdate, alloc);
+    return cholesky_update_impl(r_mat, n, n, x, 1, downdate, alloc);
 }
 
 template <LinalgScalar T>
@@ -497,7 +556,7 @@ void balance_matrix(
     usize* low_out,
     usize* high_out
 ) noexcept {
-    balance_matrix_impl(b, n, permute, scale, perm, low_out, high_out);
+    balance_matrix_impl(b, n, n, permute, scale, perm, low_out, high_out);
 }
 
 template void qr_update<f32>(usize, usize, const f32*, const f32*, f32*, f32*, Allocator*);

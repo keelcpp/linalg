@@ -123,7 +123,89 @@ using ComplexOf = typename ScalarTraits<T>::ComplexType;
 
 namespace detail {
 
+using ::keel::detail::ConvertibleTo;
 using ::keel::detail::kIsStridedMdRef;
+
+/// Returns `true` when a 2D strided view is contiguous column-major in memory (`stride(0) == 1`, `stride(1) == rows`).
+template <typename T>
+[[nodiscard]] constexpr bool is_contiguous_col_major(StridedMatRef<T> m) noexcept {
+    if (m.empty()) return true;
+    const usize r = m.rows();
+    const usize c = m.cols();
+    if (r > 1 && m.stride(0) != 1) return false;
+    if (c > 1 && m.stride(1) != r) return false;
+    return true;
+}
+
+template <typename T>
+[[nodiscard]] constexpr bool is_contiguous_col_major(MutStridedMatRef<T> m) noexcept {
+    return is_contiguous_col_major<T>(StridedMatRef<T>(m));
+}
+
+/// Rejects degenerate self-aliasing strides on mutable 2D strided outputs.
+template <typename T>
+[[nodiscard]] constexpr bool is_valid_mut_strided_mat(MutStridedMatRef<T> m) noexcept {
+    if (m.empty()) return true;
+    const usize r = m.rows();
+    const usize c = m.cols();
+    if (r > 1 && m.stride(0) == 0) return false;
+    if (c > 1 && m.stride(1) == 0) return false;
+    if (r > 1 && c > 1 && m.stride(0) == m.stride(1)) return false;
+    return true;
+}
+
+template <typename T>
+constexpr void pack_col_major(StridedMatRef<T> src, T* dst) noexcept {
+    const usize m = src.rows();
+    const usize n = src.cols();
+    for (usize j = 0; j < n; ++j) {
+        for (usize i = 0; i < m; ++i) {
+            dst[i + j * m] = src(i, j);
+        }
+    }
+}
+
+template <typename T>
+constexpr void unpack_col_major(const T* src, MutStridedMatRef<T> dst) noexcept {
+    const usize m = dst.rows();
+    const usize n = dst.cols();
+    for (usize j = 0; j < n; ++j) {
+        for (usize i = 0; i < m; ++i) {
+            dst(i, j) = src[i + j * m];
+        }
+    }
+}
+
+template <typename T>
+[[nodiscard]] constexpr bool is_contiguous_vec(StridedVecRef<T> v) noexcept {
+    return v.size() <= 1 || v.stride(0) == 1;
+}
+
+template <typename T>
+[[nodiscard]] constexpr bool is_contiguous_vec(MutStridedVecRef<T> v) noexcept {
+    return v.size() <= 1 || v.stride(0) == 1;
+}
+
+template <typename T>
+[[nodiscard]] constexpr bool is_valid_mut_strided_vec(MutStridedVecRef<T> v) noexcept {
+    return v.size() <= 1 || v.stride(0) != 0;
+}
+
+template <typename T>
+constexpr void pack_vec(StridedVecRef<T> src, T* dst) noexcept {
+    const usize n = src.size();
+    for (usize i = 0; i < n; ++i) {
+        dst[i] = src[i];
+    }
+}
+
+template <typename T>
+constexpr void unpack_vec(const T* src, MutStridedVecRef<T> dst) noexcept {
+    const usize n = dst.size();
+    for (usize i = 0; i < n; ++i) {
+        dst[i] = src[i];
+    }
+}
 
 /// Validates whether a 2D strided view has unit row stride (`stride(0) == 1` when `rows > 1`)
 /// and column stride `lda >= max(1, rows)` suitable for column-major BLAS/LAPACK kernels.

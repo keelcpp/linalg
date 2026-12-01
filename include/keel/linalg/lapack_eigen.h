@@ -1,5 +1,6 @@
 #pragma once
 
+#include "keel/arena.h"
 #include "keel/error.h"
 #include "keel/linalg/types.h"
 #include "keel/md_ref.h"
@@ -158,6 +159,139 @@ template <ComplexScalar C>
     Allocator* alloc = nullptr
 );
 
+template <LinalgScalar T>
+void balance_matrix(
+    usize n,
+    T* b,
+    usize ldb,
+    bool permute,
+    RealOf<T>* scale,
+    usize* perm = nullptr,
+    usize* low_out = nullptr,
+    usize* high_out = nullptr
+) noexcept;
+
+template <LinalgScalar T>
+void hess_reduce(usize n, T* h, usize ldh, T* p, usize ldp, Allocator* alloc = nullptr);
+
+template <RealScalar R>
+void ordschur_real(
+    usize n,
+    R* u,
+    usize ldu,
+    R* t,
+    usize ldt,
+    const u8* select,
+    Allocator* alloc = nullptr
+);
+
+template <ComplexScalar C>
+void ordschur_complex(
+    usize n,
+    C* u,
+    usize ldu,
+    C* t,
+    usize ldt,
+    const u8* select,
+    Allocator* alloc = nullptr
+);
+
+template <RealScalar R>
+[[nodiscard]] bool qz_real(
+    usize n,
+    const R* a,
+    usize lda,
+    const R* b,
+    usize ldb,
+    R* aa,
+    usize ldaa,
+    R* bb,
+    usize ldbb,
+    R* q,
+    usize ldq,
+    R* z,
+    usize ldz,
+    Allocator* alloc = nullptr
+);
+
+template <RealScalar R>
+void ordqz_real(
+    usize n,
+    R* aa,
+    usize ldaa,
+    R* bb,
+    usize ldbb,
+    R* q,
+    usize ldq,
+    R* z,
+    usize ldz,
+    const u8* select,
+    Allocator* alloc = nullptr
+);
+
+template <RealScalar R>
+void qz_real_eigenvectors(
+    usize n,
+    const R* aa,
+    usize ldaa,
+    const R* bb,
+    usize ldbb,
+    const R* z,
+    usize ldz,
+    ComplexOf<R>* v,
+    usize ldv,
+    ComplexOf<R>* evals,
+    Allocator* alloc = nullptr
+);
+
+template <ComplexScalar C>
+[[nodiscard]] bool qz_complex(
+    usize n,
+    const C* a,
+    usize lda,
+    const C* b,
+    usize ldb,
+    C* aa,
+    usize ldaa,
+    C* bb,
+    usize ldbb,
+    C* q,
+    usize ldq,
+    C* z,
+    usize ldz,
+    Allocator* alloc = nullptr
+);
+
+template <ComplexScalar C>
+void ordqz_complex(
+    usize n,
+    C* aa,
+    usize ldaa,
+    C* bb,
+    usize ldbb,
+    C* q,
+    usize ldq,
+    C* z,
+    usize ldz,
+    const u8* select,
+    Allocator* alloc = nullptr
+);
+
+template <ComplexScalar C>
+void qz_complex_eigenvectors(
+    usize n,
+    const C* aa,
+    usize ldaa,
+    const C* bb,
+    usize ldbb,
+    const C* z,
+    usize ldz,
+    C* v,
+    usize ldv,
+    C* evals,
+    Allocator* alloc = nullptr
+);
+
 extern template void tridiag_factor<f32>(MatrixUplo, usize, f32*, usize, f32*, f32*, f32*, Allocator*);
 extern template void tridiag_factor<f64>(MatrixUplo, usize, f64*, usize, f64*, f64*, f64*, Allocator*);
 extern template void tridiag_factor<c32>(MatrixUplo, usize, c32*, usize, f32*, f32*, c32*, Allocator*);
@@ -207,6 +341,40 @@ extern template bool schur_real<f64>(EigJob, usize, f64*, usize, f64*, usize, c6
 
 extern template bool schur_complex<c32>(EigJob, usize, c32*, usize, c32*, usize, c32*, Allocator*);
 extern template bool schur_complex<c64>(EigJob, usize, c64*, usize, c64*, usize, c64*, Allocator*);
+
+extern template void balance_matrix<f32>(usize, f32*, usize, bool, f32*, usize*, usize*, usize*) noexcept;
+extern template void balance_matrix<f64>(usize, f64*, usize, bool, f64*, usize*, usize*, usize*) noexcept;
+extern template void balance_matrix<c32>(usize, c32*, usize, bool, f32*, usize*, usize*, usize*) noexcept;
+extern template void balance_matrix<c64>(usize, c64*, usize, bool, f64*, usize*, usize*, usize*) noexcept;
+
+extern template void hess_reduce<f32>(usize, f32*, usize, f32*, usize, Allocator*);
+extern template void hess_reduce<f64>(usize, f64*, usize, f64*, usize, Allocator*);
+extern template void hess_reduce<c32>(usize, c32*, usize, c32*, usize, Allocator*);
+extern template void hess_reduce<c64>(usize, c64*, usize, c64*, usize, Allocator*);
+
+extern template void ordschur_real<f32>(usize, f32*, usize, f32*, usize, const u8*, Allocator*);
+extern template void ordschur_real<f64>(usize, f64*, usize, f64*, usize, const u8*, Allocator*);
+
+extern template void ordschur_complex<c32>(usize, c32*, usize, c32*, usize, const u8*, Allocator*);
+extern template void ordschur_complex<c64>(usize, c64*, usize, c64*, usize, const u8*, Allocator*);
+
+extern template bool qz_real<f32>(usize, const f32*, usize, const f32*, usize, f32*, usize, f32*, usize, f32*, usize, f32*, usize, Allocator*);
+extern template bool qz_real<f64>(usize, const f64*, usize, const f64*, usize, f64*, usize, f64*, usize, f64*, usize, f64*, usize, Allocator*);
+
+extern template void ordqz_real<f32>(usize, f32*, usize, f32*, usize, f32*, usize, f32*, usize, const u8*, Allocator*);
+extern template void ordqz_real<f64>(usize, f64*, usize, f64*, usize, f64*, usize, f64*, usize, const u8*, Allocator*);
+
+extern template void qz_real_eigenvectors<f32>(usize, const f32*, usize, const f32*, usize, const f32*, usize, c32*, usize, c32*, Allocator*);
+extern template void qz_real_eigenvectors<f64>(usize, const f64*, usize, const f64*, usize, const f64*, usize, c64*, usize, c64*, Allocator*);
+
+extern template bool qz_complex<c32>(usize, const c32*, usize, const c32*, usize, c32*, usize, c32*, usize, c32*, usize, c32*, usize, Allocator*);
+extern template bool qz_complex<c64>(usize, const c64*, usize, const c64*, usize, c64*, usize, c64*, usize, c64*, usize, c64*, usize, Allocator*);
+
+extern template void ordqz_complex<c32>(usize, c32*, usize, c32*, usize, c32*, usize, c32*, usize, const u8*, Allocator*);
+extern template void ordqz_complex<c64>(usize, c64*, usize, c64*, usize, c64*, usize, c64*, usize, const u8*, Allocator*);
+
+extern template void qz_complex_eigenvectors<c32>(usize, const c32*, usize, const c32*, usize, const c32*, usize, c32*, usize, c32*, Allocator*);
+extern template void qz_complex_eigenvectors<c64>(usize, const c64*, usize, const c64*, usize, const c64*, usize, c64*, usize, c64*, Allocator*);
 
 } // namespace keel::linalg::lapack
 
@@ -412,9 +580,42 @@ template <LinalgScalar T>
     if (b.cols() != n || scale.size() < n) return Error{ErrorCode::InvalidArgument};
     if (!perm.empty() && perm.size() < n) return Error{ErrorCode::InvalidArgument};
     BalanceBounds bounds{};
+    if (n == 0) return bounds;
     usize* perm_ptr = perm.empty() ? nullptr : perm.data();
-    detail::balance_matrix(b.data(), n, permute, scale.data(), perm_ptr, &bounds.low, &bounds.high);
+    lapack::balance_matrix(n, b.data(), n, permute, scale.data(), perm_ptr, &bounds.low, &bounds.high);
     return bounds;
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Result<BalanceBounds> balance_matrix(
+    bool permute,
+    MutStridedMatRef<T> b,
+    MutArrayRef<RealOf<T>> scale,
+    MutArrayRef<usize> perm = {}
+) noexcept {
+    const usize n = b.rows();
+    if (b.cols() != n || scale.size() < n) return Error{ErrorCode::InvalidArgument};
+    if (!perm.empty() && perm.size() < n) return Error{ErrorCode::InvalidArgument};
+    BalanceBounds bounds{};
+    if (n == 0) return bounds;
+    usize ldb = 1;
+    if (!detail::extract_col_major_lda(b.as_ref(), ldb)) return Error{ErrorCode::InvalidArgument};
+    usize* perm_ptr = perm.empty() ? nullptr : perm.data();
+    lapack::balance_matrix(n, b.data(), ldb, permute, scale.data(), perm_ptr, &bounds.low, &bounds.high);
+    return bounds;
+}
+
+template <AnyMutMatView MB>
+    requires(!IsSame<RemoveCvRef<MB>, MutMatRef<MatScalarOf<MB>>>) &&
+            (!IsSame<RemoveCvRef<MB>, MutStridedMatRef<MatScalarOf<MB>>>)
+[[nodiscard]] inline Result<BalanceBounds> balance_matrix(
+    bool permute,
+    MB b,
+    MutArrayRef<RealOf<MatScalarOf<MB>>> scale,
+    MutArrayRef<usize> perm = {}
+) noexcept {
+    using T = MatScalarOf<MB>;
+    return balance_matrix<T>(permute, MutStridedMatRef<T>(b), scale, perm);
 }
 
 template <LinalgScalar T>
@@ -850,6 +1051,58 @@ template <RealScalar R>
     return Error::ok();
 }
 
+template <RealScalar R>
+[[nodiscard]] inline Error eig_sym_generalized(
+    StridedMatRef<R> a,
+    StridedMatRef<ScalarOf<R>> b,
+    MutStridedMatRef<ScalarOf<R>> v_out,
+    MutArrayRef<ScalarOf<R>> d_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n || b.rows() != n || b.cols() != n || v_out.rows() != n || v_out.cols() != n || d_out.size() < n ||
+        !detail::is_valid_mut_strided_mat(v_out)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    if (detail::is_contiguous_col_major(a) && detail::is_contiguous_col_major(b) &&
+        detail::is_contiguous_col_major(v_out)) {
+        if (!detail::eig_sym_generalized(a.data(), b.data(), n, v_out.data(), d_out.data(), alloc)) {
+            return Error{ErrorCode::Singular};
+        }
+        return Error::ok();
+    }
+    ArenaTemp scratch = get_scratch(alloc);
+    auto a_tmp = scratch.alloc_slice<R>(n * n);
+    auto b_tmp = scratch.alloc_slice<R>(n * n);
+    auto v_tmp = scratch.alloc_slice<R>(n * n);
+    detail::pack_col_major(a, a_tmp.data());
+    detail::pack_col_major(b, b_tmp.data());
+    if (!detail::eig_sym_generalized(a_tmp.data(), b_tmp.data(), n, v_tmp.data(), d_out.data(), alloc)) {
+        return Error{ErrorCode::Singular};
+    }
+    detail::unpack_col_major(v_tmp.data(), v_out);
+    return Error::ok();
+}
+
+template <AnyMatView MA, AnyMatView MB, AnyMutMatView MV>
+    requires RealScalar<MatScalarOf<MA>> && IsSame<MatScalarOf<MA>, MatScalarOf<MB>> &&
+             IsSame<MatScalarOf<MA>, MatScalarOf<MV>> &&
+             (!(IsSame<RemoveCvRef<MA>, MatRef<MatScalarOf<MA>>> &&
+                detail::ConvertibleTo<MB, MatRef<MatScalarOf<MA>>> &&
+                IsSame<RemoveCvRef<MV>, MutMatRef<MatScalarOf<MA>>>)) &&
+             (!IsSame<RemoveCvRef<MA>, StridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error eig_sym_generalized(
+    MA a,
+    MB b,
+    MV v_out,
+    MutArrayRef<MatScalarOf<MA>> d_out,
+    Allocator* alloc = nullptr
+) {
+    using R = MatScalarOf<MA>;
+    return eig_sym_generalized<R>(StridedMatRef<R>(a), StridedMatRef<R>(b), MutStridedMatRef<R>(v_out), d_out, alloc);
+}
+
 template <LinalgScalar T>
 [[nodiscard]] inline Error eig_herm_generalized(
     GenEigType itype,
@@ -907,14 +1160,74 @@ template <RealScalar R>
     Allocator* alloc = nullptr
 ) {
     const usize n = a.rows();
-    if (a.cols() != n || b.rows() != n || b.cols() != n || k > n || v_out.rows() != n || v_out.cols() < k ||
+    if (a.cols() != n || b.rows() != n || b.cols() != n || k > n || (k > 0 && (v_out.rows() != n || v_out.cols() < k)) ||
         d_out.size() < k) {
         return Error{ErrorCode::InvalidArgument};
     }
+    if (n == 0 || k == 0) return Error::ok();
     if (!detail::eigs_sym_generalized_smallest_abs(a.data(), b.data(), n, k, v_out.data(), d_out.data(), alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
+}
+
+template <RealScalar R>
+[[nodiscard]] inline Error eigs_sym_generalized_smallest_abs(
+    StridedMatRef<R> a,
+    StridedMatRef<ScalarOf<R>> b,
+    usize k,
+    MutStridedMatRef<ScalarOf<R>> v_out,
+    MutArrayRef<ScalarOf<R>> d_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n || b.rows() != n || b.cols() != n || k > n ||
+        (k > 0 && (v_out.rows() != n || v_out.cols() < k || !detail::is_valid_mut_strided_mat(v_out))) ||
+        d_out.size() < k) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0 || k == 0) return Error::ok();
+    if (detail::is_contiguous_col_major(a) && detail::is_contiguous_col_major(b) &&
+        detail::is_contiguous_col_major(v_out)) {
+        if (!detail::eigs_sym_generalized_smallest_abs(a.data(), b.data(), n, k, v_out.data(), d_out.data(), alloc)) {
+            return Error{ErrorCode::NotConverged};
+        }
+        return Error::ok();
+    }
+    ArenaTemp scratch = get_scratch(alloc);
+    auto a_tmp = scratch.alloc_slice<R>(n * n);
+    auto b_tmp = scratch.alloc_slice<R>(n * n);
+    auto v_tmp = scratch.alloc_slice<R>(n * k);
+    detail::pack_col_major(a, a_tmp.data());
+    detail::pack_col_major(b, b_tmp.data());
+    if (!detail::eigs_sym_generalized_smallest_abs(a_tmp.data(), b_tmp.data(), n, k, v_tmp.data(), d_out.data(), alloc)) {
+        return Error{ErrorCode::NotConverged};
+    }
+    for (usize j = 0; j < k; ++j) {
+        for (usize i = 0; i < n; ++i) v_out(i, j) = v_tmp[i + j * n];
+    }
+    return Error::ok();
+}
+
+template <AnyMatView MA, AnyMatView MB, AnyMutMatView MV>
+    requires RealScalar<MatScalarOf<MA>> && IsSame<MatScalarOf<MA>, MatScalarOf<MB>> &&
+             IsSame<MatScalarOf<MA>, MatScalarOf<MV>> &&
+             (!(IsSame<RemoveCvRef<MA>, MatRef<MatScalarOf<MA>>> &&
+                detail::ConvertibleTo<MB, MatRef<MatScalarOf<MA>>> &&
+                IsSame<RemoveCvRef<MV>, MutMatRef<MatScalarOf<MA>>>)) &&
+             (!IsSame<RemoveCvRef<MA>, StridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error eigs_sym_generalized_smallest_abs(
+    MA a,
+    MB b,
+    usize k,
+    MV v_out,
+    MutArrayRef<MatScalarOf<MA>> d_out,
+    Allocator* alloc = nullptr
+) {
+    using R = MatScalarOf<MA>;
+    return eigs_sym_generalized_smallest_abs<R>(
+        StridedMatRef<R>(a), StridedMatRef<R>(b), k, MutStridedMatRef<R>(v_out), d_out, alloc
+    );
 }
 
 template <LinalgScalar T>
@@ -1154,8 +1467,39 @@ template <LinalgScalar T>
     if (h.cols() != n || p_out.rows() != n || p_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    detail::hess_reduce(h.data(), n, p_out.data(), alloc);
+    if (n == 0) return Error::ok();
+    lapack::hess_reduce(n, h.data(), n, p_out.data(), n, alloc);
     return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error hess_reduce(
+    MutStridedMatRef<T> h,
+    MutStridedMatRef<ScalarOf<T>> p_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = h.rows();
+    if (h.cols() != n || p_out.rows() != n || p_out.cols() != n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    usize ldh = 1;
+    usize ldp = 1;
+    if (!detail::extract_col_major_lda(h.as_ref(), ldh) || !detail::extract_col_major_lda(p_out.as_ref(), ldp)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    lapack::hess_reduce(n, h.data(), ldh, p_out.data(), ldp, alloc);
+    return Error::ok();
+}
+
+template <AnyMutMatView MH, AnyMutMatView MP>
+    requires IsSame<MatScalarOf<MH>, MatScalarOf<MP>> &&
+             (!(IsSame<RemoveCvRef<MH>, MutMatRef<MatScalarOf<MH>>> &&
+                IsSame<RemoveCvRef<MP>, MutMatRef<MatScalarOf<MH>>>)) &&
+             (!IsSame<RemoveCvRef<MH>, MutStridedMatRef<MatScalarOf<MH>>>)
+[[nodiscard]] inline Error hess_reduce(MH h, MP p_out, Allocator* alloc = nullptr) {
+    using T = MatScalarOf<MH>;
+    return hess_reduce<T>(MutStridedMatRef<T>(h), MutStridedMatRef<T>(p_out), alloc);
 }
 
 /// Real Schur decomposition `A = U * T * U^T`.
@@ -1230,8 +1574,40 @@ template <RealScalar R>
     if (u.cols() != n || t.rows() != n || t.cols() != n || select.size() < n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    detail::ordschur_real(u.data(), t.data(), n, select.data(), alloc);
+    if (n == 0) return Error::ok();
+    lapack::ordschur_real(n, u.data(), n, t.data(), n, select.data(), alloc);
     return Error::ok();
+}
+
+template <RealScalar R>
+[[nodiscard]] inline Error ordschur_real(
+    ArrayRef<u8> select,
+    MutStridedMatRef<R> u,
+    MutStridedMatRef<ScalarOf<R>> t,
+    Allocator* alloc = nullptr
+) {
+    const usize n = u.rows();
+    if (u.cols() != n || t.rows() != n || t.cols() != n || select.size() < n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    usize ldu = 1;
+    usize ldt = 1;
+    if (!detail::extract_col_major_lda(u.as_ref(), ldu) || !detail::extract_col_major_lda(t.as_ref(), ldt)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    lapack::ordschur_real(n, u.data(), ldu, t.data(), ldt, select.data(), alloc);
+    return Error::ok();
+}
+
+template <AnyMutMatView MU, AnyMutMatView MT>
+    requires RealScalar<MatScalarOf<MU>> && IsSame<MatScalarOf<MU>, MatScalarOf<MT>> &&
+             (!(IsSame<RemoveCvRef<MU>, MutMatRef<MatScalarOf<MU>>> &&
+                IsSame<RemoveCvRef<MT>, MutMatRef<MatScalarOf<MU>>>)) &&
+             (!IsSame<RemoveCvRef<MU>, MutStridedMatRef<MatScalarOf<MU>>>)
+[[nodiscard]] inline Error ordschur_real(ArrayRef<u8> select, MU u, MT t, Allocator* alloc = nullptr) {
+    using R = MatScalarOf<MU>;
+    return ordschur_real<R>(select, MutStridedMatRef<R>(u), MutStridedMatRef<R>(t), alloc);
 }
 
 template <RealScalar R>
@@ -1249,6 +1625,7 @@ template <RealScalar R>
     }
     if (!vl_out.empty() && (vl_out.rows() != n || vl_out.cols() != n)) return Error{ErrorCode::InvalidArgument};
     if (!vr_out.empty() && (vr_out.rows() != n || vr_out.cols() != n)) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return Error::ok();
     detail::schur_eigenvectors_real(
         u.data(),
         t.data(),
@@ -1259,6 +1636,88 @@ template <RealScalar R>
         alloc
     );
     return Error::ok();
+}
+
+template <RealScalar R>
+[[nodiscard]] inline Error schur_eigenvectors_real(
+    StridedMatRef<R> u,
+    StridedMatRef<ScalarOf<R>> t,
+    MutArrayRef<ComplexOf<R>> evals,
+    MutStridedMatRef<ComplexOf<R>> vl_out = {},
+    MutStridedMatRef<ComplexOf<R>> vr_out = {},
+    Allocator* alloc = nullptr
+) {
+    using C = ComplexOf<R>;
+    const usize n = u.rows();
+    if (u.cols() != n || t.rows() != n || t.cols() != n || evals.size() < n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (!vl_out.empty() &&
+        (vl_out.rows() != n || vl_out.cols() != n || !detail::is_valid_mut_strided_mat(vl_out))) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (!vr_out.empty() &&
+        (vr_out.rows() != n || vr_out.cols() != n || !detail::is_valid_mut_strided_mat(vr_out))) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    if (detail::is_contiguous_col_major(u) && detail::is_contiguous_col_major(t) &&
+        (vl_out.empty() || detail::is_contiguous_col_major(vl_out)) &&
+        (vr_out.empty() || detail::is_contiguous_col_major(vr_out))) {
+        detail::schur_eigenvectors_real(
+            u.data(),
+            t.data(),
+            n,
+            vl_out.empty() ? nullptr : vl_out.data(),
+            vr_out.empty() ? nullptr : vr_out.data(),
+            evals.data(),
+            alloc
+        );
+        return Error::ok();
+    }
+    ArenaTemp scratch = get_scratch(alloc);
+    auto u_tmp = scratch.alloc_slice<R>(n * n);
+    auto t_tmp = scratch.alloc_slice<R>(n * n);
+    MutArrayRef<C> vl_tmp = vl_out.empty() ? MutArrayRef<C>{} : scratch.alloc_slice<C>(n * n);
+    MutArrayRef<C> vr_tmp = vr_out.empty() ? MutArrayRef<C>{} : scratch.alloc_slice<C>(n * n);
+    detail::pack_col_major(u, u_tmp.data());
+    detail::pack_col_major(t, t_tmp.data());
+    detail::schur_eigenvectors_real(
+        u_tmp.data(),
+        t_tmp.data(),
+        n,
+        vl_out.empty() ? nullptr : vl_tmp.data(),
+        vr_out.empty() ? nullptr : vr_tmp.data(),
+        evals.data(),
+        alloc
+    );
+    if (!vl_out.empty()) detail::unpack_col_major(vl_tmp.data(), vl_out);
+    if (!vr_out.empty()) detail::unpack_col_major(vr_tmp.data(), vr_out);
+    return Error::ok();
+}
+
+template <AnyMatView MU, AnyMatView MT, AnyMutMatView MVL = MutStridedMatRef<ComplexOf<MatScalarOf<MU>>>, AnyMutMatView MVR = MutStridedMatRef<ComplexOf<MatScalarOf<MU>>>>
+    requires RealScalar<MatScalarOf<MU>> && IsSame<MatScalarOf<MU>, MatScalarOf<MT>> &&
+             IsSame<ComplexOf<MatScalarOf<MU>>, MatScalarOf<MVL>> &&
+             IsSame<ComplexOf<MatScalarOf<MU>>, MatScalarOf<MVR>> &&
+             (!(IsSame<RemoveCvRef<MU>, MatRef<MatScalarOf<MU>>> &&
+                detail::ConvertibleTo<MT, MatRef<MatScalarOf<MU>>> &&
+                IsSame<RemoveCvRef<MVL>, MutMatRef<ComplexOf<MatScalarOf<MU>>>> &&
+                IsSame<RemoveCvRef<MVR>, MutMatRef<ComplexOf<MatScalarOf<MU>>>>)) &&
+             (!IsSame<RemoveCvRef<MU>, StridedMatRef<MatScalarOf<MU>>>)
+[[nodiscard]] inline Error schur_eigenvectors_real(
+    MU u,
+    MT t,
+    MutArrayRef<ComplexOf<MatScalarOf<MU>>> evals,
+    MVL vl_out = {},
+    MVR vr_out = {},
+    Allocator* alloc = nullptr
+) {
+    using R = MatScalarOf<MU>;
+    using C = ComplexOf<R>;
+    return schur_eigenvectors_real<R>(
+        StridedMatRef<R>(u), StridedMatRef<R>(t), evals, MutStridedMatRef<C>(vl_out), MutStridedMatRef<C>(vr_out), alloc
+    );
 }
 
 template <RealScalar R>
@@ -1273,8 +1732,59 @@ template <RealScalar R>
         tc.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
+    if (n == 0) return Error::ok();
     detail::rsf2csf(ur.data(), tr.data(), n, uc.data(), tc.data());
     return Error::ok();
+}
+
+template <RealScalar R>
+[[nodiscard]] inline Error rsf2csf(
+    StridedMatRef<R> ur,
+    StridedMatRef<ScalarOf<R>> tr,
+    MutStridedMatRef<ComplexOf<R>> uc,
+    MutStridedMatRef<ComplexOf<R>> tc,
+    Allocator* alloc = nullptr
+) {
+    using C = ComplexOf<R>;
+    const usize n = ur.rows();
+    if (ur.cols() != n || tr.rows() != n || tr.cols() != n || uc.rows() != n || uc.cols() != n || tc.rows() != n ||
+        tc.cols() != n || !detail::is_valid_mut_strided_mat(uc) || !detail::is_valid_mut_strided_mat(tc)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    if (detail::is_contiguous_col_major(ur) && detail::is_contiguous_col_major(tr) &&
+        detail::is_contiguous_col_major(uc) && detail::is_contiguous_col_major(tc)) {
+        detail::rsf2csf(ur.data(), tr.data(), n, uc.data(), tc.data());
+        return Error::ok();
+    }
+    ArenaTemp scratch = get_scratch(alloc);
+    auto ur_tmp = scratch.alloc_slice<R>(n * n);
+    auto tr_tmp = scratch.alloc_slice<R>(n * n);
+    auto uc_tmp = scratch.alloc_slice<C>(n * n);
+    auto tc_tmp = scratch.alloc_slice<C>(n * n);
+    detail::pack_col_major(ur, ur_tmp.data());
+    detail::pack_col_major(tr, tr_tmp.data());
+    detail::rsf2csf(ur_tmp.data(), tr_tmp.data(), n, uc_tmp.data(), tc_tmp.data());
+    detail::unpack_col_major(uc_tmp.data(), uc);
+    detail::unpack_col_major(tc_tmp.data(), tc);
+    return Error::ok();
+}
+
+template <AnyMatView MUR, AnyMatView MTR, AnyMutMatView MUC, AnyMutMatView MTC>
+    requires RealScalar<MatScalarOf<MUR>> && IsSame<MatScalarOf<MUR>, MatScalarOf<MTR>> &&
+             IsSame<ComplexOf<MatScalarOf<MUR>>, MatScalarOf<MUC>> &&
+             IsSame<ComplexOf<MatScalarOf<MUR>>, MatScalarOf<MTC>> &&
+             (!(IsSame<RemoveCvRef<MUR>, MatRef<MatScalarOf<MUR>>> &&
+                detail::ConvertibleTo<MTR, MatRef<MatScalarOf<MUR>>> &&
+                IsSame<RemoveCvRef<MUC>, MutMatRef<ComplexOf<MatScalarOf<MUR>>>> &&
+                IsSame<RemoveCvRef<MTC>, MutMatRef<ComplexOf<MatScalarOf<MUR>>>>)) &&
+             (!IsSame<RemoveCvRef<MUR>, StridedMatRef<MatScalarOf<MUR>>>)
+[[nodiscard]] inline Error rsf2csf(MUR ur, MTR tr, MUC uc, MTC tc, Allocator* alloc = nullptr) {
+    using R = MatScalarOf<MUR>;
+    using C = ComplexOf<R>;
+    return rsf2csf<R>(
+        StridedMatRef<R>(ur), StridedMatRef<R>(tr), MutStridedMatRef<C>(uc), MutStridedMatRef<C>(tc), alloc
+    );
 }
 
 template <RealScalar R>
@@ -1289,10 +1799,65 @@ template <RealScalar R>
         dr.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
+    if (n == 0) return Error::ok();
     if (!detail::cdf2rdf(v.data(), d.data(), n, vr.data(), dr.data())) {
         return Error{ErrorCode::InvalidData};
     }
     return Error::ok();
+}
+
+template <RealScalar R>
+[[nodiscard]] inline Error cdf2rdf(
+    StridedMatRef<ComplexOf<R>> v,
+    StridedMatRef<ComplexOf<R>> d,
+    MutStridedMatRef<R> vr,
+    MutStridedMatRef<ScalarOf<R>> dr,
+    Allocator* alloc = nullptr
+) {
+    using C = ComplexOf<R>;
+    const usize n = v.rows();
+    if (v.cols() != n || d.rows() != n || d.cols() != n || vr.rows() != n || vr.cols() != n || dr.rows() != n ||
+        dr.cols() != n || !detail::is_valid_mut_strided_mat(vr) || !detail::is_valid_mut_strided_mat(dr)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    if (detail::is_contiguous_col_major(v) && detail::is_contiguous_col_major(d) &&
+        detail::is_contiguous_col_major(vr) && detail::is_contiguous_col_major(dr)) {
+        if (!detail::cdf2rdf(v.data(), d.data(), n, vr.data(), dr.data())) {
+            return Error{ErrorCode::InvalidData};
+        }
+        return Error::ok();
+    }
+    ArenaTemp scratch = get_scratch(alloc);
+    auto v_tmp = scratch.alloc_slice<C>(n * n);
+    auto d_tmp = scratch.alloc_slice<C>(n * n);
+    auto vr_tmp = scratch.alloc_slice<R>(n * n);
+    auto dr_tmp = scratch.alloc_slice<R>(n * n);
+    detail::pack_col_major(v, v_tmp.data());
+    detail::pack_col_major(d, d_tmp.data());
+    if (!detail::cdf2rdf(v_tmp.data(), d_tmp.data(), n, vr_tmp.data(), dr_tmp.data())) {
+        return Error{ErrorCode::InvalidData};
+    }
+    detail::unpack_col_major(vr_tmp.data(), vr);
+    detail::unpack_col_major(dr_tmp.data(), dr);
+    return Error::ok();
+}
+
+template <AnyMatView MV, AnyMatView MD, AnyMutMatView MVR, AnyMutMatView MDR>
+    requires RealScalar<MatScalarOf<MVR>> && IsSame<MatScalarOf<MVR>, MatScalarOf<MDR>> &&
+             IsSame<ComplexOf<MatScalarOf<MVR>>, MatScalarOf<MV>> &&
+             IsSame<ComplexOf<MatScalarOf<MVR>>, MatScalarOf<MD>> &&
+             (!(IsSame<RemoveCvRef<MVR>, MutMatRef<MatScalarOf<MVR>>> &&
+                IsSame<RemoveCvRef<MDR>, MutMatRef<MatScalarOf<MVR>>> &&
+                detail::ConvertibleTo<MV, MatRef<ComplexOf<MatScalarOf<MVR>>>> &&
+                detail::ConvertibleTo<MD, MatRef<ComplexOf<MatScalarOf<MVR>>>>)) &&
+             (!IsSame<RemoveCvRef<MVR>, MutStridedMatRef<MatScalarOf<MVR>>>)
+[[nodiscard]] inline Error cdf2rdf(MV v, MD d, MVR vr, MDR dr, Allocator* alloc = nullptr) {
+    using R = MatScalarOf<MVR>;
+    using C = ComplexOf<R>;
+    return cdf2rdf<R>(
+        StridedMatRef<C>(v), StridedMatRef<C>(d), MutStridedMatRef<R>(vr), MutStridedMatRef<R>(dr), alloc
+    );
 }
 
 /// Complex Schur decomposition `A = U * T * U^H`.
@@ -1363,8 +1928,40 @@ template <ComplexScalar C>
     if (u.cols() != n || t.rows() != n || t.cols() != n || select.size() < n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    detail::ordschur_complex(u.data(), t.data(), n, select.data(), alloc);
+    if (n == 0) return Error::ok();
+    lapack::ordschur_complex(n, u.data(), n, t.data(), n, select.data(), alloc);
     return Error::ok();
+}
+
+template <ComplexScalar C>
+[[nodiscard]] inline Error ordschur_complex(
+    ArrayRef<u8> select,
+    MutStridedMatRef<C> u,
+    MutStridedMatRef<ScalarOf<C>> t,
+    Allocator* alloc = nullptr
+) {
+    const usize n = u.rows();
+    if (u.cols() != n || t.rows() != n || t.cols() != n || select.size() < n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    usize ldu = 1;
+    usize ldt = 1;
+    if (!detail::extract_col_major_lda(u.as_ref(), ldu) || !detail::extract_col_major_lda(t.as_ref(), ldt)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    lapack::ordschur_complex(n, u.data(), ldu, t.data(), ldt, select.data(), alloc);
+    return Error::ok();
+}
+
+template <AnyMutMatView MU, AnyMutMatView MT>
+    requires ComplexScalar<MatScalarOf<MU>> && IsSame<MatScalarOf<MU>, MatScalarOf<MT>> &&
+             (!(IsSame<RemoveCvRef<MU>, MutMatRef<MatScalarOf<MU>>> &&
+                IsSame<RemoveCvRef<MT>, MutMatRef<MatScalarOf<MU>>>)) &&
+             (!IsSame<RemoveCvRef<MU>, MutStridedMatRef<MatScalarOf<MU>>>)
+[[nodiscard]] inline Error ordschur_complex(ArrayRef<u8> select, MU u, MT t, Allocator* alloc = nullptr) {
+    using C = MatScalarOf<MU>;
+    return ordschur_complex<C>(select, MutStridedMatRef<C>(u), MutStridedMatRef<C>(t), alloc);
 }
 
 template <ComplexScalar C>
@@ -1382,6 +1979,7 @@ template <ComplexScalar C>
     }
     if (!vl_out.empty() && (vl_out.rows() != n || vl_out.cols() != n)) return Error{ErrorCode::InvalidArgument};
     if (!vr_out.empty() && (vr_out.rows() != n || vr_out.cols() != n)) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return Error::ok();
     detail::schur_eigenvectors_complex(
         u.data(),
         t.data(),
@@ -1392,6 +1990,85 @@ template <ComplexScalar C>
         alloc
     );
     return Error::ok();
+}
+
+template <ComplexScalar C>
+[[nodiscard]] inline Error schur_eigenvectors_complex(
+    StridedMatRef<C> u,
+    StridedMatRef<ScalarOf<C>> t,
+    MutArrayRef<ScalarOf<C>> evals,
+    MutStridedMatRef<ScalarOf<C>> vl_out = {},
+    MutStridedMatRef<ScalarOf<C>> vr_out = {},
+    Allocator* alloc = nullptr
+) {
+    const usize n = u.rows();
+    if (u.cols() != n || t.rows() != n || t.cols() != n || evals.size() < n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (!vl_out.empty() &&
+        (vl_out.rows() != n || vl_out.cols() != n || !detail::is_valid_mut_strided_mat(vl_out))) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (!vr_out.empty() &&
+        (vr_out.rows() != n || vr_out.cols() != n || !detail::is_valid_mut_strided_mat(vr_out))) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    if (detail::is_contiguous_col_major(u) && detail::is_contiguous_col_major(t) &&
+        (vl_out.empty() || detail::is_contiguous_col_major(vl_out)) &&
+        (vr_out.empty() || detail::is_contiguous_col_major(vr_out))) {
+        detail::schur_eigenvectors_complex(
+            u.data(),
+            t.data(),
+            n,
+            vl_out.empty() ? nullptr : vl_out.data(),
+            vr_out.empty() ? nullptr : vr_out.data(),
+            evals.data(),
+            alloc
+        );
+        return Error::ok();
+    }
+    ArenaTemp scratch = get_scratch(alloc);
+    auto u_tmp = scratch.alloc_slice<C>(n * n);
+    auto t_tmp = scratch.alloc_slice<C>(n * n);
+    MutArrayRef<C> vl_tmp = vl_out.empty() ? MutArrayRef<C>{} : scratch.alloc_slice<C>(n * n);
+    MutArrayRef<C> vr_tmp = vr_out.empty() ? MutArrayRef<C>{} : scratch.alloc_slice<C>(n * n);
+    detail::pack_col_major(u, u_tmp.data());
+    detail::pack_col_major(t, t_tmp.data());
+    detail::schur_eigenvectors_complex(
+        u_tmp.data(),
+        t_tmp.data(),
+        n,
+        vl_out.empty() ? nullptr : vl_tmp.data(),
+        vr_out.empty() ? nullptr : vr_tmp.data(),
+        evals.data(),
+        alloc
+    );
+    if (!vl_out.empty()) detail::unpack_col_major(vl_tmp.data(), vl_out);
+    if (!vr_out.empty()) detail::unpack_col_major(vr_tmp.data(), vr_out);
+    return Error::ok();
+}
+
+template <AnyMatView MU, AnyMatView MT, AnyMutMatView MVL = MutStridedMatRef<MatScalarOf<MU>>, AnyMutMatView MVR = MutStridedMatRef<MatScalarOf<MU>>>
+    requires ComplexScalar<MatScalarOf<MU>> && IsSame<MatScalarOf<MU>, MatScalarOf<MT>> &&
+             IsSame<MatScalarOf<MU>, MatScalarOf<MVL>> && IsSame<MatScalarOf<MU>, MatScalarOf<MVR>> &&
+             (!(IsSame<RemoveCvRef<MU>, MatRef<MatScalarOf<MU>>> &&
+                detail::ConvertibleTo<MT, MatRef<MatScalarOf<MU>>> &&
+                IsSame<RemoveCvRef<MVL>, MutMatRef<MatScalarOf<MU>>> &&
+                IsSame<RemoveCvRef<MVR>, MutMatRef<MatScalarOf<MU>>>)) &&
+             (!IsSame<RemoveCvRef<MU>, StridedMatRef<MatScalarOf<MU>>>)
+[[nodiscard]] inline Error schur_eigenvectors_complex(
+    MU u,
+    MT t,
+    MutArrayRef<MatScalarOf<MU>> evals,
+    MVL vl_out = {},
+    MVR vr_out = {},
+    Allocator* alloc = nullptr
+) {
+    using C = MatScalarOf<MU>;
+    return schur_eigenvectors_complex<C>(
+        StridedMatRef<C>(u), StridedMatRef<C>(t), evals, MutStridedMatRef<C>(vl_out), MutStridedMatRef<C>(vr_out), alloc
+    );
 }
 
 /// Non-symmetric / general eigenvalue decomposition (`evals` required; `vl_out` and `vr_out` optional).
@@ -1416,6 +2093,75 @@ template <LinalgScalar T>
     return Error::ok();
 }
 
+template <LinalgScalar T>
+[[nodiscard]] inline Error eig_general(
+    StridedMatRef<T> a,
+    MutArrayRef<ComplexOf<T>> evals,
+    MutStridedMatRef<ComplexOf<T>> vl_out = {},
+    MutStridedMatRef<ComplexOf<T>> vr_out = {},
+    Allocator* alloc = nullptr
+) {
+    using C = ComplexOf<T>;
+    const usize n = a.rows();
+    if (a.cols() != n || evals.size() < n) return Error{ErrorCode::InvalidArgument};
+    if (!vl_out.empty() &&
+        (vl_out.rows() != n || vl_out.cols() != n || !detail::is_valid_mut_strided_mat(vl_out))) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (!vr_out.empty() &&
+        (vr_out.rows() != n || vr_out.cols() != n || !detail::is_valid_mut_strided_mat(vr_out))) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    if (detail::is_contiguous_col_major(a) && (vl_out.empty() || detail::is_contiguous_col_major(vl_out)) &&
+        (vr_out.empty() || detail::is_contiguous_col_major(vr_out))) {
+        C* vl_ptr = vl_out.empty() ? nullptr : vl_out.data();
+        C* vr_ptr = vr_out.empty() ? nullptr : vr_out.data();
+        if (!detail::eig_general(a.data(), n, evals.data(), vl_ptr, vr_ptr, alloc)) {
+            return Error{ErrorCode::NotConverged};
+        }
+        return Error::ok();
+    }
+    ArenaTemp scratch = get_scratch(alloc);
+    auto a_tmp = scratch.alloc_slice<T>(n * n);
+    MutArrayRef<C> vl_tmp = vl_out.empty() ? MutArrayRef<C>{} : scratch.alloc_slice<C>(n * n);
+    MutArrayRef<C> vr_tmp = vr_out.empty() ? MutArrayRef<C>{} : scratch.alloc_slice<C>(n * n);
+    detail::pack_col_major(a, a_tmp.data());
+    if (!detail::eig_general(
+            a_tmp.data(),
+            n,
+            evals.data(),
+            vl_out.empty() ? nullptr : vl_tmp.data(),
+            vr_out.empty() ? nullptr : vr_tmp.data(),
+            alloc)) {
+        return Error{ErrorCode::NotConverged};
+    }
+    if (!vl_out.empty()) detail::unpack_col_major(vl_tmp.data(), vl_out);
+    if (!vr_out.empty()) detail::unpack_col_major(vr_tmp.data(), vr_out);
+    return Error::ok();
+}
+
+template <AnyMatView MA, AnyMutMatView MVL = MutStridedMatRef<ComplexOf<MatScalarOf<MA>>>, AnyMutMatView MVR = MutStridedMatRef<ComplexOf<MatScalarOf<MA>>>>
+    requires IsSame<ComplexOf<MatScalarOf<MA>>, MatScalarOf<MVL>> &&
+             IsSame<ComplexOf<MatScalarOf<MA>>, MatScalarOf<MVR>> &&
+             (!(IsSame<RemoveCvRef<MA>, MatRef<MatScalarOf<MA>>> &&
+                IsSame<RemoveCvRef<MVL>, MutMatRef<ComplexOf<MatScalarOf<MA>>>> &&
+                IsSame<RemoveCvRef<MVR>, MutMatRef<ComplexOf<MatScalarOf<MA>>>>)) &&
+             (!IsSame<RemoveCvRef<MA>, StridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error eig_general(
+    MA a,
+    MutArrayRef<ComplexOf<MatScalarOf<MA>>> evals,
+    MVL vl_out = {},
+    MVR vr_out = {},
+    Allocator* alloc = nullptr
+) {
+    using T = MatScalarOf<MA>;
+    using C = ComplexOf<T>;
+    return eig_general<T>(
+        StridedMatRef<T>(a), evals, MutStridedMatRef<C>(vl_out), MutStridedMatRef<C>(vr_out), alloc
+    );
+}
+
 template <RealScalar R>
 [[nodiscard]] inline Error qz_real(
     MatRef<R> a,
@@ -1432,10 +2178,72 @@ template <RealScalar R>
         z_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!detail::qz_real(a.data(), b.data(), n, aa_out.data(), bb_out.data(), q_out.data(), z_out.data(), alloc)) {
+    if (n == 0) return Error::ok();
+    if (!lapack::qz_real(n, a.data(), n, b.data(), n, aa_out.data(), n, bb_out.data(), n, q_out.data(), n,
+                         z_out.data(), n, alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
+}
+
+template <RealScalar R>
+[[nodiscard]] inline Error qz_real(
+    StridedMatRef<R> a,
+    StridedMatRef<ScalarOf<R>> b,
+    MutStridedMatRef<ScalarOf<R>> aa_out,
+    MutStridedMatRef<ScalarOf<R>> bb_out,
+    MutStridedMatRef<ScalarOf<R>> q_out,
+    MutStridedMatRef<ScalarOf<R>> z_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n || b.rows() != n || b.cols() != n || aa_out.rows() != n || aa_out.cols() != n ||
+        bb_out.rows() != n || bb_out.cols() != n || q_out.rows() != n || q_out.cols() != n || z_out.rows() != n ||
+        z_out.cols() != n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    usize lda = 1;
+    usize ldb = 1;
+    usize ldaa = 1;
+    usize ldbb = 1;
+    usize ldq = 1;
+    usize ldz = 1;
+    if (!detail::extract_col_major_lda(a, lda) || !detail::extract_col_major_lda(b, ldb) ||
+        !detail::extract_col_major_lda(aa_out.as_ref(), ldaa) ||
+        !detail::extract_col_major_lda(bb_out.as_ref(), ldbb) || !detail::extract_col_major_lda(q_out.as_ref(), ldq) ||
+        !detail::extract_col_major_lda(z_out.as_ref(), ldz)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (!lapack::qz_real(n, a.data(), lda, b.data(), ldb, aa_out.data(), ldaa, bb_out.data(), ldbb, q_out.data(), ldq,
+                         z_out.data(), ldz, alloc)) {
+        return Error{ErrorCode::NotConverged};
+    }
+    return Error::ok();
+}
+
+template <AnyMatView MA, AnyMatView MB, AnyMutMatView MAA, AnyMutMatView MBB, AnyMutMatView MQ, AnyMutMatView MZ>
+    requires RealScalar<MatScalarOf<MA>> && IsSame<MatScalarOf<MA>, MatScalarOf<MB>> &&
+             IsSame<MatScalarOf<MA>, MatScalarOf<MAA>> && IsSame<MatScalarOf<MA>, MatScalarOf<MBB>> &&
+             IsSame<MatScalarOf<MA>, MatScalarOf<MQ>> && IsSame<MatScalarOf<MA>, MatScalarOf<MZ>> &&
+             (!(IsSame<RemoveCvRef<MA>, MatRef<MatScalarOf<MA>>> &&
+                detail::ConvertibleTo<MB, MatRef<MatScalarOf<MA>>> &&
+                IsSame<RemoveCvRef<MAA>, MutMatRef<MatScalarOf<MA>>> &&
+                IsSame<RemoveCvRef<MBB>, MutMatRef<MatScalarOf<MA>>> &&
+                IsSame<RemoveCvRef<MQ>, MutMatRef<MatScalarOf<MA>>> &&
+                IsSame<RemoveCvRef<MZ>, MutMatRef<MatScalarOf<MA>>>)) &&
+             (!IsSame<RemoveCvRef<MA>, StridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error qz_real(MA a, MB b, MAA aa_out, MBB bb_out, MQ q_out, MZ z_out, Allocator* alloc = nullptr) {
+    using R = MatScalarOf<MA>;
+    return qz_real<R>(
+        StridedMatRef<R>(a),
+        StridedMatRef<R>(b),
+        MutStridedMatRef<R>(aa_out),
+        MutStridedMatRef<R>(bb_out),
+        MutStridedMatRef<R>(q_out),
+        MutStridedMatRef<R>(z_out),
+        alloc
+    );
 }
 
 template <RealScalar R>
@@ -1452,8 +2260,51 @@ template <RealScalar R>
         z.cols() != n || select.size() < n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    detail::ordqz_real(aa.data(), bb.data(), q.data(), z.data(), n, select.data(), alloc);
+    if (n == 0) return Error::ok();
+    lapack::ordqz_real(n, aa.data(), n, bb.data(), n, q.data(), n, z.data(), n, select.data(), alloc);
     return Error::ok();
+}
+
+template <RealScalar R>
+[[nodiscard]] inline Error ordqz_real(
+    ArrayRef<u8> select,
+    MutStridedMatRef<R> aa,
+    MutStridedMatRef<ScalarOf<R>> bb,
+    MutStridedMatRef<ScalarOf<R>> q,
+    MutStridedMatRef<ScalarOf<R>> z,
+    Allocator* alloc = nullptr
+) {
+    const usize n = aa.rows();
+    if (aa.cols() != n || bb.rows() != n || bb.cols() != n || q.rows() != n || q.cols() != n || z.rows() != n ||
+        z.cols() != n || select.size() < n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    usize ldaa = 1;
+    usize ldbb = 1;
+    usize ldq = 1;
+    usize ldz = 1;
+    if (!detail::extract_col_major_lda(aa.as_ref(), ldaa) || !detail::extract_col_major_lda(bb.as_ref(), ldbb) ||
+        !detail::extract_col_major_lda(q.as_ref(), ldq) || !detail::extract_col_major_lda(z.as_ref(), ldz)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    lapack::ordqz_real(n, aa.data(), ldaa, bb.data(), ldbb, q.data(), ldq, z.data(), ldz, select.data(), alloc);
+    return Error::ok();
+}
+
+template <AnyMutMatView MAA, AnyMutMatView MBB, AnyMutMatView MQ, AnyMutMatView MZ>
+    requires RealScalar<MatScalarOf<MAA>> && IsSame<MatScalarOf<MAA>, MatScalarOf<MBB>> &&
+             IsSame<MatScalarOf<MAA>, MatScalarOf<MQ>> && IsSame<MatScalarOf<MAA>, MatScalarOf<MZ>> &&
+             (!(IsSame<RemoveCvRef<MAA>, MutMatRef<MatScalarOf<MAA>>> &&
+                IsSame<RemoveCvRef<MBB>, MutMatRef<MatScalarOf<MAA>>> &&
+                IsSame<RemoveCvRef<MQ>, MutMatRef<MatScalarOf<MAA>>> &&
+                IsSame<RemoveCvRef<MZ>, MutMatRef<MatScalarOf<MAA>>>)) &&
+             (!IsSame<RemoveCvRef<MAA>, MutStridedMatRef<MatScalarOf<MAA>>>)
+[[nodiscard]] inline Error ordqz_real(ArrayRef<u8> select, MAA aa, MBB bb, MQ q, MZ z, Allocator* alloc = nullptr) {
+    using R = MatScalarOf<MAA>;
+    return ordqz_real<R>(
+        select, MutStridedMatRef<R>(aa), MutStridedMatRef<R>(bb), MutStridedMatRef<R>(q), MutStridedMatRef<R>(z), alloc
+    );
 }
 
 template <RealScalar R>
@@ -1470,8 +2321,61 @@ template <RealScalar R>
         v_out.cols() != n || evals_out.size() < n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    detail::qz_real_eigenvectors(aa.data(), bb.data(), z.data(), n, v_out.data(), evals_out.data(), alloc);
+    if (n == 0) return Error::ok();
+    lapack::qz_real_eigenvectors(n, aa.data(), n, bb.data(), n, z.data(), n, v_out.data(), n, evals_out.data(), alloc);
     return Error::ok();
+}
+
+template <RealScalar R>
+[[nodiscard]] inline Error qz_real_eigenvectors(
+    StridedMatRef<R> aa,
+    StridedMatRef<ScalarOf<R>> bb,
+    StridedMatRef<ScalarOf<R>> z,
+    MutStridedMatRef<ComplexOf<R>> v_out,
+    MutArrayRef<ComplexOf<R>> evals_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = aa.rows();
+    if (aa.cols() != n || bb.rows() != n || bb.cols() != n || z.rows() != n || z.cols() != n || v_out.rows() != n ||
+        v_out.cols() != n || evals_out.size() < n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    usize ldaa = 1;
+    usize ldbb = 1;
+    usize ldz = 1;
+    usize ldv = 1;
+    if (!detail::extract_col_major_lda(aa, ldaa) || !detail::extract_col_major_lda(bb, ldbb) ||
+        !detail::extract_col_major_lda(z, ldz) || !detail::extract_col_major_lda(v_out.as_ref(), ldv)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    lapack::qz_real_eigenvectors(
+        n, aa.data(), ldaa, bb.data(), ldbb, z.data(), ldz, v_out.data(), ldv, evals_out.data(), alloc
+    );
+    return Error::ok();
+}
+
+template <AnyMatView MAA, AnyMatView MBB, AnyMatView MZ, AnyMutMatView MV>
+    requires RealScalar<MatScalarOf<MAA>> && IsSame<MatScalarOf<MAA>, MatScalarOf<MBB>> &&
+             IsSame<MatScalarOf<MAA>, MatScalarOf<MZ>> && IsSame<ComplexOf<MatScalarOf<MAA>>, MatScalarOf<MV>> &&
+             (!(IsSame<RemoveCvRef<MAA>, MatRef<MatScalarOf<MAA>>> &&
+                detail::ConvertibleTo<MBB, MatRef<MatScalarOf<MAA>>> &&
+                detail::ConvertibleTo<MZ, MatRef<MatScalarOf<MAA>>> &&
+                IsSame<RemoveCvRef<MV>, MutMatRef<ComplexOf<MatScalarOf<MAA>>>>)) &&
+             (!IsSame<RemoveCvRef<MAA>, StridedMatRef<MatScalarOf<MAA>>>)
+[[nodiscard]] inline Error qz_real_eigenvectors(
+    MAA aa,
+    MBB bb,
+    MZ z,
+    MV v_out,
+    MutArrayRef<ComplexOf<MatScalarOf<MAA>>> evals_out,
+    Allocator* alloc = nullptr
+) {
+    using R = MatScalarOf<MAA>;
+    using C = ComplexOf<R>;
+    return qz_real_eigenvectors<R>(
+        StridedMatRef<R>(aa), StridedMatRef<R>(bb), StridedMatRef<R>(z), MutStridedMatRef<C>(v_out), evals_out, alloc
+    );
 }
 
 template <ComplexScalar C>
@@ -1490,10 +2394,80 @@ template <ComplexScalar C>
         z_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (!detail::qz_complex(a.data(), b.data(), n, aa_out.data(), bb_out.data(), q_out.data(), z_out.data(), alloc)) {
+    if (n == 0) return Error::ok();
+    if (!lapack::qz_complex(n, a.data(), n, b.data(), n, aa_out.data(), n, bb_out.data(), n, q_out.data(), n,
+                            z_out.data(), n, alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
+}
+
+template <ComplexScalar C>
+[[nodiscard]] inline Error qz_complex(
+    StridedMatRef<C> a,
+    StridedMatRef<ScalarOf<C>> b,
+    MutStridedMatRef<ScalarOf<C>> aa_out,
+    MutStridedMatRef<ScalarOf<C>> bb_out,
+    MutStridedMatRef<ScalarOf<C>> q_out,
+    MutStridedMatRef<ScalarOf<C>> z_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n || b.rows() != n || b.cols() != n || aa_out.rows() != n || aa_out.cols() != n ||
+        bb_out.rows() != n || bb_out.cols() != n || q_out.rows() != n || q_out.cols() != n || z_out.rows() != n ||
+        z_out.cols() != n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    usize lda = 1;
+    usize ldb = 1;
+    usize ldaa = 1;
+    usize ldbb = 1;
+    usize ldq = 1;
+    usize ldz = 1;
+    if (!detail::extract_col_major_lda(a, lda) || !detail::extract_col_major_lda(b, ldb) ||
+        !detail::extract_col_major_lda(aa_out.as_ref(), ldaa) ||
+        !detail::extract_col_major_lda(bb_out.as_ref(), ldbb) || !detail::extract_col_major_lda(q_out.as_ref(), ldq) ||
+        !detail::extract_col_major_lda(z_out.as_ref(), ldz)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (!lapack::qz_complex(n, a.data(), lda, b.data(), ldb, aa_out.data(), ldaa, bb_out.data(), ldbb, q_out.data(),
+                            ldq, z_out.data(), ldz, alloc)) {
+        return Error{ErrorCode::NotConverged};
+    }
+    return Error::ok();
+}
+
+template <AnyMatView MA, AnyMatView MB, AnyMutMatView MAA, AnyMutMatView MBB, AnyMutMatView MQ, AnyMutMatView MZ>
+    requires ComplexScalar<MatScalarOf<MA>> && IsSame<MatScalarOf<MA>, MatScalarOf<MB>> &&
+             IsSame<MatScalarOf<MA>, MatScalarOf<MAA>> && IsSame<MatScalarOf<MA>, MatScalarOf<MBB>> &&
+             IsSame<MatScalarOf<MA>, MatScalarOf<MQ>> && IsSame<MatScalarOf<MA>, MatScalarOf<MZ>> &&
+             (!(IsSame<RemoveCvRef<MA>, MatRef<MatScalarOf<MA>>> &&
+                detail::ConvertibleTo<MB, MatRef<MatScalarOf<MA>>> &&
+                IsSame<RemoveCvRef<MAA>, MutMatRef<MatScalarOf<MA>>> &&
+                IsSame<RemoveCvRef<MBB>, MutMatRef<MatScalarOf<MA>>> &&
+                IsSame<RemoveCvRef<MQ>, MutMatRef<MatScalarOf<MA>>> &&
+                IsSame<RemoveCvRef<MZ>, MutMatRef<MatScalarOf<MA>>>)) &&
+             (!IsSame<RemoveCvRef<MA>, StridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error qz_complex(
+    MA a,
+    MB b,
+    MAA aa_out,
+    MBB bb_out,
+    MQ q_out,
+    MZ z_out,
+    Allocator* alloc = nullptr
+) {
+    using C = MatScalarOf<MA>;
+    return qz_complex<C>(
+        StridedMatRef<C>(a),
+        StridedMatRef<C>(b),
+        MutStridedMatRef<C>(aa_out),
+        MutStridedMatRef<C>(bb_out),
+        MutStridedMatRef<C>(q_out),
+        MutStridedMatRef<C>(z_out),
+        alloc
+    );
 }
 
 template <ComplexScalar C>
@@ -1510,8 +2484,51 @@ template <ComplexScalar C>
         z.cols() != n || select.size() < n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    detail::ordqz_complex(aa.data(), bb.data(), q.data(), z.data(), n, select.data(), alloc);
+    if (n == 0) return Error::ok();
+    lapack::ordqz_complex(n, aa.data(), n, bb.data(), n, q.data(), n, z.data(), n, select.data(), alloc);
     return Error::ok();
+}
+
+template <ComplexScalar C>
+[[nodiscard]] inline Error ordqz_complex(
+    ArrayRef<u8> select,
+    MutStridedMatRef<C> aa,
+    MutStridedMatRef<ScalarOf<C>> bb,
+    MutStridedMatRef<ScalarOf<C>> q,
+    MutStridedMatRef<ScalarOf<C>> z,
+    Allocator* alloc = nullptr
+) {
+    const usize n = aa.rows();
+    if (aa.cols() != n || bb.rows() != n || bb.cols() != n || q.rows() != n || q.cols() != n || z.rows() != n ||
+        z.cols() != n || select.size() < n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    usize ldaa = 1;
+    usize ldbb = 1;
+    usize ldq = 1;
+    usize ldz = 1;
+    if (!detail::extract_col_major_lda(aa.as_ref(), ldaa) || !detail::extract_col_major_lda(bb.as_ref(), ldbb) ||
+        !detail::extract_col_major_lda(q.as_ref(), ldq) || !detail::extract_col_major_lda(z.as_ref(), ldz)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    lapack::ordqz_complex(n, aa.data(), ldaa, bb.data(), ldbb, q.data(), ldq, z.data(), ldz, select.data(), alloc);
+    return Error::ok();
+}
+
+template <AnyMutMatView MAA, AnyMutMatView MBB, AnyMutMatView MQ, AnyMutMatView MZ>
+    requires ComplexScalar<MatScalarOf<MAA>> && IsSame<MatScalarOf<MAA>, MatScalarOf<MBB>> &&
+             IsSame<MatScalarOf<MAA>, MatScalarOf<MQ>> && IsSame<MatScalarOf<MAA>, MatScalarOf<MZ>> &&
+             (!(IsSame<RemoveCvRef<MAA>, MutMatRef<MatScalarOf<MAA>>> &&
+                IsSame<RemoveCvRef<MBB>, MutMatRef<MatScalarOf<MAA>>> &&
+                IsSame<RemoveCvRef<MQ>, MutMatRef<MatScalarOf<MAA>>> &&
+                IsSame<RemoveCvRef<MZ>, MutMatRef<MatScalarOf<MAA>>>)) &&
+             (!IsSame<RemoveCvRef<MAA>, MutStridedMatRef<MatScalarOf<MAA>>>)
+[[nodiscard]] inline Error ordqz_complex(ArrayRef<u8> select, MAA aa, MBB bb, MQ q, MZ z, Allocator* alloc = nullptr) {
+    using C = MatScalarOf<MAA>;
+    return ordqz_complex<C>(
+        select, MutStridedMatRef<C>(aa), MutStridedMatRef<C>(bb), MutStridedMatRef<C>(q), MutStridedMatRef<C>(z), alloc
+    );
 }
 
 template <ComplexScalar C>
@@ -1528,8 +2545,61 @@ template <ComplexScalar C>
         v_out.cols() != n || evals_out.size() < n) {
         return Error{ErrorCode::InvalidArgument};
     }
-    detail::qz_complex_eigenvectors(aa.data(), bb.data(), z.data(), n, v_out.data(), evals_out.data(), alloc);
+    if (n == 0) return Error::ok();
+    lapack::qz_complex_eigenvectors(n, aa.data(), n, bb.data(), n, z.data(), n, v_out.data(), n, evals_out.data(),
+                                    alloc);
     return Error::ok();
+}
+
+template <ComplexScalar C>
+[[nodiscard]] inline Error qz_complex_eigenvectors(
+    StridedMatRef<C> aa,
+    StridedMatRef<ScalarOf<C>> bb,
+    StridedMatRef<ScalarOf<C>> z,
+    MutStridedMatRef<ScalarOf<C>> v_out,
+    MutArrayRef<ScalarOf<C>> evals_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = aa.rows();
+    if (aa.cols() != n || bb.rows() != n || bb.cols() != n || z.rows() != n || z.cols() != n || v_out.rows() != n ||
+        v_out.cols() != n || evals_out.size() < n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    usize ldaa = 1;
+    usize ldbb = 1;
+    usize ldz = 1;
+    usize ldv = 1;
+    if (!detail::extract_col_major_lda(aa, ldaa) || !detail::extract_col_major_lda(bb, ldbb) ||
+        !detail::extract_col_major_lda(z, ldz) || !detail::extract_col_major_lda(v_out.as_ref(), ldv)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    lapack::qz_complex_eigenvectors(
+        n, aa.data(), ldaa, bb.data(), ldbb, z.data(), ldz, v_out.data(), ldv, evals_out.data(), alloc
+    );
+    return Error::ok();
+}
+
+template <AnyMatView MAA, AnyMatView MBB, AnyMatView MZ, AnyMutMatView MV>
+    requires ComplexScalar<MatScalarOf<MAA>> && IsSame<MatScalarOf<MAA>, MatScalarOf<MBB>> &&
+             IsSame<MatScalarOf<MAA>, MatScalarOf<MZ>> && IsSame<MatScalarOf<MAA>, MatScalarOf<MV>> &&
+             (!(IsSame<RemoveCvRef<MAA>, MatRef<MatScalarOf<MAA>>> &&
+                detail::ConvertibleTo<MBB, MatRef<MatScalarOf<MAA>>> &&
+                detail::ConvertibleTo<MZ, MatRef<MatScalarOf<MAA>>> &&
+                IsSame<RemoveCvRef<MV>, MutMatRef<MatScalarOf<MAA>>>)) &&
+             (!IsSame<RemoveCvRef<MAA>, StridedMatRef<MatScalarOf<MAA>>>)
+[[nodiscard]] inline Error qz_complex_eigenvectors(
+    MAA aa,
+    MBB bb,
+    MZ z,
+    MV v_out,
+    MutArrayRef<MatScalarOf<MAA>> evals_out,
+    Allocator* alloc = nullptr
+) {
+    using C = MatScalarOf<MAA>;
+    return qz_complex_eigenvectors<C>(
+        StridedMatRef<C>(aa), StridedMatRef<C>(bb), StridedMatRef<C>(z), MutStridedMatRef<C>(v_out), evals_out, alloc
+    );
 }
 
 } // namespace keel::linalg

@@ -218,22 +218,27 @@ void hess_multiply_impl(MatrixSide side, MatrixTranspose trans, usize m, usize n
 }
 
 template <typename T>
-void hess_reduce_impl(T* H, usize n, T* P, Allocator* alloc) noexcept {
+void hess_reduce_impl(T* H, usize ldh, usize n, T* P, usize ldp, Allocator* alloc) noexcept {
     if (n == 0) return;
     if (n < 3) {
         for (usize j = 0; j < n; ++j) {
-            for (usize i = 0; i < n; ++i) P[i + j * n] = (i == j) ? one_val<T>() : zero_val<T>();
+            for (usize i = 0; i < n; ++i) P[i + j * ldp] = (i == j) ? one_val<T>() : zero_val<T>();
         }
         return;
     }
     ArenaTemp scratch = get_scratch(alloc);
     Array<T> tau(n - 1, zero_val<T>(), scratch.allocator());
-    hess_factor_impl(n, 0, n - 1, H, n, tau.data(), scratch.allocator());
-    copy_rect(n, n, H, n, P, n);
-    hess_generate_impl(n, 0, n - 1, P, n, tau.data(), scratch.allocator());
+    hess_factor_impl(n, 0, n - 1, H, ldh, tau.data(), scratch.allocator());
+    copy_rect(n, n, H, ldh, P, ldp);
+    hess_generate_impl(n, 0, n - 1, P, ldp, tau.data(), scratch.allocator());
     for (usize j = 0; j + 2 < n; ++j) {
-        for (usize i = j + 2; i < n; ++i) H[i + j * n] = zero_val<T>();
+        for (usize i = j + 2; i < n; ++i) H[i + j * ldh] = zero_val<T>();
     }
+}
+
+template <typename T>
+inline void hess_reduce_impl(T* H, usize n, T* P, Allocator* alloc) noexcept {
+    hess_reduce_impl(H, n, n, P, n, alloc);
 }
 
 // ============================================================================
@@ -1089,11 +1094,11 @@ bool complex_schur_qr_sub(bool want_t, bool want_z, usize n, usize ilo, usize ih
 }
 
 template <typename C>
-bool swap_adjacent_schur_c(C* T, C* U, usize n, usize j) noexcept {
+bool swap_adjacent_schur_c(C* T, usize ldt, C* U, usize ldu, usize n, usize j) noexcept {
     using R = RealOf<C>;
-    const C d1 = T[j + j * n];
-    const C d2 = T[(j + 1) + (j + 1) * n];
-    const C t12 = T[j + (j + 1) * n];
+    const C d1 = T[j + j * ldt];
+    const C d2 = T[(j + 1) + (j + 1) * ldt];
+    const C t12 = T[j + (j + 1) * ldt];
     const C a = t12, b = d2 - d1;
     R c = R(1);
     C s = zero_val<C>();
@@ -1109,24 +1114,29 @@ bool swap_adjacent_schur_c(C* T, C* U, usize n, usize j) noexcept {
     if (eig_detail::cabs1(r10) > thresh) return false;
 
     for (usize k = j; k < n; ++k) {
-        const C r0 = T[j + k * n], r1 = T[(j + 1) + k * n];
-        T[j + k * n] = g00 * r0 + g01 * r1;
-        T[(j + 1) + k * n] = g10 * r0 + g11 * r1;
+        const C r0 = T[j + k * ldt], r1 = T[(j + 1) + k * ldt];
+        T[j + k * ldt] = g00 * r0 + g01 * r1;
+        T[(j + 1) + k * ldt] = g10 * r0 + g11 * r1;
     }
     for (usize i = 0; i <= j + 1; ++i) {
-        const C c0 = T[i + j * n], c1 = T[i + (j + 1) * n];
-        T[i + j * n] = c0 * gh00 + c1 * gh10;
-        T[i + (j + 1) * n] = c0 * gh01 + c1 * gh11;
+        const C c0 = T[i + j * ldt], c1 = T[i + (j + 1) * ldt];
+        T[i + j * ldt] = c0 * gh00 + c1 * gh10;
+        T[i + (j + 1) * ldt] = c0 * gh01 + c1 * gh11;
     }
-    T[(j + 1) + j * n] = zero_val<C>();
+    T[(j + 1) + j * ldt] = zero_val<C>();
     if (U != nullptr) {
         for (usize i = 0; i < n; ++i) {
-            const C c0 = U[i + j * n], c1 = U[i + (j + 1) * n];
-            U[i + j * n] = c0 * gh00 + c1 * gh10;
-            U[i + (j + 1) * n] = c0 * gh01 + c1 * gh11;
+            const C c0 = U[i + j * ldu], c1 = U[i + (j + 1) * ldu];
+            U[i + j * ldu] = c0 * gh00 + c1 * gh10;
+            U[i + (j + 1) * ldu] = c0 * gh01 + c1 * gh11;
         }
     }
     return true;
+}
+
+template <typename C>
+inline bool swap_adjacent_schur_c(C* T, C* U, usize n, usize j) noexcept {
+    return swap_adjacent_schur_c(T, n, U, n, n, j);
 }
 
 template <typename C>
@@ -1387,7 +1397,7 @@ bool complex_schur_aed_impl(bool want_t, bool want_z, usize n, usize ilo, usize 
 }
 
 template <typename C>
-void ordschur_complex_impl(C* U, C* T, usize n, const u8* select, Allocator* alloc) noexcept {
+void ordschur_complex_impl(C* U, usize ldu, C* T, usize ldt, usize n, const u8* select, Allocator* alloc) noexcept {
     if (n <= 1) return;
     ArenaTemp scratch = get_scratch(alloc);
     Array<u8> sel(n, u8{0}, scratch.allocator());
@@ -1396,7 +1406,7 @@ void ordschur_complex_impl(C* U, C* T, usize n, const u8* select, Allocator* all
         for (isize j = as<isize>(n) - 2; j >= as<isize>(i); --j) {
             const usize uj = as<usize>(j);
             if (sel[uj + 1] != 0 && sel[uj] == 0) {
-                swap_adjacent_schur_c(T, U, n, uj);
+                swap_adjacent_schur_c(T, ldt, U, ldu, n, uj);
                 keel::swap(sel[uj], sel[uj + 1]);
             }
         }
@@ -2087,13 +2097,39 @@ template bool schur_real<f64>(EigJob, usize, f64*, usize, f64*, usize, c64*, All
 template bool schur_complex<c32>(EigJob, usize, c32*, usize, c32*, usize, c32*, Allocator*);
 template bool schur_complex<c64>(EigJob, usize, c64*, usize, c64*, usize, c64*, Allocator*);
 
+template <LinalgScalar T>
+void hess_reduce(usize n, T* h, usize ldh, T* p, usize ldp, Allocator* alloc) {
+    hess_reduce_impl(h, ldh, n, p, ldp, alloc);
+}
+
+template <RealScalar R>
+void ordschur_real(usize n, R* u, usize ldu, R* t, usize ldt, const u8* select, Allocator* alloc) {
+    ordschur_real_impl(u, t, ldt, ldu, n, select, alloc);
+}
+
+template <ComplexScalar C>
+void ordschur_complex(usize n, C* u, usize ldu, C* t, usize ldt, const u8* select, Allocator* alloc) {
+    ordschur_complex_impl(u, ldu, t, ldt, n, select, alloc);
+}
+
+template void hess_reduce<f32>(usize, f32*, usize, f32*, usize, Allocator*);
+template void hess_reduce<f64>(usize, f64*, usize, f64*, usize, Allocator*);
+template void hess_reduce<c32>(usize, c32*, usize, c32*, usize, Allocator*);
+template void hess_reduce<c64>(usize, c64*, usize, c64*, usize, Allocator*);
+
+template void ordschur_real<f32>(usize, f32*, usize, f32*, usize, const u8*, Allocator*);
+template void ordschur_real<f64>(usize, f64*, usize, f64*, usize, const u8*, Allocator*);
+
+template void ordschur_complex<c32>(usize, c32*, usize, c32*, usize, const u8*, Allocator*);
+template void ordschur_complex<c64>(usize, c64*, usize, c64*, usize, const u8*, Allocator*);
+
 } // namespace lapack
 
 namespace detail {
 
 template <LinalgScalar T>
 void hess_reduce(T* h, usize n, T* p, Allocator* alloc) {
-    hess_reduce_impl(h, n, p, alloc);
+    hess_reduce_impl(h, n, n, p, n, alloc);
 }
 
 template <RealScalar R>
@@ -2135,7 +2171,7 @@ bool eig_general(const T* a, usize n, ComplexOf<T>* evals, ComplexOf<T>* vl, Com
 
 template <ComplexScalar C>
 void ordschur_complex(C* u, C* t, usize n, const u8* select, Allocator* alloc) {
-    ordschur_complex_impl(u, t, n, select, alloc);
+    ordschur_complex_impl(u, n, t, n, n, select, alloc);
 }
 
 template <ComplexScalar C>

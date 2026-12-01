@@ -1,5 +1,6 @@
 #pragma once
 
+#include "keel/arena.h"
 #include "keel/error.h"
 #include "keel/linalg/types.h"
 #include "keel/md_ref.h"
@@ -1120,6 +1121,40 @@ template <LinalgScalar T>
     return Error::ok();
 }
 
+template <LinalgScalar T>
+[[nodiscard]] inline Error inv(StridedMatRef<T> a, MutStridedMatRef<ScalarOf<T>> a_inv, Allocator* alloc = nullptr) {
+    const usize n = a.rows();
+    if (a.cols() != n || a_inv.rows() != n || a_inv.cols() != n || !detail::is_valid_mut_strided_mat(a_inv)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    if (detail::is_contiguous_col_major(a) && detail::is_contiguous_col_major(a_inv)) {
+        if (!detail::matrix_inv(a.data(), n, a_inv.data(), alloc)) {
+            return Error{ErrorCode::Singular};
+        }
+        return Error::ok();
+    }
+    ArenaTemp scratch = get_scratch(alloc);
+    auto a_tmp = scratch.alloc_slice<T>(n * n);
+    auto inv_tmp = scratch.alloc_slice<T>(n * n);
+    detail::pack_col_major(a, a_tmp.data());
+    if (!detail::matrix_inv(a_tmp.data(), n, inv_tmp.data(), alloc)) {
+        return Error{ErrorCode::Singular};
+    }
+    detail::unpack_col_major(inv_tmp.data(), a_inv);
+    return Error::ok();
+}
+
+template <AnyMatView MA, AnyMutMatView MINV>
+    requires IsSame<MatScalarOf<MA>, MatScalarOf<MINV>> &&
+             (!(IsSame<RemoveCvRef<MA>, MatRef<MatScalarOf<MA>>> &&
+                IsSame<RemoveCvRef<MINV>, MutMatRef<MatScalarOf<MA>>>)) &&
+             (!IsSame<RemoveCvRef<MA>, StridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error inv(MA a, MINV a_inv, Allocator* alloc = nullptr) {
+    using T = MatScalarOf<MA>;
+    return inv<T>(StridedMatRef<T>(a), MutStridedMatRef<T>(a_inv), alloc);
+}
+
 /// In-place matrix inverse `A <- A^{-1}`.
 template <LinalgScalar T>
 [[nodiscard]] inline Error inv(MutMatRef<T> a, Allocator* alloc = nullptr) {
@@ -1129,6 +1164,47 @@ template <LinalgScalar T>
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error inv(MutStridedMatRef<T> a, Allocator* alloc = nullptr) {
+    const usize n = a.rows();
+    if (a.cols() != n || !detail::is_valid_mut_strided_mat(a)) return Error{ErrorCode::InvalidArgument};
+    if (n == 0) return Error::ok();
+    if (detail::is_contiguous_col_major(a)) {
+        if (!detail::matrix_inv(a.data(), n, a.data(), alloc)) {
+            return Error{ErrorCode::Singular};
+        }
+        return Error::ok();
+    }
+    usize lda = 1;
+    if (detail::extract_col_major_lda(a, lda)) {
+        ArenaTemp scratch = get_scratch(alloc);
+        auto piv = scratch.alloc_slice<i32>(n);
+        if (!lapack::lu_factor(n, n, a.data(), lda, piv.data())) {
+            return Error{ErrorCode::Singular};
+        }
+        if (!lapack::lu_inv(n, a.data(), lda, piv.data(), alloc)) {
+            return Error{ErrorCode::Singular};
+        }
+        return Error::ok();
+    }
+    ArenaTemp scratch = get_scratch(alloc);
+    auto a_tmp = scratch.alloc_slice<T>(n * n);
+    detail::pack_col_major(a.as_ref(), a_tmp.data());
+    if (!detail::matrix_inv(a_tmp.data(), n, a_tmp.data(), alloc)) {
+        return Error{ErrorCode::Singular};
+    }
+    detail::unpack_col_major(a_tmp.data(), a);
+    return Error::ok();
+}
+
+template <AnyMutMatView MA>
+    requires(!IsSame<RemoveCvRef<MA>, MutMatRef<MatScalarOf<MA>>>) &&
+            (!IsSame<RemoveCvRef<MA>, MutStridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error inv(MA a, Allocator* alloc = nullptr) {
+    using T = MatScalarOf<MA>;
+    return inv<T>(MutStridedMatRef<T>(a), alloc);
 }
 
 template <LinalgScalar T>
@@ -1173,6 +1249,44 @@ template <LinalgScalar T>
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error cholesky_upper(
+    StridedMatRef<T> a,
+    MutStridedMatRef<ScalarOf<T>> r_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n || r_out.rows() != n || r_out.cols() != n || !detail::is_valid_mut_strided_mat(r_out)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    if (detail::is_contiguous_col_major(a) && detail::is_contiguous_col_major(r_out)) {
+        if (detail::cholesky_upper(a.data(), r_out.data(), n) != 0) {
+            return Error{ErrorCode::Singular};
+        }
+        return Error::ok();
+    }
+    ArenaTemp scratch = get_scratch(alloc);
+    auto a_tmp = scratch.alloc_slice<T>(n * n);
+    auto r_tmp = scratch.alloc_slice<T>(n * n);
+    detail::pack_col_major(a, a_tmp.data());
+    if (detail::cholesky_upper(a_tmp.data(), r_tmp.data(), n) != 0) {
+        return Error{ErrorCode::Singular};
+    }
+    detail::unpack_col_major(r_tmp.data(), r_out);
+    return Error::ok();
+}
+
+template <AnyMatView MA, AnyMutMatView MR>
+    requires IsSame<MatScalarOf<MA>, MatScalarOf<MR>> &&
+             (!(IsSame<RemoveCvRef<MA>, MatRef<MatScalarOf<MA>>> &&
+                IsSame<RemoveCvRef<MR>, MutMatRef<MatScalarOf<MA>>>)) &&
+             (!IsSame<RemoveCvRef<MA>, StridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error cholesky_upper(MA a, MR r_out, Allocator* alloc = nullptr) {
+    using T = MatScalarOf<MA>;
+    return cholesky_upper<T>(StridedMatRef<T>(a), MutStridedMatRef<T>(r_out), alloc);
 }
 
 template <LinalgScalar T>
@@ -1434,6 +1548,51 @@ template <LinalgScalar T>
         return Error{ErrorCode::Singular};
     }
     return Error::ok();
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error ldl_factor(
+    StridedMatRef<T> a,
+    MutStridedMatRef<ScalarOf<T>> l_out,
+    MutArrayRef<RealOf<T>> d_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = a.rows();
+    if (a.cols() != n || l_out.rows() != n || l_out.cols() != n || d_out.size() < n ||
+        !detail::is_valid_mut_strided_mat(l_out)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    if (detail::is_contiguous_col_major(a) && detail::is_contiguous_col_major(l_out)) {
+        if (detail::ldl_factor(a.data(), n, l_out.data(), d_out.data(), alloc) != 0) {
+            return Error{ErrorCode::Singular};
+        }
+        return Error::ok();
+    }
+    ArenaTemp scratch = get_scratch(alloc);
+    auto a_tmp = scratch.alloc_slice<T>(n * n);
+    auto l_tmp = scratch.alloc_slice<T>(n * n);
+    detail::pack_col_major(a, a_tmp.data());
+    if (detail::ldl_factor(a_tmp.data(), n, l_tmp.data(), d_out.data(), alloc) != 0) {
+        return Error{ErrorCode::Singular};
+    }
+    detail::unpack_col_major(l_tmp.data(), l_out);
+    return Error::ok();
+}
+
+template <AnyMatView MA, AnyMutMatView ML>
+    requires IsSame<MatScalarOf<MA>, MatScalarOf<ML>> &&
+             (!(IsSame<RemoveCvRef<MA>, MatRef<MatScalarOf<MA>>> &&
+                IsSame<RemoveCvRef<ML>, MutMatRef<MatScalarOf<MA>>>)) &&
+             (!IsSame<RemoveCvRef<MA>, StridedMatRef<MatScalarOf<MA>>>)
+[[nodiscard]] inline Error ldl_factor(
+    MA a,
+    ML l_out,
+    MutArrayRef<RealOf<MatScalarOf<MA>>> d_out,
+    Allocator* alloc = nullptr
+) {
+    using T = MatScalarOf<MA>;
+    return ldl_factor<T>(StridedMatRef<T>(a), MutStridedMatRef<T>(l_out), d_out, alloc);
 }
 
 /// Bunch-Kaufman factorization with 0-based `ipiv` (`ipiv[k] >= 0` for 1x1 pivot `kp = ipiv[k]`,

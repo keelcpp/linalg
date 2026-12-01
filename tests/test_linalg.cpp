@@ -6547,6 +6547,406 @@ void test_api_v1_2_strided_and_new_wrappers() {
     }
 }
 
+void test_api_v1_3_strided_matfun_and_specialist() {
+    using keel::Array;
+    using keel::ArrayRef;
+    using keel::c64;
+    using keel::ErrorCode;
+    using keel::f64;
+    using keel::MatRef;
+    using keel::MutArrayRef;
+    using keel::MutMatRef;
+    using keel::MutRowMatRef;
+    using keel::RowMatRef;
+    using keel::u8;
+    using keel::usize;
+
+    // 1. Mixed MutMatRef + MutMatRef template deduction (Part A: ScalarOf<T>) & 0x0 empty views
+    {
+        MatRef<f64> empty_m{};
+        MutMatRef<f64> empty_mut{};
+        ArrayRef<f64> empty_v{};
+        MutArrayRef<f64> empty_mv{};
+        MutMatRef<c64> empty_mc{};
+        MutArrayRef<c64> empty_mvc{};
+        CHECK(keel::linalg::expm(empty_m, empty_mut).is_ok());
+        CHECK(keel::linalg::sqrtm(empty_m, empty_mut).is_ok());
+        CHECK(keel::linalg::logm(empty_m, empty_mut).is_ok());
+        CHECK(keel::linalg::funm(empty_m, [](c64 z) { return z; }, empty_mut).is_ok());
+        CHECK(keel::linalg::sylvester(empty_m, empty_m, empty_m, empty_mut).is_ok());
+        CHECK(keel::linalg::expmv(empty_m, empty_v, 1.0, empty_mv).is_ok());
+        CHECK(keel::linalg::eig_general(empty_m, empty_mvc, empty_mc, empty_mc).is_ok());
+        CHECK(keel::linalg::qz_real(empty_m, empty_m, empty_mut, empty_mut, empty_mut, empty_mut).is_ok());
+
+        f64 a_buf[4] = {2.0, 0.2, 0.1, 3.0};
+        f64 b_buf[4] = {1.5, -0.1, 0.2, 2.5};
+        f64 c_buf[4] = {1.0, 2.0, 3.0, 4.0};
+        f64 out_buf[4] = {};
+        f64 v_buf[2] = {1.0, -0.5};
+        f64 vout_buf[2] = {};
+        MutMatRef<f64> ma(a_buf, 2, 2), mb(b_buf, 2, 2), mc(c_buf, 2, 2), mout(out_buf, 2, 2);
+        MutArrayRef<f64> mv(v_buf, 2), mvout(vout_buf, 2);
+
+        // Direct calls with MutMatRef inputs (no .as_ref() or <f64> needed!)
+        CHECK(keel::linalg::expm(ma, mout).is_ok());
+        f64 log_buf[4] = {};
+        MutMatRef<f64> mlog(log_buf, 2, 2);
+        CHECK(keel::linalg::logm(mout, mlog).is_ok());
+        CHECK(max_diff(mlog.data(), ma.data(), 4) < 1e-11);
+
+        CHECK(keel::linalg::sqrtm(ma, mout).is_ok());
+        f64 sq_buf[4] = {};
+        MutMatRef<f64> msq(sq_buf, 2, 2);
+        CHECK(keel::linalg::matmul(mout, mout, msq).is_ok());
+        CHECK(max_diff(msq.data(), ma.data(), 4) < 1e-11);
+
+        CHECK(keel::linalg::funm(ma, [](c64 z) { return keel::exp(z); }, msq).is_ok());
+        CHECK(keel::linalg::expm(ma, mout).is_ok());
+        CHECK(max_diff(msq.data(), mout.data(), 4) < 1e-10);
+
+        CHECK(keel::linalg::sylvester(ma, mb, mc, mout).is_ok());
+        CHECK(keel::linalg::expmv(ma, mv, 0.5, mvout).is_ok());
+        CHECK(keel::linalg::inv(ma, mout).is_ok());
+    }
+
+    // 2. B2 strided submatrix + RowMatRef/MutRowMatRef tests (matfun, inv, cholesky_upper, ldl_factor)
+    {
+        Array<f64> pad_a(36, -777.0), pad_b(36, -777.0), pad_c(36, -777.0), pad_x(36, -777.0);
+        MutMatRef<f64> A_big(pad_a, 6, 6), B_big(pad_b, 6, 6), C_big(pad_c, 6, 6), X_big(pad_x, 6, 6);
+        auto a_sub = A_big.submatrix(1, 2, 3, 3);
+        auto b_sub = B_big.submatrix(2, 1, 2, 2);
+        auto c_sub = C_big.submatrix(1, 1, 3, 2);
+        auto x3_sub = X_big.submatrix(2, 2, 3, 3);
+        auto x2_sub = X_big.submatrix(1, 3, 3, 2);
+
+        f64 a_ref_buf[9] = {4.0, 0.3, -0.2, 0.3, 5.0, 0.4, -0.2, 0.4, 6.0}; // SPD 3x3
+        f64 b_ref_buf[4] = {2.0, 0.1, -0.2, 3.0};
+        f64 c_ref_buf[6] = {1.0, -2.0, 0.5, 3.0, 1.5, -1.0};
+        MatRef<f64> a_ref(a_ref_buf, 3, 3), b_ref(b_ref_buf, 2, 2), c_ref(c_ref_buf, 3, 2);
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) a_sub(i, j) = a_ref(i, j);
+        for (usize j = 0; j < 2; ++j)
+            for (usize i = 0; i < 2; ++i) b_sub(i, j) = b_ref(i, j);
+        for (usize j = 0; j < 2; ++j)
+            for (usize i = 0; i < 3; ++i) c_sub(i, j) = c_ref(i, j);
+
+        f64 exp_ref[9] = {}, sqrt_ref[9] = {}, log_ref[9] = {}, fun_ref[9] = {}, inv_ref[9] = {};
+        f64 chol_ref[9] = {}, ldl_ref[9] = {}, d_ref[3] = {}, d_sub[3] = {};
+        f64 sylv_ref[6] = {};
+
+        CHECK(keel::linalg::expm(a_ref, MutMatRef<f64>(exp_ref, 3, 3)).is_ok());
+        CHECK(keel::linalg::expm(a_sub, x3_sub).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) CHECK(keel::abs(x3_sub(i, j) - exp_ref[i + j * 3]) < 1e-10);
+        CHECK(X_big(0, 0) == -777.0 && X_big(5, 5) == -777.0);
+
+        CHECK(keel::linalg::sqrtm(a_ref, MutMatRef<f64>(sqrt_ref, 3, 3)).is_ok());
+        CHECK(keel::linalg::sqrtm(a_sub, x3_sub).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) CHECK(keel::abs(x3_sub(i, j) - sqrt_ref[i + j * 3]) < 1e-11);
+
+        CHECK(keel::linalg::logm(a_ref, MutMatRef<f64>(log_ref, 3, 3)).is_ok());
+        CHECK(keel::linalg::logm(a_sub, x3_sub).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) CHECK(keel::abs(x3_sub(i, j) - log_ref[i + j * 3]) < 1e-11);
+
+        auto fn_cos = [](c64 z) { return keel::cos(z); };
+        CHECK(keel::linalg::funm(a_ref, fn_cos, MutMatRef<f64>(fun_ref, 3, 3)).is_ok());
+        CHECK(keel::linalg::funm(a_sub, fn_cos, x3_sub).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) CHECK(keel::abs(x3_sub(i, j) - fun_ref[i + j * 3]) < 1e-11);
+
+        CHECK(keel::linalg::sylvester(a_ref, b_ref, c_ref, MutMatRef<f64>(sylv_ref, 3, 2)).is_ok());
+        CHECK(keel::linalg::sylvester(a_sub, b_sub, c_sub, x2_sub).is_ok());
+        for (usize j = 0; j < 2; ++j)
+            for (usize i = 0; i < 3; ++i) CHECK(keel::abs(x2_sub(i, j) - sylv_ref[i + j * 3]) < 1e-11);
+
+        // expmv on strided matrix + strided row vectors!
+        f64 v_dense[3] = {1.0, -0.5, 2.0}, out_dense[3] = {};
+        B_big.row(0).slice(1, 3)[0] = 1.0;
+        B_big.row(0).slice(1, 3)[1] = -0.5;
+        B_big.row(0).slice(1, 3)[2] = 2.0;
+        CHECK(keel::linalg::expmv(a_ref, ArrayRef<f64>(v_dense, 3), 0.25, MutArrayRef<f64>(out_dense, 3)).is_ok());
+        CHECK(keel::linalg::expmv(a_sub, B_big.row(0).slice(1, 3), 0.25, B_big.row(5).slice(2, 3)).is_ok());
+        for (usize i = 0; i < 3; ++i) CHECK(keel::abs(B_big.row(5).slice(2, 3)[i] - out_dense[i]) < 1e-11);
+
+        // RowMatRef / MutRowMatRef expm & inv
+        f64 a_rm_buf[9] = {}, exp_rm_buf[9] = {}, inv_rm_buf[9] = {};
+        MutRowMatRef<f64> a_rm(a_rm_buf, 3, 3), exp_rm(exp_rm_buf, 3, 3), inv_rm(inv_rm_buf, 3, 3);
+        for (usize i = 0; i < 3; ++i)
+            for (usize j = 0; j < 3; ++j) a_rm(i, j) = a_ref(i, j);
+        CHECK(keel::linalg::expm(a_rm.as_ref(), exp_rm).is_ok());
+        CHECK(keel::linalg::inv(a_ref, MutMatRef<f64>(inv_ref, 3, 3)).is_ok());
+        CHECK(keel::linalg::inv(a_rm.as_ref(), inv_rm).is_ok());
+        for (usize i = 0; i < 3; ++i) {
+            for (usize j = 0; j < 3; ++j) {
+                CHECK(keel::abs(exp_rm(i, j) - exp_ref[i + j * 3]) < 1e-10);
+                CHECK(keel::abs(inv_rm(i, j) - inv_ref[i + j * 3]) < 1e-11);
+            }
+        }
+
+        // cholesky_upper, ldl_factor, and in-place zero-copy inv(a_sub)
+        CHECK(keel::linalg::cholesky_upper(a_ref, MutMatRef<f64>(chol_ref, 3, 3)).is_ok());
+        CHECK(keel::linalg::cholesky_upper(a_sub, x3_sub).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) CHECK(keel::abs(x3_sub(i, j) - chol_ref[i + j * 3]) < 1e-11);
+
+        CHECK(keel::linalg::ldl_factor(a_ref, MutMatRef<f64>(ldl_ref, 3, 3), MutArrayRef<f64>(d_ref, 3)).is_ok());
+        CHECK(keel::linalg::ldl_factor(a_sub, x3_sub, MutArrayRef<f64>(d_sub, 3)).is_ok());
+        CHECK(max_diff(d_sub, d_ref, 3) < 1e-11);
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) CHECK(keel::abs(x3_sub(i, j) - ldl_ref[i + j * 3]) < 1e-11);
+
+        CHECK(keel::linalg::inv(a_sub).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) CHECK(keel::abs(a_sub(i, j) - inv_ref[i + j * 3]) < 1e-11);
+        CHECK(A_big(0, 0) == -777.0 && A_big(5, 5) == -777.0);
+    }
+
+    // 3. B1 in-place strided kernels: cholesky_update, qr_update, rref, svd_jacobi_inplace,
+    //    balance_matrix, hess_reduce, ordschur_real/complex, qz_real/complex + ordqz + eigenvectors
+    {
+        // cholesky_update (update & downdate) with strided R and strided vector x
+        Array<f64> pad_r(36, -555.0);
+        MutMatRef<f64> R_big(pad_r, 6, 6);
+        auto r_sub = R_big.submatrix(1, 1, 3, 3);
+        f64 r_ref_buf[9] = {3.0, 0.0, 0.0, 0.5, 2.5, 0.0, -0.3, 0.4, 2.0};
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) r_sub(i, j) = r_ref_buf[i + j * 3];
+        f64 x_vec[3] = {0.4, -0.3, 0.2};
+        Array<f64> pad_v(18, 0.0);
+        MutMatRef<f64> V_mat(pad_v, 3, 6);
+        for (usize i = 0; i < 3; ++i) V_mat(1, i + 1) = x_vec[i];
+        CHECK(keel::linalg::cholesky_update(ArrayRef<f64>(x_vec, 3), false, MutMatRef<f64>(r_ref_buf, 3, 3)).is_ok());
+        CHECK(keel::linalg::cholesky_update(V_mat.row(1).slice(1, 3), false, r_sub).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) CHECK(keel::abs(r_sub(i, j) - r_ref_buf[i + j * 3]) < 1e-12);
+        CHECK(keel::linalg::cholesky_update(ArrayRef<f64>(x_vec, 3), true, MutMatRef<f64>(r_ref_buf, 3, 3)).is_ok());
+        CHECK(keel::linalg::cholesky_update(V_mat.row(1).slice(1, 3), true, r_sub).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) CHECK(keel::abs(r_sub(i, j) - r_ref_buf[i + j * 3]) < 1e-12);
+        CHECK(R_big(0, 0) == -555.0);
+
+        // qr_update on submatrices + qr_householder, qr_pivoted, qr_insert/delete col/row
+        Array<f64> pad_a(49, -333.0), pad_q(49, -333.0), pad_qr(49, -333.0);
+        MutMatRef<f64> QA(pad_a, 7, 7), QQ(pad_q, 7, 7), QR(pad_qr, 7, 7);
+        auto qa_sub = QA.submatrix(1, 1, 4, 3);
+        auto qq_sub = QQ.submatrix(1, 1, 4, 4);
+        auto qr_sub = QR.submatrix(1, 2, 4, 3);
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 4; ++i) qa_sub(i, j) = det_val(i, j, 950);
+        CHECK(keel::linalg::qr_householder(qa_sub, qq_sub, qr_sub).is_ok());
+        f64 u4[4] = {0.2, -0.1, 0.3, 0.4}, v3[3] = {0.5, -0.2, 0.1};
+        CHECK(keel::linalg::qr_update(ArrayRef<f64>(u4, 4), ArrayRef<f64>(v3, 3), qq_sub, qr_sub).is_ok());
+        f64 recon[12] = {};
+        CHECK(keel::linalg::matmul(qq_sub, qr_sub, MutMatRef<f64>(recon, 4, 3)).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 4; ++i) CHECK(keel::abs(recon[i + j * 4] - (qa_sub(i, j) + u4[i] * v3[j])) < 1e-11);
+
+        usize perm3[3] = {};
+        CHECK(keel::linalg::qr_pivoted(qa_sub, qq_sub, qr_sub, MutArrayRef<usize>(perm3, 3)).is_ok());
+        CHECK(keel::linalg::matmul(qq_sub, qr_sub, MutMatRef<f64>(recon, 4, 3)).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 4; ++i) CHECK(keel::abs(recon[i + j * 4] - qa_sub(i, perm3[j])) < 1e-11);
+
+        // qr_insert_col / qr_delete_col / qr_insert_row / qr_delete_row on submatrices
+        CHECK(keel::linalg::qr_householder(qa_sub, qq_sub, qr_sub).is_ok());
+        Array<f64> pad_qo(64, 0.0), pad_ro(64, 0.0);
+        MutMatRef<f64> QO(pad_qo, 8, 8), RO(pad_ro, 8, 8);
+        CHECK(keel::linalg::qr_insert_col(qq_sub, qr_sub, 1, ArrayRef<f64>(u4, 4), QO.submatrix(1, 1, 4, 4), RO.submatrix(1, 1, 4, 4)).is_ok());
+        CHECK(keel::linalg::qr_delete_col(QO.submatrix(1, 1, 4, 4), RO.submatrix(1, 1, 4, 4), 1, qq_sub, qr_sub).is_ok());
+        CHECK(keel::linalg::matmul(qq_sub, qr_sub, MutMatRef<f64>(recon, 4, 3)).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 4; ++i) CHECK(keel::abs(recon[i + j * 4] - qa_sub(i, j)) < 1e-11);
+
+        CHECK(keel::linalg::qr_insert_row(qq_sub, qr_sub, 2, ArrayRef<f64>(v3, 3), QO.submatrix(1, 1, 5, 5), RO.submatrix(1, 1, 5, 3)).is_ok());
+        CHECK(keel::linalg::qr_delete_row(QO.submatrix(1, 1, 5, 5), RO.submatrix(1, 1, 5, 3), 2, qq_sub, qr_sub).is_ok());
+        CHECK(keel::linalg::matmul(qq_sub, qr_sub, MutMatRef<f64>(recon, 4, 3)).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 4; ++i) CHECK(keel::abs(recon[i + j * 4] - qa_sub(i, j)) < 1e-11);
+
+        // rref on submatrix & rejection of 3x3 RowMatRef on B1 kernels
+        auto rref_sub = QA.submatrix(1, 1, 3, 3);
+        rref_sub(0, 0) = 1.0; rref_sub(0, 1) = 2.0; rref_sub(0, 2) = 3.0;
+        rref_sub(1, 0) = 2.0; rref_sub(1, 1) = 4.0; rref_sub(1, 2) = 6.0; // dependent row
+        rref_sub(2, 0) = 0.0; rref_sub(2, 1) = 1.0; rref_sub(2, 2) = 2.0;
+        usize piv_cols[3] = {};
+        auto rk_res = keel::linalg::rref(rref_sub, -1.0, MutArrayRef<usize>(piv_cols, 3));
+        CHECK(rk_res.is_ok() && rk_res.value() == 2 && piv_cols[0] == 0 && piv_cols[1] == 1);
+        f64 bad_rm[9] = {};
+        CHECK(keel::linalg::rref(MutRowMatRef<f64>(bad_rm, 3, 3)).error().code == ErrorCode::InvalidArgument);
+
+        // svd_jacobi_inplace on submatrix
+        auto jac_a = QA.submatrix(1, 1, 4, 3);
+        auto jac_v = QQ.submatrix(1, 1, 3, 3);
+        f64 jac_orig[12] = {}, jac_s[3] = {};
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 4; ++i) jac_a(i, j) = jac_orig[i + j * 4] = det_val(i, j, 955);
+        CHECK(keel::linalg::svd_jacobi_inplace(jac_a, jac_v, MutArrayRef<f64>(jac_s, 3)).is_ok());
+        // Check jac_a * diag(jac_s) * jac_v^T == jac_orig
+        f64 us_buf[12] = {};
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 4; ++i) us_buf[i + j * 4] = jac_a(i, j) * jac_s[j];
+        CHECK(keel::linalg::matmul(MatRef<f64>(us_buf, 4, 3), keel::linalg::MatrixTranspose::NoTrans, jac_v, keel::linalg::MatrixTranspose::Trans, MutMatRef<f64>(recon, 4, 3)).is_ok());
+        CHECK(max_diff(recon, jac_orig, 12) < 1e-11);
+
+        // lstsq_pivoted, lstsq_svd, gsvd_values, gsvd_full, lsqnonneg on submatrices
+        Array<f64> pad_b_ls(36, 0.0), pad_x_ls(36, 0.0);
+        MutMatRef<f64> BLS(pad_b_ls, 6, 6), XLS(pad_x_ls, 6, 6);
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 4; ++i) jac_a(i, j) = jac_orig[i + j * 4];
+        auto bls_sub = BLS.submatrix(1, 1, 4, 2);
+        auto xls_sub = XLS.submatrix(1, 1, 3, 2);
+        for (usize i = 0; i < 4; ++i) {
+            bls_sub(i, 0) = 2.0 * jac_a(i, 0) - jac_a(i, 1) + 0.5 * jac_a(i, 2);
+            bls_sub(i, 1) = -jac_a(i, 0) + 3.0 * jac_a(i, 2);
+        }
+        auto rk_p = keel::linalg::lstsq_pivoted(jac_a, bls_sub, xls_sub);
+        CHECK(rk_p.is_ok() && rk_p.value() == 3);
+        CHECK(keel::abs(xls_sub(0, 0) - 2.0) < 1e-11 && keel::abs(xls_sub(1, 0) + 1.0) < 1e-11 && keel::abs(xls_sub(2, 0) - 0.5) < 1e-11);
+
+        xls_sub.fill(0.0);
+        f64 sv_ls[3] = {};
+        auto rk_s = keel::linalg::lstsq_svd(jac_a, bls_sub, xls_sub, MutArrayRef<f64>(sv_ls, 3));
+        CHECK(rk_s.is_ok() && rk_s.value() == 3);
+        CHECK(keel::abs(xls_sub(0, 1) + 1.0) < 1e-11 && keel::abs(xls_sub(2, 1) - 3.0) < 1e-11);
+
+        auto gsvd_b = BLS.submatrix(1, 1, 3, 3);
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) gsvd_b(i, j) = det_val(i, j, 956) + ((i == j) ? 3.0 : 0.0);
+        f64 gsig_ref[3] = {}, gsig_sub[3] = {};
+        f64 gb_contig[9] = {};
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) gb_contig[i + j * 3] = gsvd_b(i, j);
+        CHECK(keel::linalg::gsvd_values(MatRef<f64>(jac_orig, 4, 3), MatRef<f64>(gb_contig, 3, 3), MutArrayRef<f64>(gsig_ref, 3)).is_ok());
+        CHECK(keel::linalg::gsvd_values(jac_a, gsvd_b, MutArrayRef<f64>(gsig_sub, 3)).is_ok());
+        CHECK(max_diff(gsig_sub, gsig_ref, 3) < 1e-11);
+
+        Array<f64> gu(36, 0.0), gv(36, 0.0), gx(36, 0.0), gc(36, 0.0), gs(36, 0.0);
+        MutMatRef<f64> GU(gu, 6, 6), GV(gv, 6, 6), GX(gx, 6, 6), GC(gc, 6, 6), GS(gs, 6, 6);
+        CHECK(keel::linalg::gsvd_full(
+                  jac_a, gsvd_b, GU.submatrix(1, 1, 4, 4), GV.submatrix(1, 1, 3, 3), GX.submatrix(1, 1, 3, 3),
+                  GC.submatrix(1, 1, 4, 3), GS.submatrix(1, 1, 3, 3)
+              )
+                  .is_ok());
+
+        // lsqnonneg on submatrix + strided vectors
+        for (usize i = 0; i < 4; ++i) bls_sub(i, 0) = 1.5 * jac_a(i, 0) + 0.5 * jac_a(i, 2);
+        auto nnls_res = keel::linalg::lsqnonneg(jac_a, BLS.col(1).slice(1, 4), XLS.row(0).slice(1, 3));
+        CHECK(nnls_res.is_ok() && nnls_res.value().converged);
+        CHECK(keel::abs(XLS.row(0).slice(1, 3)[0] - 1.5) < 1e-10 && keel::abs(XLS.row(0).slice(1, 3)[1]) < 1e-10 &&
+              keel::abs(XLS.row(0).slice(1, 3)[2] - 0.5) < 1e-10);
+    }
+
+    // 4. Eigen, Schur, rsf2csf/cdf2rdf, and QZ strided submatrices (real & complex)
+    {
+        Array<f64> pa(36, -111.0), pb(36, -111.0), pu(36, -111.0), pt(36, -111.0), pq(36, -111.0), pz(36, -111.0);
+        MutMatRef<f64> PA(pa, 6, 6), PB(pb, 6, 6), PU(pu, 6, 6), PT(pt, 6, 6), PQ(pq, 6, 6), PZ(pz, 6, 6);
+        auto sa = PA.submatrix(1, 1, 3, 3);
+        auto sb = PB.submatrix(1, 1, 3, 3);
+        auto su = PU.submatrix(1, 1, 3, 3);
+        auto st = PT.submatrix(1, 1, 3, 3);
+        auto sq = PQ.submatrix(1, 1, 3, 3);
+        auto sz = PZ.submatrix(1, 1, 3, 3);
+
+        // balance_matrix & hess_reduce on submatrix
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) sa(i, j) = st(i, j) = det_val(i, j, 960) + ((i == j) ? 2.0 : 0.0);
+        f64 bscale[3] = {};
+        usize bperm[3] = {};
+        CHECK(keel::linalg::balance_matrix(true, sa, MutArrayRef<f64>(bscale, 3), MutArrayRef<usize>(bperm, 3)).is_ok());
+
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) sa(i, j) = st(i, j);
+        CHECK(keel::linalg::hess_reduce(sa, su).is_ok());
+        CHECK(keel::abs(sa(2, 0)) < 1e-12); // sub-subdiagonal zeroed!
+        f64 hrec[9] = {}, htmp[9] = {};
+        CHECK(keel::linalg::matmul(su, sa, MutMatRef<f64>(htmp, 3, 3)).is_ok());
+        CHECK(keel::linalg::matmul(MatRef<f64>(htmp, 3, 3), keel::linalg::MatrixTranspose::NoTrans, su, keel::linalg::MatrixTranspose::Trans, MutMatRef<f64>(hrec, 3, 3)).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) CHECK(keel::abs(hrec[i + j * 3] - st(i, j)) < 1e-11);
+
+        // schur_real + ordschur_real + schur_eigenvectors_real + rsf2csf + eig_general on submatrices
+        CHECK(keel::linalg::schur_real(st, su, sa).is_ok());
+        u8 sel3[3] = {0, 1, 0};
+        CHECK(keel::linalg::ordschur_real(ArrayRef<u8>(sel3, 3), su, sa).is_ok());
+        CHECK(keel::linalg::matmul(su, sa, MutMatRef<f64>(htmp, 3, 3)).is_ok());
+        CHECK(keel::linalg::matmul(MatRef<f64>(htmp, 3, 3), keel::linalg::MatrixTranspose::NoTrans, su, keel::linalg::MatrixTranspose::Trans, MutMatRef<f64>(hrec, 3, 3)).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) CHECK(keel::abs(hrec[i + j * 3] - st(i, j)) < 1e-11);
+
+        Array<c64> c_vl(36, c64(0.0, 0.0)), c_vr(36, c64(0.0, 0.0)), c_uc(36, c64(0.0, 0.0)), c_tc(36, c64(0.0, 0.0));
+        MutMatRef<c64> CVL(c_vl, 6, 6), CVR(c_vr, 6, 6), CUC(c_uc, 6, 6), CTC(c_tc, 6, 6);
+        c64 evals1[3] = {}, evals2[3] = {};
+        CHECK(keel::linalg::schur_eigenvectors_real(su, sa, MutArrayRef<c64>(evals1, 3), CVL.submatrix(1, 1, 3, 3), CVR.submatrix(1, 1, 3, 3)).is_ok());
+        CHECK(keel::linalg::rsf2csf(su, sa, CUC.submatrix(1, 1, 3, 3), CTC.submatrix(1, 1, 3, 3)).is_ok());
+        CHECK(keel::linalg::ordschur_complex(ArrayRef<u8>(sel3, 3), CUC.submatrix(1, 1, 3, 3), CTC.submatrix(1, 1, 3, 3)).is_ok());
+        CHECK(keel::linalg::schur_eigenvectors_complex(CUC.submatrix(1, 1, 3, 3), CTC.submatrix(1, 1, 3, 3), MutArrayRef<c64>(evals2, 3), CVL.submatrix(1, 1, 3, 3), CVR.submatrix(1, 1, 3, 3)).is_ok());
+        CHECK(keel::linalg::eig_general(st, MutArrayRef<c64>(evals2, 3), CVL.submatrix(1, 1, 3, 3), CVR.submatrix(1, 1, 3, 3)).is_ok());
+
+        // cdf2rdf on submatrices (conjugate pair + 1 real eigenvalue)
+        CVL.fill(c64(0.0, 0.0));
+        CVR.fill(c64(0.0, 0.0));
+        auto cv_sub = CVR.submatrix(1, 1, 3, 3);
+        auto cd_sub = CVL.submatrix(1, 1, 3, 3);
+        cv_sub(0, 0) = c64(1.0, 0.5); cv_sub(0, 1) = c64(1.0, -0.5); cv_sub(2, 2) = c64(1.0, 0.0);
+        cd_sub(0, 0) = c64(2.0, 3.0); cd_sub(1, 1) = c64(2.0, -3.0); cd_sub(2, 2) = c64(5.0, 0.0);
+        CHECK(keel::linalg::cdf2rdf(cv_sub, cd_sub, sq, sz).is_ok());
+        CHECK(keel::abs(sz(0, 0) - 2.0) < 1e-12 && keel::abs(sz(0, 1) - 3.0) < 1e-12 && keel::abs(sz(2, 2) - 5.0) < 1e-12);
+
+        // eig_sym_generalized & eigs_sym_generalized_smallest_abs on submatrices
+        for (usize j = 0; j < 3; ++j) {
+            for (usize i = 0; i < 3; ++i) {
+                const f64 sym_ij = 0.2 * det_val(i < j ? i : j, i < j ? j : i, 961);
+                sa(i, j) = sym_ij + ((i == j) ? (2.0 + keel::as<f64>(i)) : 0.0);
+                sb(i, j) = (i == j) ? (4.0 + 0.5 * keel::as<f64>(i)) : (0.1 * sym_ij);
+            }
+        }
+        f64 gd_all[3] = {}, gd_k[2] = {};
+        CHECK(keel::linalg::eig_sym_generalized(sa, sb, su, MutArrayRef<f64>(gd_all, 3)).is_ok());
+        CHECK(keel::linalg::eigs_sym_generalized_smallest_abs(sa, sb, 2, sq, MutArrayRef<f64>(gd_k, 2)).is_ok());
+        CHECK(keel::abs(keel::abs(gd_k[0]) - keel::abs(gd_all[0])) < 1e-10);
+
+        // qz_real + ordqz_real + qz_real_eigenvectors on submatrices
+        Array<f64> paa(36, 0.0), pbb(36, 0.0);
+        MutMatRef<f64> PAA(paa, 6, 6), PBB(pbb, 6, 6);
+        auto saa = PAA.submatrix(1, 1, 3, 3);
+        auto sbb = PBB.submatrix(1, 1, 3, 3);
+        CHECK(keel::linalg::qz_real(sa, sb, saa, sbb, sq, sz).is_ok());
+        CHECK(keel::linalg::ordqz_real(ArrayRef<u8>(sel3, 3), saa, sbb, sq, sz).is_ok());
+        // Verify Q^T * AA * Z^T == A (MATLAB qz convention: Q * A * Z == AA)
+        CHECK(keel::linalg::matmul(sq, keel::linalg::MatrixTranspose::Trans, saa, keel::linalg::MatrixTranspose::NoTrans, MutMatRef<f64>(htmp, 3, 3)).is_ok());
+        CHECK(keel::linalg::matmul(MatRef<f64>(htmp, 3, 3), keel::linalg::MatrixTranspose::NoTrans, sz, keel::linalg::MatrixTranspose::Trans, MutMatRef<f64>(hrec, 3, 3)).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) CHECK(keel::abs(hrec[i + j * 3] - sa(i, j)) < 1e-10);
+        CHECK(keel::linalg::qz_real_eigenvectors(saa, sbb, sz, CVR.submatrix(1, 1, 3, 3), MutArrayRef<c64>(evals1, 3)).is_ok());
+
+        // qz_complex + ordqz_complex + qz_complex_eigenvectors on submatrices
+        Array<c64> c_a(36), c_b(36), c_aa(36), c_bb(36), c_q(36), c_z(36);
+        MutMatRef<c64> CA(c_a, 6, 6), CB(c_b, 6, 6), CAA(c_aa, 6, 6), CBB(c_bb, 6, 6), CQ(c_q, 6, 6), CZ(c_z, 6, 6);
+        auto csa = CA.submatrix(1, 1, 3, 3);
+        auto csb = CB.submatrix(1, 1, 3, 3);
+        auto csaa = CAA.submatrix(1, 1, 3, 3);
+        auto csbb = CBB.submatrix(1, 1, 3, 3);
+        auto csq = CQ.submatrix(1, 1, 3, 3);
+        auto csz = CZ.submatrix(1, 1, 3, 3);
+        for (usize j = 0; j < 3; ++j) {
+            for (usize i = 0; i < 3; ++i) {
+                csa(i, j) = det_cval(i, j, 962) + ((i == j) ? c64(2.0, 0.5) : c64(0.0, 0.0));
+                csb(i, j) = det_cval(i, j, 963) + ((i == j) ? c64(3.0, -0.2) : c64(0.0, 0.0));
+            }
+        }
+        CHECK(keel::linalg::qz_complex(csa, csb, csaa, csbb, csq, csz).is_ok());
+        CHECK(keel::linalg::ordqz_complex(ArrayRef<u8>(sel3, 3), csaa, csbb, csq, csz).is_ok());
+        c64 ctmp[9] = {}, crec[9] = {};
+        CHECK(keel::linalg::matmul(csq, keel::linalg::MatrixTranspose::ConjTrans, csaa, keel::linalg::MatrixTranspose::NoTrans, MutMatRef<c64>(ctmp, 3, 3)).is_ok());
+        CHECK(keel::linalg::matmul(MatRef<c64>(ctmp, 3, 3), keel::linalg::MatrixTranspose::NoTrans, csz, keel::linalg::MatrixTranspose::ConjTrans, MutMatRef<c64>(crec, 3, 3)).is_ok());
+        for (usize j = 0; j < 3; ++j)
+            for (usize i = 0; i < 3; ++i) CHECK(keel::abs(crec[i + j * 3] - csa(i, j)) < 1e-10);
+        CHECK(keel::linalg::qz_complex_eigenvectors(csaa, csbb, csz, CVR.submatrix(1, 1, 3, 3), MutArrayRef<c64>(evals2, 3)).is_ok());
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -6579,6 +6979,7 @@ int main(int argc, char** argv) {
     test_stage8_multithreading();
     test_api_v1_safe_wrappers();
     test_api_v1_2_strided_and_new_wrappers();
+    test_api_v1_3_strided_matfun_and_specialist();
 
     if (g_failures == 0) {
         keel::println("All keel::linalg::linalg tests passed.");
