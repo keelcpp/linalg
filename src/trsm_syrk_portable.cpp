@@ -393,10 +393,10 @@ void trsm(
     const usize tdim = (side == MatrixSide::Left) ? m : n;
     const usize odim = (side == MatrixSide::Left) ? n : m;
     const usize work = linalg_detail::gemm_work_units<T>(tdim, tdim, odim) / 2;
-    const u32 max_t = (odim >= 32) ? as<u32>(odim / 16) : 1u;
-    const u32 nt = (odim >= 32 && work >= 3000000) ? linalg_detail::effective_threads(work, 1400000, max_t) : 1u;
+    const u32 max_t = (odim >= 24) ? as<u32>(odim / 12) : 1u;
+    const u32 nt = (odim >= 24 && work >= 2400000) ? linalg_detail::effective_threads(work, 750000, max_t) : 1u;
     if (nt > 1u && alpha != T(0)) {
-        const usize calign = (side == MatrixSide::Left) ? 8 : 16;
+        const usize calign = (odim >= as<usize>(nt) * 24) ? 24 : 12;
         linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
             usize beg = 0;
             usize end = 0;
@@ -454,10 +454,10 @@ void trmm(
     const usize tdim = (side == MatrixSide::Left) ? m : n;
     const usize odim = (side == MatrixSide::Left) ? n : m;
     const usize work = linalg_detail::gemm_work_units<T>(tdim, tdim, odim) / 2;
-    const u32 max_t = (odim >= 32) ? as<u32>(odim / 16) : 1u;
-    const u32 nt = (odim >= 32 && work >= 3000000) ? linalg_detail::effective_threads(work, 1400000, max_t) : 1u;
+    const u32 max_t = (odim >= 24) ? as<u32>(odim / 12) : 1u;
+    const u32 nt = (odim >= 24 && work >= 2400000) ? linalg_detail::effective_threads(work, 750000, max_t) : 1u;
     if (nt > 1u && alpha != T(0)) {
-        const usize calign = (side == MatrixSide::Left) ? 8 : 16;
+        const usize calign = (odim >= as<usize>(nt) * 24) ? 24 : 12;
         linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
             usize beg = 0;
             usize end = 0;

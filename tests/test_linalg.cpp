@@ -5703,6 +5703,71 @@ void test_stage8_multithreading() {
             trmm(MatrixSide::Right, MatrixUplo::Lower, MatrixTranspose::ConjTrans, MatrixDiag::Unit, n, n,
                  keel::c64(0.9, 0.1), ZA.data(), n, ZMm.data(), n);
             CHECK(max_diff(ZM1.data(), ZMm.data(), n * n) < 1e-10);
+
+            // Odd-dimension MT BLAS-3 coverage (blocked complex trsm Left/Right, trmm Left, syr2k, hemm)
+            const keel::usize no = 263, ko = 269;
+            keel::Array<keel::c64> ZAo(no * ko), ZBo(no * ko), ZCo1(no * no), ZCom(no * no);
+            for (keel::usize j = 0; j < ko; ++j) {
+                for (keel::usize i = 0; i < no; ++i) {
+                    ZAo[i + j * no] = det_cval(i, j, 818);
+                    ZBo[i + j * no] = det_cval(i, j, 819);
+                }
+            }
+            for (keel::usize j = 0; j < no; ++j) {
+                ZAo[j + j * no] = keel::c64(14.0, 0.5);
+                for (keel::usize i = 0; i < no; ++i) {
+                    ZCo1[i + j * no] = ZCom[i + j * no] = det_cval(i, j, 820);
+                }
+            }
+
+            set_num_threads(1u);
+            hemm(MatrixSide::Right, MatrixUplo::Upper, no, no, keel::c64(0.8, -0.2), ZAo.data(), no, ZBo.data(), no,
+                 keel::c64(-0.3, 0.1), ZCo1.data(), no);
+            set_num_threads(mt);
+            hemm(MatrixSide::Right, MatrixUplo::Upper, no, no, keel::c64(0.8, -0.2), ZAo.data(), no, ZBo.data(), no,
+                 keel::c64(-0.3, 0.1), ZCom.data(), no);
+            CHECK(max_diff(ZCo1.data(), ZCom.data(), no * no) < 1e-10);
+
+            keel::mem_copy(ZCo1.data(), ZBo.data(), no * no * sizeof(keel::c64));
+            keel::mem_copy(ZCom.data(), ZBo.data(), no * no * sizeof(keel::c64));
+            set_num_threads(1u);
+            trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::ConjTrans, MatrixDiag::NonUnit, no, no,
+                 keel::c64(1.1, -0.4), ZAo.data(), no, ZCo1.data(), no);
+            set_num_threads(mt);
+            trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::ConjTrans, MatrixDiag::NonUnit, no, no,
+                 keel::c64(1.1, -0.4), ZAo.data(), no, ZCom.data(), no);
+            CHECK(max_diff(ZCo1.data(), ZCom.data(), no * no) < 1e-10);
+
+            const MatrixSide tsides[2] = {MatrixSide::Left, MatrixSide::Right};
+            const MatrixUplo tuplos[2] = {MatrixUplo::Upper, MatrixUplo::Lower};
+            for (keel::usize si = 0; si < 2; ++si) {
+                for (keel::usize ui = 0; ui < 2; ++ui) {
+                    const MatrixTranspose ttr = (ui == 0) ? MatrixTranspose::NoTrans : MatrixTranspose::ConjTrans;
+                    keel::mem_copy(ZCo1.data(), ZBo.data(), no * no * sizeof(keel::c64));
+                    keel::mem_copy(ZCom.data(), ZBo.data(), no * no * sizeof(keel::c64));
+                    set_num_threads(1u);
+                    trsm(tsides[si], tuplos[ui], ttr, MatrixDiag::NonUnit, no, no, keel::c64(0.75, -0.25),
+                         ZAo.data(), no, ZCo1.data(), no);
+                    set_num_threads(mt);
+                    trsm(tsides[si], tuplos[ui], ttr, MatrixDiag::NonUnit, no, no, keel::c64(0.75, -0.25),
+                         ZAo.data(), no, ZCom.data(), no);
+                    CHECK(max_diff(ZCo1.data(), ZCom.data(), no * no) < 1e-10);
+                }
+            }
+
+            keel::Array<keel::f64> Ao(no * ko), Bo(no * ko), Co1(no * no), Com(no * no);
+            for (keel::usize i = 0; i < Ao.size(); ++i) {
+                Ao[i] = det_val(i, 1, 830);
+                Bo[i] = det_val(i, 2, 831);
+            }
+            for (keel::usize i = 0; i < Co1.size(); ++i) Co1[i] = Com[i] = det_val(i, 3, 832);
+            set_num_threads(1u);
+            syr2k(MatrixUplo::Upper, MatrixTranspose::NoTrans, no, ko, -0.6, Ao.data(), no, Bo.data(), no, 0.25,
+                  Co1.data(), no);
+            set_num_threads(mt);
+            syr2k(MatrixUplo::Upper, MatrixTranspose::NoTrans, no, ko, -0.6, Ao.data(), no, Bo.data(), no, 0.25,
+                  Com.data(), no);
+            CHECK(max_diff(Co1.data(), Com.data(), no * no) < 1e-11);
         }
 
         // 3) Large BLAS-2: gemv, symv, hemv, ger, syr, her, syr2, her2

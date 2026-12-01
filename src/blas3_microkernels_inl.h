@@ -127,9 +127,9 @@ void PackBRealStrided(keel::usize kc, keel::usize nc, keel::usize nr, keel::usiz
             }
         }
     } else {
-        // Tile kk by 32 (<= 64-entry L1 DTLB) so all jr strips stream forward along
-        // 32 L1D-hot columns of B without DTLB thrashing or cache-line waste.
-        constexpr keel::usize kKTile = 32;
+        // Tile kk by 6 (<= 8-way L1D associativity) so even 4KB-aliased ldb (e.g. N=512 f64)
+        // keeps all kk rows hot in L1D across jr strips without set-conflict thrashing.
+        constexpr keel::usize kKTile = 6;
         for (keel::usize kk0 = 0; kk0 < kc; kk0 += kKTile) {
             const keel::usize kk_lim = keel::min(kc, kk0 + kKTile);
             for (keel::usize jr = 0; jr < nc; jr += nr) {
@@ -469,9 +469,9 @@ void PackBComplexStrided(keel::usize kc, keel::usize nc, keel::usize nr, keel::u
             }
         }
     } else {
-        // Tile kk by 32 (<= 64-entry L1 DTLB) so all jr strips reuse L1D cache lines
-        // and stream forward down B's columns without L1 DTLB misses.
-        constexpr keel::usize kKTile = 32;
+        // Tile kk by 6 (<= 8-way L1D associativity) so even 4KB-aliased ldb (e.g. N=256/512 c64)
+        // keeps all kk rows hot in L1D across jr strips without set-conflict thrashing.
+        constexpr keel::usize kKTile = 6;
         for (keel::usize kk0 = 0; kk0 < kc; kk0 += kKTile) {
             const keel::usize kk_lim = keel::min(kc, kk0 + kKTile);
             for (keel::usize jr = 0; jr < nc; jr += nr) {
