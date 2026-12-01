@@ -16,6 +16,9 @@
 #endif
 
 namespace keel::linalg {
+using namespace blas;
+using namespace lapack;
+
 
 namespace linalg_detail {
 

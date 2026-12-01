@@ -256,8 +256,3 @@ void zlaqr5_slab_highway_c64(usize bdim, usize cur, usize win_end, usize l, usiz
 
 } // namespace keel::linalg::linalg_detail
 
-namespace keel::linalg {
-using namespace blas;
-using namespace lapack;
-} // namespace keel::linalg
-

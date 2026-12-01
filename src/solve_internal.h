@@ -78,10 +78,10 @@ template <typename T>
 [[nodiscard]] inline T dot_contig(usize n, const T* x, const T* y, bool conj_x) noexcept {
     if (n == 0) return zero_val<T>();
     if constexpr (kIsComplex<T>) {
-        return conj_x ? dotc(n, x, y) : dotu(n, x, y);
+        return conj_x ? blas::dotc(n, x, y) : blas::dotu(n, x, y);
     } else {
         (void)conj_x;
-        return dot(n, x, y);
+        return blas::dot(n, x, y);
     }
 }
 
@@ -193,7 +193,7 @@ bool safe_trsv(MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize n,
                         if (!apply_scale(rec)) return false;
                         xj = x[jj];
                     }
-                    axpy(jj, -xj, col, x);
+                    blas::axpy(jj, -xj, col, x);
                 }
             }
         } else {
@@ -232,7 +232,7 @@ bool safe_trsv(MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize n,
                         if (!apply_scale(rec)) return false;
                         xj = x[jj];
                     }
-                    axpy(rem, -xj, col, x + jj + 1);
+                    blas::axpy(rem, -xj, col, x + jj + 1);
                 }
             }
         }

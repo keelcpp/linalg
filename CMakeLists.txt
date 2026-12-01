@@ -4,6 +4,7 @@ project(keel_linalg VERSION 1.2.0 LANGUAGES CXX)
 option(KEEL_LINALG_WITH_HIGHWAY "Enable Google Highway SIMD acceleration in keel_linalg" ON)
 option(KEEL_LINALG_WITH_THREADS "Enable multi-threaded parallel execution via keel::ThreadPool" ON)
 option(KEEL_LINALG_NO_EXCEPTIONS_RTTI "Compile keel_linalg without C++ exceptions and RTTI" OFF)
+option(KEEL_LINALG_WARNINGS_AS_ERRORS "Treat compiler warnings as errors in keel_linalg" ${PROJECT_IS_TOP_LEVEL})
 option(KEEL_LINALG_BUILD_TESTS "Build keel_linalg unit tests and header purity checks" ${PROJECT_IS_TOP_LEVEL})
 option(KEEL_LINALG_BUILD_BENCHMARKS "Build keel_linalg benchmarks (including OpenBLAS comparison)" ${PROJECT_IS_TOP_LEVEL})
 
@@ -21,7 +22,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        1ab4765c8c79f29ee2e705061829ead5deb243df
+        GIT_TAG        befcdeb5e42861791535c3a22948cf14f3b50241
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -126,7 +127,7 @@ target_include_directories(keel_linalg
 )
 
 if(MSVC)
-    target_compile_options(keel_linalg PRIVATE /W4 /utf-8 /bigobj)
+    target_compile_options(keel_linalg PRIVATE /bigobj)
     if(KEEL_LINALG_WITH_HIGHWAY AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         set_source_files_properties(
             src/blas1_highway.cpp
@@ -143,7 +144,6 @@ if(MSVC)
         target_compile_definitions(keel_linalg PUBLIC _HAS_EXCEPTIONS=0)
     endif()
 else()
-    target_compile_options(keel_linalg PRIVATE -Wall -Wextra -Wpedantic)
     if(KEEL_LINALG_NO_EXCEPTIONS_RTTI)
         target_compile_options(keel_linalg PUBLIC -fno-exceptions -fno-rtti)
     endif()
@@ -153,18 +153,21 @@ if(KEEL_LINALG_BUILD_TESTS)
     enable_testing()
 endif()
 
-if(COMMAND keel_enforce_guidelines)
-    keel_enforce_guidelines(keel_linalg
-        SCOPE ALL
-        BAN_RAW_INTS ALL
-        BAN_RAW_FLOATS ALL
-        HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
-        ALLOWED_ANGLE_PREFIXES "hwy/"
-        STANDALONE_HEADERS ${KEEL_LINALG_BUILD_TESTS}
-        TEST_NAME test_guidelines_headers
-        WARNINGS OFF
-    )
-endif()
+keel_enforce_guidelines(keel_linalg
+    SCOPE ALL
+    BAN_STL ON
+    BAN_RAW_INTS ALL
+    BAN_RAW_FLOATS ALL
+    BAN_ARITHMETIC_STATIC_CAST ALL
+    ALLOW_STDEXCEPT OFF
+    HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    SCAN_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    ALLOWED_ANGLE_PREFIXES "hwy/"
+    STANDALONE_HEADERS ${KEEL_LINALG_BUILD_TESTS}
+    TEST_NAME test_guidelines_headers
+    WARNINGS ON
+    WARNINGS_AS_ERRORS ${KEEL_LINALG_WARNINGS_AS_ERRORS}
+)
 
 include(CMakePackageConfigHelpers)
 install(TARGETS keel_linalg EXPORT keel_linalgTargets
@@ -197,19 +200,16 @@ install(FILES
 if(KEEL_LINALG_BUILD_TESTS)
     add_executable(test_linalg tests/test_linalg.cpp)
     target_link_libraries(test_linalg PRIVATE keel::linalg)
-    if(MSVC)
-        target_compile_options(test_linalg PRIVATE /W4 /utf-8)
-    else()
-        target_compile_options(test_linalg PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-    if(COMMAND keel_enforce_guidelines)
-        keel_enforce_guidelines(test_linalg
-            SCOPE ALL
-            BAN_RAW_INTS ALL
-            BAN_RAW_FLOATS ALL
-            WARNINGS OFF
-        )
-    endif()
+    keel_enforce_guidelines(test_linalg
+        SCOPE ALL
+        BAN_STL ON
+        BAN_RAW_INTS ALL
+        BAN_RAW_FLOATS ALL
+        BAN_ARITHMETIC_STATIC_CAST ALL
+        ALLOW_STDEXCEPT OFF
+        WARNINGS ON
+        WARNINGS_AS_ERRORS ${KEEL_LINALG_WARNINGS_AS_ERRORS}
+    )
     add_test(NAME test_linalg COMMAND test_linalg)
 
     get_target_property(KEEL_CORE_INC_DIRS keel::keel INTERFACE_INCLUDE_DIRECTORIES)
@@ -239,17 +239,14 @@ endif()
 if(KEEL_LINALG_BUILD_BENCHMARKS)
     add_executable(bench_vs_openblas benchmarks/bench_vs_openblas.cpp)
     target_link_libraries(bench_vs_openblas PRIVATE keel::linalg)
-    if(MSVC)
-        target_compile_options(bench_vs_openblas PRIVATE /W4 /utf-8)
-    else()
-        target_compile_options(bench_vs_openblas PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-    if(COMMAND keel_enforce_guidelines)
-        keel_enforce_guidelines(bench_vs_openblas
-            SCOPE ALL
-            BAN_RAW_INTS ALL
-            BAN_RAW_FLOATS ALL
-            WARNINGS OFF
-        )
-    endif()
+    keel_enforce_guidelines(bench_vs_openblas
+        SCOPE ALL
+        BAN_STL ON
+        BAN_RAW_INTS ALL
+        BAN_RAW_FLOATS ALL
+        BAN_ARITHMETIC_STATIC_CAST ALL
+        ALLOW_STDEXCEPT OFF
+        WARNINGS ON
+        WARNINGS_AS_ERRORS ${KEEL_LINALG_WARNINGS_AS_ERRORS}
+    )
 endif()

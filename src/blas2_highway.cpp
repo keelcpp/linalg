@@ -2596,6 +2596,9 @@ HWY_AFTER_NAMESPACE();
 #if HWY_ONCE
 
 namespace keel::linalg {
+using namespace blas;
+using namespace lapack;
+
 
 #define KEEL_EXPORT_BLAS2_TYPE(NAME)                                                                                   \
     HWY_EXPORT(Gemv##NAME);                                                                                            \

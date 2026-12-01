@@ -88,7 +88,7 @@ template <typename T>
 inline void scale_block_inplace(usize m, usize n, RealOf<T> factor, T* A, usize lda) noexcept {
     if (factor == RealOf<T>(1)) return;
     for (usize j = 0; j < n; ++j) {
-        scal(m, factor, A + j * lda);
+        blas::scal(m, factor, A + j * lda);
     }
 }
 
@@ -102,7 +102,7 @@ void larfg_impl(usize n, T& alpha, T* x, isize incx, T& tau) noexcept {
         return;
     }
 
-    R xnorm = (n > 1) ? nrm2(n - 1, x, incx) : R(0);
+    R xnorm = (n > 1) ? blas::nrm2(n - 1, x, incx) : R(0);
     if constexpr (kIsComplex<T>) {
         if (xnorm == R(0) && alpha.imag() == R(0)) {
             tau = zero_val<T>();
@@ -125,12 +125,12 @@ void larfg_impl(usize n, T& alpha, T* x, isize incx, T& tau) noexcept {
     if (keel::abs(beta) < safmin) {
         do {
             ++knt;
-            if (n > 1) scal(n - 1, rsafmn, x, incx);
+            if (n > 1) blas::scal(n - 1, rsafmn, x, incx);
             beta *= rsafmn;
             alpha *= rsafmn;
         } while (keel::abs(beta) < safmin && knt < 20);
 
-        xnorm = (n > 1) ? nrm2(n - 1, x, incx) : R(0);
+        xnorm = (n > 1) ? blas::nrm2(n - 1, x, incx) : R(0);
         alphr = real_part(alpha);
         alphi = imag_part(alpha);
         beta = -((alphr >= R(0)) ? R(1) : R(-1)) * keel::hypot(keel::hypot(alphr, alphi), xnorm);
@@ -144,7 +144,7 @@ void larfg_impl(usize n, T& alpha, T* x, isize incx, T& tau) noexcept {
 
     if (n > 1) {
         const T scale_inv = one_val<T>() / (alpha - T(beta));
-        scal(n - 1, scale_inv, x, incx);
+        blas::scal(n - 1, scale_inv, x, incx);
     }
 
     for (usize j = 0; j < knt; ++j) {
@@ -218,18 +218,18 @@ void larf_unit(MatrixSide side, ReflectorDirect dir, usize m, usize n, const T* 
             for (usize k = start; k < end; ++k) {
                 const T vk = v[k * as<usize>(step)];
                 if (!is_zero_val(vk)) {
-                    axpy(m, vk, C + k * ldc, work);
+                    blas::axpy(m, vk, C + k * ldc, work);
                 }
             }
         }
-        axpy(m, -tau, work, C + piv_idx * ldc);
+        blas::axpy(m, -tau, work, C + piv_idx * ldc);
         if (vlen > 1) {
             const usize start = (dir == ReflectorDirect::Forward) ? 1 : 0;
             const usize end = (dir == ReflectorDirect::Forward) ? n : (n - 1);
             for (usize k = start; k < end; ++k) {
                 const T sv = -tau * conj_val(v[k * as<usize>(step)]);
                 if (!is_zero_val(sv)) {
-                    axpy(m, sv, work, C + k * ldc);
+                    blas::axpy(m, sv, work, C + k * ldc);
                 }
             }
         }
@@ -254,14 +254,14 @@ void larf_row_right(ReflectorDirect dir, usize m, usize n, const T* v_row, usize
     for (usize j = start; j < end; ++j) {
         const T vj = v_row[j * ldv];
         if (!is_zero_val(vj)) {
-            axpy(m, vj, C + j * ldc, work);
+            blas::axpy(m, vj, C + j * ldc, work);
         }
     }
-    axpy(m, -tau, work, C + piv * ldc);
+    blas::axpy(m, -tau, work, C + piv * ldc);
     for (usize j = start; j < end; ++j) {
         const T sv = -tau * conj_val(v_row[j * ldv]);
         if (!is_zero_val(sv)) {
-            axpy(m, sv, work, C + j * ldc);
+            blas::axpy(m, sv, work, C + j * ldc);
         }
     }
 }
@@ -285,7 +285,7 @@ void larf_col_left(ReflectorDirect dir, usize m, usize n, const T* v, const T& t
         if (!is_zero_val(s)) {
             ccol[piv] -= s;
             if (tail_len > 0) {
-                axpy(tail_len, -s, v + tail_off, ccol + tail_off);
+                blas::axpy(tail_len, -s, v + tail_off, ccol + tail_off);
             }
         }
     }
@@ -316,7 +316,7 @@ void larft_impl(ReflectorDirect dir, ReflectorStore storev, usize n_vec, usize k
                         z[p] = conj_val(V[i + p * ldv]);
                     }
                     if (i + 1 < n_vec) {
-                        gemv(MatrixTranspose::ConjTrans, n_vec - i - 1, i, one_val<T>(), V + (i + 1), ldv,
+                        blas::gemv(MatrixTranspose::ConjTrans, n_vec - i - 1, i, one_val<T>(), V + (i + 1), ldv,
                              V + (i + 1) + i * ldv, 1, one_val<T>(), z.data(), 1);
                     }
                 } else {
@@ -328,12 +328,12 @@ void larft_impl(ReflectorDirect dir, ReflectorStore storev, usize n_vec, usize k
                         for (usize c = 0; c < tail; ++c) {
                             w[c] = conj_val(V[i + (i + 1 + c) * ldv]);
                         }
-                        gemv(MatrixTranspose::NoTrans, i, tail, one_val<T>(), V + (i + 1) * ldv, ldv, w.data(), 1,
+                        blas::gemv(MatrixTranspose::NoTrans, i, tail, one_val<T>(), V + (i + 1) * ldv, ldv, w.data(), 1,
                              one_val<T>(), z.data(), 1);
                     }
                 }
-                scal(i, -tau[i], z.data());
-                trmv(MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, i, T_mat, ldt, z.data(), 1);
+                blas::scal(i, -tau[i], z.data());
+                blas::trmv(MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, i, T_mat, ldt, z.data(), 1);
                 for (usize p = 0; p < i; ++p) {
                     T_mat[p + i * ldt] = z[p];
                 }
@@ -351,7 +351,7 @@ void larft_impl(ReflectorDirect dir, ReflectorStore storev, usize n_vec, usize k
                         z[p] = conj_val(V[piv + (ii + 1 + p) * ldv]);
                     }
                     if (piv > 0) {
-                        gemv(MatrixTranspose::ConjTrans, piv, rem, one_val<T>(), V + (ii + 1) * ldv, ldv,
+                        blas::gemv(MatrixTranspose::ConjTrans, piv, rem, one_val<T>(), V + (ii + 1) * ldv, ldv,
                              V + ii * ldv, 1, one_val<T>(), z.data(), 1);
                     }
                 } else {
@@ -362,12 +362,12 @@ void larft_impl(ReflectorDirect dir, ReflectorStore storev, usize n_vec, usize k
                         for (usize c = 0; c < piv; ++c) {
                             w[c] = conj_val(V[ii + c * ldv]);
                         }
-                        gemv(MatrixTranspose::NoTrans, rem, piv, one_val<T>(), V + (ii + 1), ldv, w.data(), 1,
+                        blas::gemv(MatrixTranspose::NoTrans, rem, piv, one_val<T>(), V + (ii + 1), ldv, w.data(), 1,
                              one_val<T>(), z.data(), 1);
                     }
                 }
-                scal(rem, -tau[ii], z.data());
-                trmv(MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, rem,
+                blas::scal(rem, -tau[ii], z.data());
+                blas::trmv(MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, rem,
                      T_mat + (ii + 1) + (ii + 1) * ldt, ldt, z.data(), 1);
                 for (usize p = 0; p < rem; ++p) {
                     T_mat[(ii + 1 + p) + ii * ldt] = z[p];
@@ -395,45 +395,45 @@ void larfb_impl(MatrixSide side, MatrixTranspose trans_in, ReflectorDirect dir, 
             if (is_left) {
                 T* C1 = C;
                 copy_rect(k, n, C1, ldc, work, ldw);
-                trmm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::ConjTrans, MatrixDiag::Unit, k, n,
+                blas::trmm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::ConjTrans, MatrixDiag::Unit, k, n,
                      one_val<T>(), V1, ldv, work, ldw);
                 if (m > k) {
                     const T* V2 = V + k;
                     T* C2 = C + k;
-                    gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, k, n, m - k, one_val<T>(), V2, ldv,
+                    blas::gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, k, n, m - k, one_val<T>(), V2, ldv,
                          C2, ldc, one_val<T>(), work, ldw);
                 }
-                trmm(MatrixSide::Left, uplo_t, trans_in, MatrixDiag::NonUnit, k, n, one_val<T>(), T_mat, ldt, work,
+                blas::trmm(MatrixSide::Left, uplo_t, trans_in, MatrixDiag::NonUnit, k, n, one_val<T>(), T_mat, ldt, work,
                      ldw);
                 if (m > k) {
                     const T* V2 = V + k;
                     T* C2 = C + k;
-                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m - k, n, k, -one_val<T>(), V2, ldv, work,
+                    blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m - k, n, k, -one_val<T>(), V2, ldv, work,
                          ldw, one_val<T>(), C2, ldc);
                 }
-                trmm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::Unit, k, n,
+                blas::trmm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::Unit, k, n,
                      one_val<T>(), V1, ldv, work, ldw);
                 sub_rect(k, n, work, ldw, C1, ldc);
             } else {
                 T* C1 = C;
                 copy_rect(m, k, C1, ldc, work, ldw);
-                trmm(MatrixSide::Right, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::Unit, m, k,
+                blas::trmm(MatrixSide::Right, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::Unit, m, k,
                      one_val<T>(), V1, ldv, work, ldw);
                 if (n > k) {
                     const T* V2 = V + k;
                     T* C2 = C + k * ldc;
-                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, k, n - k, one_val<T>(), C2, ldc, V2,
+                    blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, k, n - k, one_val<T>(), C2, ldc, V2,
                          ldv, one_val<T>(), work, ldw);
                 }
-                trmm(MatrixSide::Right, uplo_t, trans_in, MatrixDiag::NonUnit, m, k, one_val<T>(), T_mat, ldt, work,
+                blas::trmm(MatrixSide::Right, uplo_t, trans_in, MatrixDiag::NonUnit, m, k, one_val<T>(), T_mat, ldt, work,
                      ldw);
                 if (n > k) {
                     const T* V2 = V + k;
                     T* C2 = C + k * ldc;
-                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, m, n - k, k, -one_val<T>(), work, ldw,
+                    blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, m, n - k, k, -one_val<T>(), work, ldw,
                          V2, ldv, one_val<T>(), C2, ldc);
                 }
-                trmm(MatrixSide::Right, MatrixUplo::Lower, MatrixTranspose::ConjTrans, MatrixDiag::Unit, m, k,
+                blas::trmm(MatrixSide::Right, MatrixUplo::Lower, MatrixTranspose::ConjTrans, MatrixDiag::Unit, m, k,
                      one_val<T>(), V1, ldv, work, ldw);
                 sub_rect(m, k, work, ldw, C1, ldc);
             }
@@ -446,19 +446,19 @@ void larfb_impl(MatrixSide side, MatrixTranspose trans_in, ReflectorDirect dir, 
                 T* C1 = C;
                 T* C2 = C + rem;
                 copy_rect(k, n, C2, ldc, work, ldw);
-                trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::ConjTrans, MatrixDiag::Unit, k, n,
+                blas::trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::ConjTrans, MatrixDiag::Unit, k, n,
                      one_val<T>(), V2, ldv, work, ldw);
                 if (rem > 0) {
-                    gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, k, n, rem, one_val<T>(), V1, ldv, C1,
+                    blas::gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, k, n, rem, one_val<T>(), V1, ldv, C1,
                          ldc, one_val<T>(), work, ldw);
                 }
-                trmm(MatrixSide::Left, uplo_t, trans_in, MatrixDiag::NonUnit, k, n, one_val<T>(), T_mat, ldt, work,
+                blas::trmm(MatrixSide::Left, uplo_t, trans_in, MatrixDiag::NonUnit, k, n, one_val<T>(), T_mat, ldt, work,
                      ldw);
                 if (rem > 0) {
-                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, rem, n, k, -one_val<T>(), V1, ldv, work,
+                    blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, rem, n, k, -one_val<T>(), V1, ldv, work,
                          ldw, one_val<T>(), C1, ldc);
                 }
-                trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::Unit, k, n,
+                blas::trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::Unit, k, n,
                      one_val<T>(), V2, ldv, work, ldw);
                 sub_rect(k, n, work, ldw, C2, ldc);
             } else {
@@ -468,19 +468,19 @@ void larfb_impl(MatrixSide side, MatrixTranspose trans_in, ReflectorDirect dir, 
                 T* C1 = C;
                 T* C2 = C + rem * ldc;
                 copy_rect(m, k, C2, ldc, work, ldw);
-                trmm(MatrixSide::Right, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::Unit, m, k,
+                blas::trmm(MatrixSide::Right, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::Unit, m, k,
                      one_val<T>(), V2, ldv, work, ldw);
                 if (rem > 0) {
-                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, k, rem, one_val<T>(), C1, ldc, V1,
+                    blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, k, rem, one_val<T>(), C1, ldc, V1,
                          ldv, one_val<T>(), work, ldw);
                 }
-                trmm(MatrixSide::Right, uplo_t, trans_in, MatrixDiag::NonUnit, m, k, one_val<T>(), T_mat, ldt, work,
+                blas::trmm(MatrixSide::Right, uplo_t, trans_in, MatrixDiag::NonUnit, m, k, one_val<T>(), T_mat, ldt, work,
                      ldw);
                 if (rem > 0) {
-                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, m, rem, k, -one_val<T>(), work, ldw,
+                    blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, m, rem, k, -one_val<T>(), work, ldw,
                          V1, ldv, one_val<T>(), C1, ldc);
                 }
-                trmm(MatrixSide::Right, MatrixUplo::Upper, MatrixTranspose::ConjTrans, MatrixDiag::Unit, m, k,
+                blas::trmm(MatrixSide::Right, MatrixUplo::Upper, MatrixTranspose::ConjTrans, MatrixDiag::Unit, m, k,
                      one_val<T>(), V2, ldv, work, ldw);
                 sub_rect(m, k, work, ldw, C2, ldc);
             }
@@ -494,21 +494,21 @@ void larfb_impl(MatrixSide side, MatrixTranspose trans_in, ReflectorDirect dir, 
                 T* C1 = C;
                 T* C2 = C + k;
                 copy_rect(k, n, C1, ldc, work, ldw);
-                trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::Unit, k, n,
+                blas::trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::Unit, k, n,
                      one_val<T>(), V1, ldv, work, ldw);
                 if (rem > 0) {
                     const T* V2 = V + k * ldv;
-                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, k, n, rem, one_val<T>(), V2, ldv, C2,
+                    blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, k, n, rem, one_val<T>(), V2, ldv, C2,
                          ldc, one_val<T>(), work, ldw);
                 }
-                trmm(MatrixSide::Left, uplo_t, trans_in, MatrixDiag::NonUnit, k, n, one_val<T>(), T_mat, ldt, work,
+                blas::trmm(MatrixSide::Left, uplo_t, trans_in, MatrixDiag::NonUnit, k, n, one_val<T>(), T_mat, ldt, work,
                      ldw);
                 if (rem > 0) {
                     const T* V2 = V + k * ldv;
-                    gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, rem, n, k, -one_val<T>(), V2, ldv,
+                    blas::gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, rem, n, k, -one_val<T>(), V2, ldv,
                          work, ldw, one_val<T>(), C2, ldc);
                 }
-                trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::ConjTrans, MatrixDiag::Unit, k, n,
+                blas::trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::ConjTrans, MatrixDiag::Unit, k, n,
                      one_val<T>(), V1, ldv, work, ldw);
                 sub_rect(k, n, work, ldw, C1, ldc);
             } else {
@@ -516,21 +516,21 @@ void larfb_impl(MatrixSide side, MatrixTranspose trans_in, ReflectorDirect dir, 
                 T* C1 = C;
                 T* C2 = C + k * ldc;
                 copy_rect(m, k, C1, ldc, work, ldw);
-                trmm(MatrixSide::Right, MatrixUplo::Upper, MatrixTranspose::ConjTrans, MatrixDiag::Unit, m, k,
+                blas::trmm(MatrixSide::Right, MatrixUplo::Upper, MatrixTranspose::ConjTrans, MatrixDiag::Unit, m, k,
                      one_val<T>(), V1, ldv, work, ldw);
                 if (rem > 0) {
                     const T* V2 = V + k * ldv;
-                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, m, k, rem, one_val<T>(), C2, ldc, V2,
+                    blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, m, k, rem, one_val<T>(), C2, ldc, V2,
                          ldv, one_val<T>(), work, ldw);
                 }
-                trmm(MatrixSide::Right, uplo_t, trans_in, MatrixDiag::NonUnit, m, k, one_val<T>(), T_mat, ldt, work,
+                blas::trmm(MatrixSide::Right, uplo_t, trans_in, MatrixDiag::NonUnit, m, k, one_val<T>(), T_mat, ldt, work,
                      ldw);
                 if (rem > 0) {
                     const T* V2 = V + k * ldv;
-                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, rem, k, -one_val<T>(), work, ldw, V2,
+                    blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, rem, k, -one_val<T>(), work, ldw, V2,
                          ldv, one_val<T>(), C2, ldc);
                 }
-                trmm(MatrixSide::Right, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::Unit, m, k,
+                blas::trmm(MatrixSide::Right, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::Unit, m, k,
                      one_val<T>(), V1, ldv, work, ldw);
                 sub_rect(m, k, work, ldw, C1, ldc);
             }
@@ -543,19 +543,19 @@ void larfb_impl(MatrixSide side, MatrixTranspose trans_in, ReflectorDirect dir, 
                 T* C1 = C;
                 T* C2 = C + rem;
                 copy_rect(k, n, C2, ldc, work, ldw);
-                trmm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::Unit, k, n,
+                blas::trmm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::Unit, k, n,
                      one_val<T>(), V2, ldv, work, ldw);
                 if (rem > 0) {
-                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, k, n, rem, one_val<T>(), V1, ldv, C1,
+                    blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, k, n, rem, one_val<T>(), V1, ldv, C1,
                          ldc, one_val<T>(), work, ldw);
                 }
-                trmm(MatrixSide::Left, uplo_t, trans_in, MatrixDiag::NonUnit, k, n, one_val<T>(), T_mat, ldt, work,
+                blas::trmm(MatrixSide::Left, uplo_t, trans_in, MatrixDiag::NonUnit, k, n, one_val<T>(), T_mat, ldt, work,
                      ldw);
                 if (rem > 0) {
-                    gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, rem, n, k, -one_val<T>(), V1, ldv,
+                    blas::gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, rem, n, k, -one_val<T>(), V1, ldv,
                          work, ldw, one_val<T>(), C1, ldc);
                 }
-                trmm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::ConjTrans, MatrixDiag::Unit, k, n,
+                blas::trmm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::ConjTrans, MatrixDiag::Unit, k, n,
                      one_val<T>(), V2, ldv, work, ldw);
                 sub_rect(k, n, work, ldw, C2, ldc);
             } else {
@@ -565,19 +565,19 @@ void larfb_impl(MatrixSide side, MatrixTranspose trans_in, ReflectorDirect dir, 
                 T* C1 = C;
                 T* C2 = C + rem * ldc;
                 copy_rect(m, k, C2, ldc, work, ldw);
-                trmm(MatrixSide::Right, MatrixUplo::Lower, MatrixTranspose::ConjTrans, MatrixDiag::Unit, m, k,
+                blas::trmm(MatrixSide::Right, MatrixUplo::Lower, MatrixTranspose::ConjTrans, MatrixDiag::Unit, m, k,
                      one_val<T>(), V2, ldv, work, ldw);
                 if (rem > 0) {
-                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, m, k, rem, one_val<T>(), C1, ldc, V1,
+                    blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, m, k, rem, one_val<T>(), C1, ldc, V1,
                          ldv, one_val<T>(), work, ldw);
                 }
-                trmm(MatrixSide::Right, uplo_t, trans_in, MatrixDiag::NonUnit, m, k, one_val<T>(), T_mat, ldt, work,
+                blas::trmm(MatrixSide::Right, uplo_t, trans_in, MatrixDiag::NonUnit, m, k, one_val<T>(), T_mat, ldt, work,
                      ldw);
                 if (rem > 0) {
-                    gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, rem, k, -one_val<T>(), work, ldw, V1,
+                    blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, rem, k, -one_val<T>(), work, ldw, V1,
                          ldv, one_val<T>(), C1, ldc);
                 }
-                trmm(MatrixSide::Right, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::Unit, m, k,
+                blas::trmm(MatrixSide::Right, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::Unit, m, k,
                      one_val<T>(), V2, ldv, work, ldw);
                 sub_rect(m, k, work, ldw, C2, ldc);
             }

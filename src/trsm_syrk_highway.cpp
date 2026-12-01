@@ -3652,6 +3652,9 @@ HWY_AFTER_NAMESPACE();
 #if HWY_ONCE
 
 namespace keel::linalg {
+using namespace blas;
+using namespace lapack;
+
 
 HWY_EXPORT(ScaleMatFloat);
 HWY_EXPORT(ScaleMatDouble);

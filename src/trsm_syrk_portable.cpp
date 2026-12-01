@@ -7,6 +7,9 @@
 #include "linalg_internal.h"
 
 namespace keel::linalg {
+using namespace blas;
+using namespace lapack;
+
 
 namespace {
 

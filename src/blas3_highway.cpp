@@ -1567,6 +1567,9 @@ HWY_AFTER_NAMESPACE();
 
 #if HWY_ONCE
 namespace keel::linalg {
+using namespace blas;
+using namespace lapack;
+
 
 HWY_EXPORT(GemmFloatKernel);
 HWY_EXPORT(GemmDoubleKernel);
