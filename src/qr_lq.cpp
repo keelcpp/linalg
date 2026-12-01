@@ -131,37 +131,80 @@ void qr_generate_impl(usize m, usize n, usize k, T* A, usize lda, const T* tau, 
     }
 
     Array<T> T_mat(nb * nb, zero_val<T>(), scratch.allocator());
+    Array<T> U_mat(nb * nb, zero_val<T>(), scratch.allocator());
     Array<T> work(nb * n, zero_val<T>(), scratch.allocator());
 
     const usize kk = (k / nb) * nb;
     if (kk < k) {
         org2r_impl(m - kk, n - kk, k - kk, A + kk + kk * lda, lda, tau + kk, work.data());
         for (usize j = kk; j < n; ++j) {
-            for (usize r = 0; r < kk; ++r) {
-                A[r + j * lda] = zero_val<T>();
-            }
+            keel::mem_set(A + j * lda, 0, kk * sizeof(T));
         }
     } else {
         for (usize j = k; j < n; ++j) {
-            for (usize r = 0; r < m; ++r) {
-                A[r + j * lda] = (r == j) ? one_val<T>() : zero_val<T>();
-            }
+            keel::mem_set(A + j * lda, 0, m * sizeof(T));
+            if (j < m) A[j + j * lda] = one_val<T>();
         }
     }
 
     for (usize ib = kk; ib > 0; ib -= nb) {
         const usize i = ib - nb;
+        const usize m_sub = m - i;
+        T* A_panel = A + i + i * lda;
+
+        larft_impl(ReflectorDirect::Forward, ReflectorStore::Columnwise, m_sub, nb, A_panel, lda, tau + i,
+                   T_mat.data(), nb, scratch.allocator());
+
         if (i + nb < n) {
-            larft_impl(ReflectorDirect::Forward, ReflectorStore::Columnwise, m - i, nb, A + i + i * lda, lda, tau + i,
-                       T_mat.data(), nb, scratch.allocator());
-            larfb_impl(MatrixSide::Left, MatrixTranspose::NoTrans, ReflectorDirect::Forward,
-                       ReflectorStore::Columnwise, m - i, n - (i + nb), nb, A + i + i * lda, lda, T_mat.data(), nb,
-                       A + i + (i + nb) * lda, lda, work.data());
+            const usize n_rem = n - (i + nb);
+            T* C1 = A + i + (i + nb) * lda;
+            if (m_sub > nb) {
+                const usize m_rem = m_sub - nb;
+                const T* V2 = A_panel + nb;
+                T* C2 = C1 + nb;
+                gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, nb, n_rem, m_rem, one_val<T>(), V2, lda, C2,
+                     lda, zero_val<T>(), work.data(), nb);
+                trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, nb, n_rem,
+                     one_val<T>(), T_mat.data(), nb, work.data(), nb);
+                gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m_rem, n_rem, nb, -one_val<T>(), V2, lda,
+                     work.data(), nb, one_val<T>(), C2, lda);
+                trmm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::Unit, nb, n_rem,
+                     -one_val<T>(), A_panel, lda, work.data(), nb);
+                qr_detail::copy_rect(nb, n_rem, work.data(), nb, C1, lda);
+            } else {
+                for (usize j = 0; j < n_rem; ++j) {
+                    keel::mem_set(C1 + j * lda, 0, nb * sizeof(T));
+                }
+            }
         }
-        org2r_impl(m - i, nb, nb, A + i + i * lda, lda, tau + i, work.data());
-        for (usize j = i; j < i + nb; ++j) {
-            for (usize r = 0; r < i; ++r) {
-                A[r + j * lda] = zero_val<T>();
+
+        // Generate Q_panel = [I_nb; 0] - [V1; V2] * (T_mat * V1^H) via BLAS-3 trmm
+        for (usize c = 0; c < nb; ++c) {
+            T* u_col = U_mat.data() + c * nb;
+            for (usize r = 0; r < c; ++r) {
+                u_col[r] = conj_val(A_panel[c + r * lda]);
+            }
+            u_col[c] = one_val<T>();
+            if (c + 1 < nb) {
+                keel::mem_set(u_col + c + 1, 0, (nb - c - 1) * sizeof(T));
+            }
+        }
+        trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, nb, nb, one_val<T>(),
+             T_mat.data(), nb, U_mat.data(), nb);
+        if (m_sub > nb) {
+            trmm(MatrixSide::Right, MatrixUplo::Upper, MatrixTranspose::NoTrans, MatrixDiag::NonUnit, m_sub - nb, nb,
+                 -one_val<T>(), U_mat.data(), nb, A_panel + nb, lda);
+        }
+        trmm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::Unit, nb, nb, -one_val<T>(),
+             A_panel, lda, U_mat.data(), nb);
+        for (usize d = 0; d < nb; ++d) {
+            U_mat[d + d * nb] += one_val<T>();
+        }
+        qr_detail::copy_rect(nb, nb, U_mat.data(), nb, A_panel, lda);
+
+        if (i > 0) {
+            for (usize j = i; j < i + nb; ++j) {
+                keel::mem_set(A + j * lda, 0, i * sizeof(T));
             }
         }
     }
@@ -284,7 +327,7 @@ void lq_factor_impl(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc)
     if (k == 0) return;
 
     ArenaTemp scratch = get_scratch(alloc);
-    const usize nb = choose_block_size<T>(m, n);
+    const usize nb = qr_detail::choose_row_block_size<T>(m, n);
     if (nb == 0) {
         Array<T> work(m, zero_val<T>(), scratch.allocator());
         gelq2_impl(m, n, A, lda, tau, work.data());
@@ -345,7 +388,7 @@ void lq_generate_impl(usize m, usize n, usize k, T* A, usize lda, const T* tau, 
     if (m == 0 || n == 0) return;
 
     ArenaTemp scratch = get_scratch(alloc);
-    const usize nb = choose_block_size<T>(m, n);
+    const usize nb = qr_detail::choose_row_block_size<T>(m, n);
     if (nb == 0 || k <= nb) {
         Array<T> work(m, zero_val<T>(), scratch.allocator());
         Array<T> v_tmp(n, zero_val<T>(), scratch.allocator());
@@ -411,7 +454,7 @@ void lq_multiply_impl(MatrixSide side, MatrixTranspose trans, usize m, usize n, 
 
     ArenaTemp scratch = get_scratch(alloc);
     const usize nq = is_left ? m : n;
-    const usize nb = choose_block_size<T>(nq, k);
+    const usize nb = qr_detail::choose_row_block_size<T>(nq, k);
 
     if (nb == 0) {
         Array<T> work(is_left ? n : m, zero_val<T>(), scratch.allocator());
@@ -726,7 +769,7 @@ void rq_factor_impl(usize m, usize n, T* A, usize lda, T* tau, Allocator* alloc)
     if (k == 0) return;
 
     ArenaTemp scratch = get_scratch(alloc);
-    const usize nb = choose_block_size<T>(m, n);
+    const usize nb = qr_detail::choose_row_block_size<T>(m, n);
     if (nb == 0) {
         Array<T> work(m, zero_val<T>(), scratch.allocator());
         gerq2_impl(m, n, A, lda, tau, work.data());
@@ -789,7 +832,7 @@ void rq_generate_impl(usize m, usize n, usize k, T* A, usize lda, const T* tau, 
     if (m == 0 || n == 0) return;
 
     ArenaTemp scratch = get_scratch(alloc);
-    const usize nb = choose_block_size<T>(m, n);
+    const usize nb = qr_detail::choose_row_block_size<T>(m, n);
     if (nb == 0 || k <= nb) {
         Array<T> work(m, zero_val<T>(), scratch.allocator());
         Array<T> v_tmp(n, zero_val<T>(), scratch.allocator());
@@ -856,7 +899,7 @@ void rq_multiply_impl(MatrixSide side, MatrixTranspose trans, usize m, usize n, 
 
     ArenaTemp scratch = get_scratch(alloc);
     const usize nq = is_left ? m : n;
-    const usize nb = choose_block_size<T>(nq, k);
+    const usize nb = qr_detail::choose_row_block_size<T>(nq, k);
 
     if (nb == 0) {
         Array<T> work(is_left ? n : m, zero_val<T>(), scratch.allocator());

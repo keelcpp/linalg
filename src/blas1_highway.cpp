@@ -1313,14 +1313,14 @@ void SecularTridUmImpl(usize K, f64 rho, f64 orgnrm, const f64* d, const f64* z,
         }
         for (; i < K; ++i) dcol[i] = (d[i] - orig) - tau;
     };
-    linalg_detail::parallel_for(K, 48, [&](usize jb, usize je) noexcept {
+    linalg_detail::parallel_for(K, (K >= 192) ? 16 : 32, [&](usize jb, usize je) noexcept {
         for (usize j = jb; j < je; ++j) solve_j(j);
     });
 
     constexpr f64 kTwoP512 = __builtin_bit_cast(f64, u64{1023 + 512} << 52);
     constexpr f64 kTwoM512 = __builtin_bit_cast(f64, u64{1023 - 512} << 52);
     const usize n_blocks = (K + lanes - 1) / lanes;
-    linalg_detail::parallel_for(n_blocks, 16, [&](usize bb, usize be) noexcept {
+    linalg_detail::parallel_for(n_blocks, (K >= 192) ? 4 : 8, [&](usize bb, usize be) noexcept {
         const auto v_lo_bnd = hn::Set(df64, kTwoM512);
         const auto v_hi_bnd = hn::Set(df64, kTwoP512);
         const auto v_i64_one = hn::Set(di64, i64{1});
@@ -1406,7 +1406,7 @@ void SecularTridUmImpl(usize K, f64 rho, f64 orgnrm, const f64* d, const f64* z,
         }
     });
 
-    linalg_detail::parallel_for(K, 64, [&](usize jb, usize je) noexcept {
+    linalg_detail::parallel_for(K, (K >= 192) ? 24 : 48, [&](usize jb, usize je) noexcept {
         for (usize j = jb; j < je; ++j) {
             f64* dcol = deltas + j * ld_del;
             auto vnsq = vzero;
@@ -1638,14 +1638,14 @@ void SecularSvdUvmImpl(usize K, f64 orgnrm, const f64* ds, const f64* z, R* s_fi
         }
         for (; i < K; ++i) dcol[i] = (ds[i] - orig) - tau;
     };
-    linalg_detail::parallel_for(K, 48, [&](usize jb, usize je) noexcept {
+    linalg_detail::parallel_for(K, (K >= 192) ? 16 : 32, [&](usize jb, usize je) noexcept {
         for (usize j = jb; j < je; ++j) solve_j(j);
     });
 
     constexpr f64 kTwoP512 = __builtin_bit_cast(f64, u64{1023 + 512} << 52);
     constexpr f64 kTwoM512 = __builtin_bit_cast(f64, u64{1023 - 512} << 52);
     const usize n_blocks = (K + lanes - 1) / lanes;
-    linalg_detail::parallel_for(n_blocks, 16, [&](usize bb, usize be) noexcept {
+    linalg_detail::parallel_for(n_blocks, (K >= 192) ? 4 : 8, [&](usize bb, usize be) noexcept {
         const auto v_lo_bnd = hn::Set(df64, kTwoM512);
         const auto v_hi_bnd = hn::Set(df64, kTwoP512);
         const auto v_i64_one = hn::Set(di64, i64{1});
@@ -1737,7 +1737,7 @@ void SecularSvdUvmImpl(usize K, f64 orgnrm, const f64* ds, const f64* z, R* s_fi
         }
     });
 
-    linalg_detail::parallel_for(K, 64, [&](usize jb, usize je) noexcept {
+    linalg_detail::parallel_for(K, (K >= 192) ? 24 : 48, [&](usize jb, usize je) noexcept {
         for (usize j = jb; j < je; ++j) {
             f64* dcol = deltas + j * ld_del;
             const f64 sigj = sigmas[j];

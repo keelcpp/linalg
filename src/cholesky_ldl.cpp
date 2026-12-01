@@ -101,7 +101,7 @@ usize cholesky_unblocked(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
 }
 
 template <typename T>
-usize cholesky_factor_impl(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
+usize cholesky_factor_rec(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
     using R = RealOf<T>;
     if (n == 0) return 0;
     if (n <= 32) {
@@ -112,7 +112,7 @@ usize cholesky_factor_impl(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
     const usize n1 = (n >= 64) ? (((n / 2) + (kSplitAlign - 1)) & ~(kSplitAlign - 1)) : (n / 2);
     const usize n2 = n - n1;
 
-    const usize fail1 = cholesky_factor_impl(uplo, n1, A, lda);
+    const usize fail1 = cholesky_factor_rec(uplo, n1, A, lda);
     if (fail1 != 0) return fail1;
 
     if (uplo == MatrixUplo::Upper) {
@@ -125,7 +125,7 @@ usize cholesky_factor_impl(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
         } else {
             syrk(MatrixUplo::Upper, MatrixTranspose::Trans, n2, n1, R(-1), A12, lda, R(1), A22, lda);
         }
-        const usize fail2 = cholesky_factor_impl(MatrixUplo::Upper, n2, A22, lda);
+        const usize fail2 = cholesky_factor_rec(MatrixUplo::Upper, n2, A22, lda);
         return (fail2 == 0) ? 0 : (n1 + fail2);
     } else {
         T* A21 = A + n1;
@@ -137,9 +137,52 @@ usize cholesky_factor_impl(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
         } else {
             syrk(MatrixUplo::Lower, MatrixTranspose::NoTrans, n2, n1, R(-1), A21, lda, R(1), A22, lda);
         }
-        const usize fail2 = cholesky_factor_impl(MatrixUplo::Lower, n2, A22, lda);
+        const usize fail2 = cholesky_factor_rec(MatrixUplo::Lower, n2, A22, lda);
         return (fail2 == 0) ? 0 : (n1 + fail2);
     }
+}
+
+template <typename T>
+usize cholesky_factor_impl(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
+    using R = RealOf<T>;
+    if (n == 0) return 0;
+    constexpr usize kMinBlockedMt = kIsComplex<T> ? usize{256} : usize{768};
+    if (n < kMinBlockedMt || get_num_threads() <= 1u || linalg_detail::in_parallel_team()) {
+        return cholesky_factor_rec(uplo, n, A, lda);
+    }
+
+    const usize nb = (n <= 512) ? usize{64} : ((n <= 1024) ? usize{96} : usize{144});
+    for (usize j = 0; j < n; j += nb) {
+        const usize jb = linalg_detail::linalg_min(nb, n - j);
+        T* A_jj = A + j + j * lda;
+        const usize fail = cholesky_factor_rec(uplo, jb, A_jj, lda);
+        if (fail != 0) return j + fail;
+
+        if (j + jb < n) {
+            const usize rem = n - (j + jb);
+            T* A_22 = A + (j + jb) + (j + jb) * lda;
+            if (uplo == MatrixUplo::Upper) {
+                T* A_12 = A + j + (j + jb) * lda;
+                trsm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::ConjTrans, MatrixDiag::NonUnit, jb, rem,
+                     one_val<T>(), A_jj, lda, A_12, lda);
+                if constexpr (kIsComplex<T>) {
+                    herk(MatrixUplo::Upper, MatrixTranspose::ConjTrans, rem, jb, R(-1), A_12, lda, R(1), A_22, lda);
+                } else {
+                    syrk(MatrixUplo::Upper, MatrixTranspose::Trans, rem, jb, R(-1), A_12, lda, R(1), A_22, lda);
+                }
+            } else {
+                T* A_21 = A + (j + jb) + j * lda;
+                trsm(MatrixSide::Right, MatrixUplo::Lower, MatrixTranspose::ConjTrans, MatrixDiag::NonUnit, rem, jb,
+                     one_val<T>(), A_jj, lda, A_21, lda);
+                if constexpr (kIsComplex<T>) {
+                    herk(MatrixUplo::Lower, MatrixTranspose::NoTrans, rem, jb, R(-1), A_21, lda, R(1), A_22, lda);
+                } else {
+                    syrk(MatrixUplo::Lower, MatrixTranspose::NoTrans, rem, jb, R(-1), A_21, lda, R(1), A_22, lda);
+                }
+            }
+        }
+    }
+    return 0;
 }
 
 template <typename T>
@@ -147,8 +190,8 @@ usize cholesky_upper_impl(const T* A, T* R_out, usize n) noexcept {
     using R = RealOf<T>;
     if (n == 0) return 0;
     const R imag_tol = IsSame<T, c32> ? R(1e-5) : R(1e-11);
-    for (usize col = 0; col < n; ++col) {
-        if constexpr (kIsComplex<T>) {
+    if constexpr (kIsComplex<T>) {
+        for (usize col = 0; col < n; ++col) {
             if (keel::abs(A[col + col * n].imag()) > imag_tol) {
                 for (usize c = 0; c < n; ++c) {
                     if (A != R_out) keel::mem_copy(R_out + c * n, A + c * n, (c + 1) * sizeof(T));
@@ -157,11 +200,26 @@ usize cholesky_upper_impl(const T* A, T* R_out, usize n) noexcept {
                 return col + 1;
             }
         }
-        if (A != R_out) {
-            keel::mem_copy(R_out + col * n, A + col * n, (col + 1) * sizeof(T));
-        }
-        if (col + 1 < n) {
-            keel::mem_set(R_out + col + 1 + col * n, 0, (n - col - 1) * sizeof(T));
+    }
+    if (n >= 192 && get_num_threads() > 1u && !linalg_detail::in_parallel_team()) {
+        linalg_detail::parallel_for(n, 32, [&](usize cb, usize ce) noexcept {
+            for (usize col = cb; col < ce; ++col) {
+                if (A != R_out) {
+                    keel::mem_copy(R_out + col * n, A + col * n, (col + 1) * sizeof(T));
+                }
+                if (col + 1 < n) {
+                    keel::mem_set(R_out + col + 1 + col * n, 0, (n - col - 1) * sizeof(T));
+                }
+            }
+        });
+    } else {
+        for (usize col = 0; col < n; ++col) {
+            if (A != R_out) {
+                keel::mem_copy(R_out + col * n, A + col * n, (col + 1) * sizeof(T));
+            }
+            if (col + 1 < n) {
+                keel::mem_set(R_out + col + 1 + col * n, 0, (n - col - 1) * sizeof(T));
+            }
         }
     }
     return cholesky_factor_impl(MatrixUplo::Upper, n, R_out, n);

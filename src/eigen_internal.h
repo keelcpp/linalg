@@ -390,7 +390,7 @@ inline void solve_secular_trid_f64(usize K, f64 rho, const f64* d, const f64* z,
             deltas[i + j * K] = (d[i] - orig) - tau;
         }
     };
-    linalg_detail::parallel_for(K, 48, [&](usize jb, usize je) noexcept {
+    linalg_detail::parallel_for(K, (K >= 192) ? 16 : 32, [&](usize jb, usize je) noexcept {
         for (usize j = jb; j < je; ++j) solve_j(j);
     });
 
@@ -583,7 +583,7 @@ inline void solve_secular_svd_f64(usize K, const f64* ds, const f64* z, f64* sig
             deltas[i + j * K] = (ds[i] - orig) - tau;
         }
     };
-    linalg_detail::parallel_for(K, 48, [&](usize jb, usize je) noexcept {
+    linalg_detail::parallel_for(K, (K >= 192) ? 16 : 32, [&](usize jb, usize je) noexcept {
         for (usize j = jb; j < je; ++j) solve_j(j);
     });
 

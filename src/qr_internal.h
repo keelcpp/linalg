@@ -31,7 +31,16 @@ template <typename T>
     if (k <= 24) return 0; // unblocked fast-path
     if (k <= 96) return 24;
     if (k <= 384) return 32;
+    if (k >= 512) return 64;
     return kIsComplex<T> ? 48 : 64;
+}
+
+template <typename T>
+[[nodiscard]] inline usize choose_row_block_size(usize m, usize n) noexcept {
+    const usize k = linalg_detail::linalg_min(m, n);
+    if (k <= 24) return 0;
+    if (k <= 96) return 24;
+    return kIsComplex<T> ? 32 : 48;
 }
 
 template <typename T>
@@ -65,7 +74,21 @@ template <typename T>
 inline void copy_rect(usize m, usize n, const T* src, usize ldsrc, T* dst, usize lddst) noexcept {
     if (m == 0 || n == 0) return;
     if (ldsrc == m && lddst == m) {
+        if (m * n * sizeof(T) >= 131072 && get_num_threads() > 1u && !linalg_detail::in_parallel_team()) {
+            linalg_detail::parallel_for(n, 32, [&](usize jb, usize je) noexcept {
+                keel::mem_copy(dst + jb * m, src + jb * m, (je - jb) * m * sizeof(T));
+            });
+            return;
+        }
         keel::mem_copy(dst, src, m * n * sizeof(T));
+        return;
+    }
+    if (n >= 64 && m * n * sizeof(T) >= 65536 && get_num_threads() > 1u && !linalg_detail::in_parallel_team()) {
+        linalg_detail::parallel_for(n, 32, [&](usize jb, usize je) noexcept {
+            for (usize j = jb; j < je; ++j) {
+                keel::mem_copy(dst + j * lddst, src + j * ldsrc, m * sizeof(T));
+            }
+        });
         return;
     }
     for (usize j = 0; j < n; ++j) {
@@ -75,6 +98,19 @@ inline void copy_rect(usize m, usize n, const T* src, usize ldsrc, T* dst, usize
 
 template <typename T>
 inline void sub_rect(usize m, usize n, const T* W, usize ldw, T* C, usize ldc) noexcept {
+    if (m == 0 || n == 0) return;
+    if (n >= 64 && m * n * sizeof(T) >= 65536 && get_num_threads() > 1u && !linalg_detail::in_parallel_team()) {
+        linalg_detail::parallel_for(n, 32, [&](usize jb, usize je) noexcept {
+            for (usize j = jb; j < je; ++j) {
+                const T* wcol = W + j * ldw;
+                T* ccol = C + j * ldc;
+                for (usize i = 0; i < m; ++i) {
+                    ccol[i] -= wcol[i];
+                }
+            }
+        });
+        return;
+    }
     for (usize j = 0; j < n; ++j) {
         const T* wcol = W + j * ldw;
         T* ccol = C + j * ldc;
@@ -247,9 +283,15 @@ void larf_row_right(ReflectorDirect dir, usize m, usize n, const T* v_row, usize
     const usize piv = (dir == ReflectorDirect::Forward) ? 0 : (n - 1);
     const usize start = (dir == ReflectorDirect::Forward) ? 1 : 0;
     const usize end = (dir == ReflectorDirect::Forward) ? n : (n - 1);
+    const usize tail_len = end - start;
 
-    for (usize i = 0; i < m; ++i) {
-        work[i] = C[i + piv * ldc];
+    keel::mem_copy(work, C + piv * ldc, m * sizeof(T));
+    if (tail_len >= 4 && m >= 4) {
+        blas::gemv(MatrixTranspose::NoTrans, m, tail_len, one_val<T>(), C + start * ldc, ldc, v_row + start * ldv,
+                   as<isize>(ldv), one_val<T>(), work, 1);
+        blas::axpy(m, -tau, work, C + piv * ldc);
+        blas::gerc(m, tail_len, -tau, work, 1, v_row + start * ldv, as<isize>(ldv), C + start * ldc, ldc);
+        return;
     }
     for (usize j = start; j < end; ++j) {
         const T vj = v_row[j * ldv];

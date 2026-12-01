@@ -832,7 +832,10 @@ bool bdsdc_block_impl(usize n, R* d, R* e, R* U, usize ldu, R* V, usize ldv, All
         return true;
     };
 
-    if (n >= 384 && n <= 600 && !linalg_detail::in_parallel_team() && get_num_threads() >= 2u) {
+    const u32 cfg_nt = get_num_threads();
+    const bool branch_mt = !linalg_detail::in_parallel_team() &&
+                           ((n >= 160 && n <= 320 && cfg_nt >= 2u) || (n > 320 && n <= 600 && cfg_nt == 2u));
+    if (branch_mt) {
         Atomic<u32> ok_flag{1u};
         linalg_detail::parallel_for(2, 1, [&](usize b, usize e_idx) noexcept {
             for (usize branch = b; branch < e_idx; ++branch) {

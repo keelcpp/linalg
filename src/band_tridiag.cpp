@@ -76,20 +76,8 @@ void tri_inv_unblocked(MatrixUplo uplo, MatrixDiag diag, usize n, T* A, usize ld
 }
 
 template <typename T>
-void tri_inv_recursive(MatrixUplo uplo, MatrixDiag diag, usize n, T* A, usize lda) noexcept {
-    if (n == 0) return;
-    if (n <= 24) {
-        tri_inv_unblocked(uplo, diag, n, A, lda);
-        return;
-    }
-
-    const usize n1 = n / 2;
-    const usize n2 = n - n1;
+void tri_inv_merge_pair(MatrixUplo uplo, MatrixDiag diag, usize n1, usize n2, T* A, usize lda) noexcept {
     T* A22 = A + n1 + n1 * lda;
-
-    tri_inv_recursive(uplo, diag, n1, A, lda);
-    tri_inv_recursive(uplo, diag, n2, A22, lda);
-
     if (uplo == MatrixUplo::Upper) {
         T* A12 = A + n1 * lda;
         trmm(MatrixSide::Left, MatrixUplo::Upper, MatrixTranspose::NoTrans, diag, n1, n2, -one_val<T>(), A, lda, A12,
@@ -106,9 +94,58 @@ void tri_inv_recursive(MatrixUplo uplo, MatrixDiag diag, usize n, T* A, usize ld
 }
 
 template <typename T>
+void tri_inv_recursive(MatrixUplo uplo, MatrixDiag diag, usize n, T* A, usize lda) noexcept {
+    if (n == 0) return;
+    if (n <= 24) {
+        tri_inv_unblocked(uplo, diag, n, A, lda);
+        return;
+    }
+
+    const usize n1 = n / 2;
+    const usize n2 = n - n1;
+    T* A22 = A + n1 + n1 * lda;
+
+    tri_inv_recursive(uplo, diag, n1, A, lda);
+    tri_inv_recursive(uplo, diag, n2, A22, lda);
+    tri_inv_merge_pair(uplo, diag, n1, n2, A, lda);
+}
+
+template <typename T>
 bool tri_inv_impl(MatrixUplo uplo, MatrixDiag diag, usize n, T* A, usize lda) noexcept {
     if (n == 0) return true;
     if (!check_tri_diag(diag, n, A, lda)) return false;
+    if (n >= 256 && get_num_threads() > 1u && !linalg_detail::in_parallel_team()) {
+        constexpr usize kLeaf = 64;
+        const usize num_leaves = (n + kLeaf - 1) / kLeaf;
+        linalg_detail::parallel_for(num_leaves, 1, [&](usize lb, usize le) noexcept {
+            for (usize b = lb; b < le; ++b) {
+                const usize i0 = b * kLeaf;
+                const usize bn = linalg_detail::linalg_min(kLeaf, n - i0);
+                tri_inv_recursive(uplo, diag, bn, A + i0 + i0 * lda, lda);
+            }
+        });
+
+        for (usize step = kLeaf; step < n; step *= 2) {
+            const usize span = 2 * step;
+            const usize num_merges = (n - step + span - 1) / span;
+            if (num_merges >= 3) {
+                linalg_detail::parallel_for(num_merges, 1, [&](usize mb, usize me) noexcept {
+                    for (usize m_idx = mb; m_idx < me; ++m_idx) {
+                        const usize i0 = m_idx * span;
+                        const usize n2 = linalg_detail::linalg_min(step, n - (i0 + step));
+                        tri_inv_merge_pair(uplo, diag, step, n2, A + i0 + i0 * lda, lda);
+                    }
+                });
+            } else {
+                for (usize m_idx = 0; m_idx < num_merges; ++m_idx) {
+                    const usize i0 = m_idx * span;
+                    const usize n2 = linalg_detail::linalg_min(step, n - (i0 + step));
+                    tri_inv_merge_pair(uplo, diag, step, n2, A + i0 + i0 * lda, lda);
+                }
+            }
+        }
+        return true;
+    }
     tri_inv_recursive(uplo, diag, n, A, lda);
     return true;
 }

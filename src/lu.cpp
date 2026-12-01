@@ -16,14 +16,15 @@ using solve_detail::safe_trsv;
 using solve_detail::zero_val;
 
 template <typename T>
-void row_permute_impl(usize n, T* A, usize lda, usize k1, usize k2, const i32* piv, isize incx) noexcept {
+void row_permute_offset_impl(usize n, T* A, usize lda, usize k1, usize k2, const i32* piv, isize incx,
+                             usize piv_sub) noexcept {
     if (n == 0 || k1 >= k2 || incx == 0) return;
 
     const auto apply_strip = [&](usize col0, usize cols) noexcept {
         if (incx > 0) {
             const usize step = as<usize>(incx);
             for (usize i = k1; i < k2; ++i) {
-                const usize p = as<usize>(piv[i * step]);
+                const usize p = as<usize>(piv[i * step]) - piv_sub;
                 if (p == i) continue;
                 T* r1 = A + i + col0 * lda;
                 T* r2 = A + p + col0 * lda;
@@ -41,7 +42,7 @@ void row_permute_impl(usize n, T* A, usize lda, usize k1, usize k2, const i32* p
         } else {
             const usize step = as<usize>(-incx);
             for (usize i = k2; i-- > k1;) {
-                const usize p = as<usize>(piv[i * step]);
+                const usize p = as<usize>(piv[i * step]) - piv_sub;
                 if (p == i) continue;
                 T* r1 = A + i + col0 * lda;
                 T* r2 = A + p + col0 * lda;
@@ -60,10 +61,27 @@ void row_permute_impl(usize n, T* A, usize lda, usize k1, usize k2, const i32* p
     };
 
     constexpr usize kStrip = 32;
-    for (usize j0 = 0; j0 < n; j0 += kStrip) {
-        const usize jb = linalg_detail::linalg_min(kStrip, n - j0);
-        apply_strip(j0, jb);
+    const usize num_strips = (n + kStrip - 1) / kStrip;
+    const usize bytes_moved = linalg_detail::saturating_mul(n, (k2 - k1) * 2 * sizeof(T));
+    if (num_strips >= 4 && bytes_moved >= 65536 && get_num_threads() > 1u && !linalg_detail::in_parallel_team()) {
+        linalg_detail::parallel_for(num_strips, 2, [&](usize sb, usize se) noexcept {
+            for (usize s = sb; s < se; ++s) {
+                const usize j0 = s * kStrip;
+                const usize jb = linalg_detail::linalg_min(kStrip, n - j0);
+                apply_strip(j0, jb);
+            }
+        });
+    } else {
+        for (usize j0 = 0; j0 < n; j0 += kStrip) {
+            const usize jb = linalg_detail::linalg_min(kStrip, n - j0);
+            apply_strip(j0, jb);
+        }
     }
+}
+
+template <typename T>
+void row_permute_impl(usize n, T* A, usize lda, usize k1, usize k2, const i32* piv, isize incx) noexcept {
+    row_permute_offset_impl(n, A, lda, k1, k2, piv, incx, 0);
 }
 
 template <typename T>
@@ -74,7 +92,7 @@ bool lu_recursive_impl(T* A, usize lda, i32* piv, usize m, usize n, usize offset
         // Base/blocked caller ensures n <= m on panels; if top-level is wide (m < n), factor m x m then solve U12.
         if (!lu_recursive_impl(A, lda, piv, m, m, offset_row)) return false;
         const usize n_rem = n - m;
-        row_permute_impl(n_rem, A + m * lda, lda, 0, m, piv, 1);
+        row_permute_offset_impl(n_rem, A + m * lda, lda, 0, m, piv, 1, offset_row);
         trsm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::Unit, m, n_rem, one_val<T>(),
              A, lda, A + m * lda, lda);
         return true;
@@ -92,12 +110,7 @@ bool lu_recursive_impl(T* A, usize lda, i32* piv, usize m, usize n, usize offset
 
     // Apply row swaps (shifted by offset_row) to right panel A2 (m x n2).
     T* A12 = A + n1 * lda;
-    for (usize i = 0; i < n1; ++i) {
-        const usize p = as<usize>(piv[i]) - offset_row;
-        if (p != i) {
-            swap(n2, A12 + i, as<isize>(lda), A12 + p, as<isize>(lda));
-        }
-    }
+    row_permute_offset_impl(n2, A12, lda, 0, n1, piv, 1, offset_row);
 
     trsm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::Unit, n1, n2, one_val<T>(), A, lda,
          A12, lda);
@@ -111,12 +124,7 @@ bool lu_recursive_impl(T* A, usize lda, i32* piv, usize m, usize n, usize offset
     if (!lu_recursive_impl(A22, lda, piv + n1, rem_rows, n2, offset_row + n1)) return false;
 
     // Apply local pivots [n1..n-1] to L21 (rem_rows x n1).
-    for (usize i = 0; i < n2; ++i) {
-        const usize p = as<usize>(piv[n1 + i]) - (offset_row + n1);
-        if (p != i) {
-            swap(n1, A + n1 + i, as<isize>(lda), A + n1 + p, as<isize>(lda));
-        }
-    }
+    row_permute_offset_impl(n1, L21, lda, 0, n2, piv + n1, 1, offset_row + n1);
     return true;
 }
 
@@ -136,11 +144,14 @@ bool lu_blocked_impl(T* A, usize lda, i32* piv, usize m, usize n) noexcept {
         return lu_recursive_impl(A, lda, piv, m, n, 0);
     }
 
-    constexpr usize kNb = 256;
     const usize min_mn = linalg_detail::linalg_min(m, n);
+    const usize mt_nb = (kIsComplex<T> || IsSame<T, f32>)
+                            ? ((min_mn <= 512) ? usize{64} : ((min_mn <= 1024) ? usize{96} : usize{160}))
+                            : ((min_mn <= 1024) ? usize{128} : usize{192});
+    const usize nb_step = (get_num_threads() > 1u && !linalg_detail::in_parallel_team()) ? mt_nb : usize{256};
 
-    for (usize j = 0; j < min_mn; j += kNb) {
-        const usize jb = linalg_detail::linalg_min(kNb, min_mn - j);
+    for (usize j = 0; j < min_mn; j += nb_step) {
+        const usize jb = linalg_detail::linalg_min(nb_step, min_mn - j);
         const usize rem_m = m - j;
         T* A_jj = A + j + j * lda;
 

@@ -112,7 +112,8 @@ void tridiag_factor_impl(MatrixUplo uplo, usize n, T* A, usize lda, RealOf<T>* d
     using R = RealOf<T>;
     if (n == 0) return;
 
-    const usize nb = (n >= 512 && !kIsComplex<T>) ? usize{64} : usize{32};
+    const bool mt_active = (get_num_threads() > 1u && !linalg_detail::in_parallel_team());
+    const usize nb = (!kIsComplex<T> && (mt_active ? (n >= 1024) : (n >= 512))) ? usize{64} : usize{32};
     const usize nx = nb;
     ArenaTemp scratch = get_scratch(alloc);
 
@@ -521,7 +522,10 @@ bool stedc_block_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) no
         ArenaTemp scratch = get_scratch(alloc);
         Array<R> Z1(m * m, scratch.allocator());
         Array<R> Z2((n - m) * (n - m), scratch.allocator());
-        if (n >= 384 && n <= 600 && !linalg_detail::in_parallel_team() && get_num_threads() >= 2u) {
+        const u32 cfg_nt = get_num_threads();
+        const bool branch_mt = !linalg_detail::in_parallel_team() &&
+                               ((n >= 160 && n <= 320 && cfg_nt >= 2u) || (n > 320 && n <= 600 && cfg_nt == 2u));
+        if (branch_mt) {
             Atomic<u32> ok_flag{1u};
             linalg_detail::parallel_for(2, 1, [&](usize b, usize e_idx) noexcept {
                 for (usize branch = b; branch < e_idx; ++branch) {
@@ -572,7 +576,10 @@ bool stedc_block_impl(usize n, R* d, R* e, R* Z, usize ldz, Allocator* alloc) no
     ArenaTemp scratch = get_scratch(alloc);
     Array<R> Z1(m * m, scratch.allocator());
     Array<R> Z2((n - m) * (n - m), scratch.allocator());
-    if (n >= 384 && n <= 600 && !linalg_detail::in_parallel_team() && get_num_threads() >= 2u) {
+    const u32 cfg_nt = get_num_threads();
+    const bool branch_mt = !linalg_detail::in_parallel_team() &&
+                           ((n >= 160 && n <= 320 && cfg_nt >= 2u) || (n > 320 && n <= 600 && cfg_nt == 2u));
+    if (branch_mt) {
         Atomic<u32> ok_flag{1u};
         linalg_detail::parallel_for(2, 1, [&](usize b, usize e_idx) noexcept {
             for (usize branch = b; branch < e_idx; ++branch) {

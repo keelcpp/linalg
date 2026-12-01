@@ -287,7 +287,7 @@ HWY_NOINLINE void GemmtRealMtWorker(const GemmtRealMtParams<R>& p, keel::u32 tid
                                     linalg_detail::TeamBarrier& bar) noexcept {
     constexpr keel::usize nr = kNr;
     constexpr keel::usize kc_block = GemmBlocking<R>::kKc;
-    const keel::usize k_macro_m = (p.n >= 512) ? 8 : 4;
+    const keel::usize k_macro_m = (p.n >= 512) ? 8 : ((p.n >= 256) ? 4 : 2);
     constexpr keel::usize k_macro_n = 2;
     const keel::usize macro_m = k_macro_m * p.mr;
     const keel::usize macro_n = k_macro_n * nr;
@@ -336,40 +336,71 @@ HWY_NOINLINE void GemmtRealMtWorker(const GemmtRealMtParams<R>& p, keel::u32 tid
 
                 const keel::usize mt_m = (m_cur + macro_m - 1) / macro_m;
                 const keel::usize mt_n = (nc + macro_n - 1) / macro_n;
-                keel::usize running_idx = 0;
 
-                for (keel::usize nb = 0; nb < mt_n; ++nb) {
-                    const keel::usize jr_base = nb * macro_n;
-                    const keel::usize jr_lim = keel::min(jr_base + macro_n, nc);
-                    keel::usize mb_beg = 0;
-                    keel::usize mb_end = mt_m;
-                    if (p.is_upper) {
-                        if (m0 >= jc + jr_lim) continue;
-                        mb_end = keel::min(mt_m, (jc + jr_lim - m0 + macro_m - 1) / macro_m);
-                    } else {
-                        if (m0 + m_cur <= jc + jr_base) continue;
-                        if (jc + jr_base >= m0 + macro_m) {
-                            mb_beg = (jc + jr_base - m0) / macro_m;
+                if (mt_n >= 2 * nt_sz) {
+                    const keel::usize mc_l2 = 8 * p.mr;
+                    for (keel::usize ic = 0; ic < m_cur; ic += mc_l2) {
+                        const keel::usize mc = keel::min(mc_l2, m_cur - ic);
+                        for (keel::usize pair_base = 0; pair_base < mt_n; pair_base += 2 * nt_sz) {
+                            for (keel::usize side_idx = 0; side_idx < 2; ++side_idx) {
+                                const keel::usize nb =
+                                    (side_idx == 0) ? (pair_base + tid_sz) : (pair_base + 2 * nt_sz - 1 - tid_sz);
+                                if (nb >= mt_n) continue;
+                                const keel::usize jr_base = nb * macro_n;
+                                const keel::usize jr_lim = keel::min(jr_base + macro_n, nc);
+                                if (p.is_upper) {
+                                    if (m0 + ic >= jc + jr_lim) continue;
+                                } else {
+                                    if (m0 + ic + mc <= jc + jr_base) continue;
+                                }
+                                for (keel::usize jr = jr_base; jr < jr_lim; jr += nr) {
+                                    const keel::usize cur_nr = keel::min(nr, jr_lim - jr);
+                                    const R* b_tile = p.b_pack_slab + jr * kc;
+                                    for (keel::usize ir = ic; ir < ic + mc; ir += p.mr) {
+                                        const keel::usize cur_mr = keel::min(p.mr, ic + mc - ir);
+                                        GemmtRunMicroTileReal<kMrVec, kNr, R>(
+                                            p.is_upper, p.alpha, p.C, p.ldc, p.mr, m0, jc, kc, current_beta, ir, jr,
+                                            cur_mr, cur_nr, p.a_pack_slab + ir * kc, b_tile, tmp_c);
+                                    }
+                                }
+                            }
                         }
                     }
-                    if (mb_beg >= mb_end) continue;
-                    const keel::usize count_mb = mb_end - mb_beg;
-                    const keel::usize rem = running_idx % nt_sz;
-                    const keel::usize first_off = (tid_sz >= rem) ? (tid_sz - rem) : (tid_sz + nt_sz - rem);
-                    running_idx += count_mb;
+                } else {
+                    keel::usize running_idx = 0;
+                    for (keel::usize nb = 0; nb < mt_n; ++nb) {
+                        const keel::usize jr_base = nb * macro_n;
+                        const keel::usize jr_lim = keel::min(jr_base + macro_n, nc);
+                        keel::usize mb_beg = 0;
+                        keel::usize mb_end = mt_m;
+                        if (p.is_upper) {
+                            if (m0 >= jc + jr_lim) continue;
+                            mb_end = keel::min(mt_m, (jc + jr_lim - m0 + macro_m - 1) / macro_m);
+                        } else {
+                            if (m0 + m_cur <= jc + jr_base) continue;
+                            if (jc + jr_base >= m0 + macro_m) {
+                                mb_beg = (jc + jr_base - m0) / macro_m;
+                            }
+                        }
+                        if (mb_beg >= mb_end) continue;
+                        const keel::usize count_mb = mb_end - mb_beg;
+                        const keel::usize rem = running_idx % nt_sz;
+                        const keel::usize first_off = (tid_sz >= rem) ? (tid_sz - rem) : (tid_sz + nt_sz - rem);
+                        running_idx += count_mb;
 
-                    for (keel::usize off = first_off; off < count_mb; off += nt_sz) {
-                        const keel::usize mb = mb_beg + off;
-                        const keel::usize ir_base = mb * macro_m;
-                        const keel::usize ir_lim = keel::min(ir_base + macro_m, m_cur);
-                        for (keel::usize jr = jr_base; jr < jr_lim; jr += nr) {
-                            const keel::usize cur_nr = keel::min(nr, jr_lim - jr);
-                            const R* b_tile = p.b_pack_slab + jr * kc;
-                            for (keel::usize ir = ir_base; ir < ir_lim; ir += p.mr) {
-                                const keel::usize cur_mr = keel::min(p.mr, ir_lim - ir);
-                                GemmtRunMicroTileReal<kMrVec, kNr, R>(p.is_upper, p.alpha, p.C, p.ldc, p.mr, m0, jc,
-                                                                      kc, current_beta, ir, jr, cur_mr, cur_nr,
-                                                                      p.a_pack_slab + ir * kc, b_tile, tmp_c);
+                        for (keel::usize off = first_off; off < count_mb; off += nt_sz) {
+                            const keel::usize mb = mb_beg + off;
+                            const keel::usize ir_base = mb * macro_m;
+                            const keel::usize ir_lim = keel::min(ir_base + macro_m, m_cur);
+                            for (keel::usize jr = jr_base; jr < jr_lim; jr += nr) {
+                                const keel::usize cur_nr = keel::min(nr, jr_lim - jr);
+                                const R* b_tile = p.b_pack_slab + jr * kc;
+                                for (keel::usize ir = ir_base; ir < ir_lim; ir += p.mr) {
+                                    const keel::usize cur_mr = keel::min(p.mr, ir_lim - ir);
+                                    GemmtRunMicroTileReal<kMrVec, kNr, R>(p.is_upper, p.alpha, p.C, p.ldc, p.mr, m0, jc,
+                                                                          kc, current_beta, ir, jr, cur_mr, cur_nr,
+                                                                          p.a_pack_slab + ir * kc, b_tile, tmp_c);
+                                }
                             }
                         }
                     }
@@ -402,8 +433,10 @@ void GemmtRealKernel(MatrixUplo uplo, MatrixTranspose transa, MatrixTranspose tr
     constexpr keel::usize nc_block = GemmBlocking<R>::kNc;
 
     const keel::usize tri_work = linalg_detail::gemm_work_units<R>(n, n, k) / 2;
+    const keel::usize min_tri_work = (n >= 96) ? 1600000 : 2400000;
+    const keel::usize tri_per_thread = (n >= 96) ? 550000 : 750000;
     const keel::u32 nt_req =
-        (n >= 64 && tri_work >= 2400000) ? linalg_detail::effective_threads(tri_work, 750000) : 1u;
+        (n >= 64 && tri_work >= min_tri_work) ? linalg_detail::effective_threads(tri_work, tri_per_thread) : 1u;
 
     if (nt_req <= 1u) {
         GemmtRealSingle<kMrVec, kNr, R>(uplo, transa, transb, n, k, alpha, A, lda, B, ldb, beta, C, ldc, mr);
@@ -608,7 +641,7 @@ HWY_NOINLINE void GemmtComplexMtWorker(const GemmtComplexMtParams<C>& p, keel::u
     using R = RealOf<C>;
     constexpr keel::usize nr = kNr;
     constexpr keel::usize kc_block = GemmBlocking<C>::kKc;
-    const keel::usize k_macro_m = (p.n >= 512) ? 8 : 4;
+    const keel::usize k_macro_m = (p.n >= 512) ? 8 : ((p.n >= 256) ? 4 : 2);
     constexpr keel::usize k_macro_n = 2;
     const keel::usize macro_m = k_macro_m * p.mr;
     const keel::usize macro_n = k_macro_n * nr;
@@ -660,40 +693,72 @@ HWY_NOINLINE void GemmtComplexMtWorker(const GemmtComplexMtParams<C>& p, keel::u
 
                 const keel::usize mt_m = (m_cur + macro_m - 1) / macro_m;
                 const keel::usize mt_n = (nc + macro_n - 1) / macro_n;
-                keel::usize running_idx = 0;
 
-                for (keel::usize nb = 0; nb < mt_n; ++nb) {
-                    const keel::usize jr_base = nb * macro_n;
-                    const keel::usize jr_lim = keel::min(jr_base + macro_n, nc);
-                    keel::usize mb_beg = 0;
-                    keel::usize mb_end = mt_m;
-                    if (p.is_upper) {
-                        if (m0 >= jc + jr_lim) continue;
-                        mb_end = keel::min(mt_m, (jc + jr_lim - m0 + macro_m - 1) / macro_m);
-                    } else {
-                        if (m0 + m_cur <= jc + jr_base) continue;
-                        if (jc + jr_base >= m0 + macro_m) {
-                            mb_beg = (jc + jr_base - m0) / macro_m;
+                if (mt_n >= 2 * nt_sz) {
+                    const keel::usize mc_l2 = 8 * p.mr;
+                    for (keel::usize ic = 0; ic < m_cur; ic += mc_l2) {
+                        const keel::usize mc = keel::min(mc_l2, m_cur - ic);
+                        for (keel::usize pair_base = 0; pair_base < mt_n; pair_base += 2 * nt_sz) {
+                            for (keel::usize side_idx = 0; side_idx < 2; ++side_idx) {
+                                const keel::usize nb =
+                                    (side_idx == 0) ? (pair_base + tid_sz) : (pair_base + 2 * nt_sz - 1 - tid_sz);
+                                if (nb >= mt_n) continue;
+                                const keel::usize jr_base = nb * macro_n;
+                                const keel::usize jr_lim = keel::min(jr_base + macro_n, nc);
+                                if (p.is_upper) {
+                                    if (m0 + ic >= jc + jr_lim) continue;
+                                } else {
+                                    if (m0 + ic + mc <= jc + jr_base) continue;
+                                }
+                                for (keel::usize jr = jr_base; jr < jr_lim; jr += nr) {
+                                    const keel::usize cur_nr = keel::min(nr, jr_lim - jr);
+                                    const R* b_tile = p.b_pack_slab + 2 * jr * kc;
+                                    for (keel::usize ir = ic; ir < ic + mc; ir += p.mr) {
+                                        const keel::usize cur_mr = keel::min(p.mr, ic + mc - ir);
+                                        GemmtRunMicroTileComplex<kMrRealVec, kNr, C>(
+                                            p.is_upper, p.alpha, p.C_mat, p.ldc, p.mr, m0, jc, kc, current_beta,
+                                            cur_b_zero, cur_b_one, ir, jr, cur_mr, cur_nr, p.a_pack_slab + 2 * ir * kc,
+                                            b_tile, tmp_c);
+                                    }
+                                }
+                            }
                         }
                     }
-                    if (mb_beg >= mb_end) continue;
-                    const keel::usize count_mb = mb_end - mb_beg;
-                    const keel::usize rem = running_idx % nt_sz;
-                    const keel::usize first_off = (tid_sz >= rem) ? (tid_sz - rem) : (tid_sz + nt_sz - rem);
-                    running_idx += count_mb;
+                } else {
+                    keel::usize running_idx = 0;
+                    for (keel::usize nb = 0; nb < mt_n; ++nb) {
+                        const keel::usize jr_base = nb * macro_n;
+                        const keel::usize jr_lim = keel::min(jr_base + macro_n, nc);
+                        keel::usize mb_beg = 0;
+                        keel::usize mb_end = mt_m;
+                        if (p.is_upper) {
+                            if (m0 >= jc + jr_lim) continue;
+                            mb_end = keel::min(mt_m, (jc + jr_lim - m0 + macro_m - 1) / macro_m);
+                        } else {
+                            if (m0 + m_cur <= jc + jr_base) continue;
+                            if (jc + jr_base >= m0 + macro_m) {
+                                mb_beg = (jc + jr_base - m0) / macro_m;
+                            }
+                        }
+                        if (mb_beg >= mb_end) continue;
+                        const keel::usize count_mb = mb_end - mb_beg;
+                        const keel::usize rem = running_idx % nt_sz;
+                        const keel::usize first_off = (tid_sz >= rem) ? (tid_sz - rem) : (tid_sz + nt_sz - rem);
+                        running_idx += count_mb;
 
-                    for (keel::usize off = first_off; off < count_mb; off += nt_sz) {
-                        const keel::usize mb = mb_beg + off;
-                        const keel::usize ir_base = mb * macro_m;
-                        const keel::usize ir_lim = keel::min(ir_base + macro_m, m_cur);
-                        for (keel::usize jr = jr_base; jr < jr_lim; jr += nr) {
-                            const keel::usize cur_nr = keel::min(nr, jr_lim - jr);
-                            const R* b_tile = p.b_pack_slab + 2 * jr * kc;
-                            for (keel::usize ir = ir_base; ir < ir_lim; ir += p.mr) {
-                                const keel::usize cur_mr = keel::min(p.mr, ir_lim - ir);
-                                GemmtRunMicroTileComplex<kMrRealVec, kNr, C>(
-                                    p.is_upper, p.alpha, p.C_mat, p.ldc, p.mr, m0, jc, kc, current_beta, cur_b_zero,
-                                    cur_b_one, ir, jr, cur_mr, cur_nr, p.a_pack_slab + 2 * ir * kc, b_tile, tmp_c);
+                        for (keel::usize off = first_off; off < count_mb; off += nt_sz) {
+                            const keel::usize mb = mb_beg + off;
+                            const keel::usize ir_base = mb * macro_m;
+                            const keel::usize ir_lim = keel::min(ir_base + macro_m, m_cur);
+                            for (keel::usize jr = jr_base; jr < jr_lim; jr += nr) {
+                                const keel::usize cur_nr = keel::min(nr, jr_lim - jr);
+                                const R* b_tile = p.b_pack_slab + 2 * jr * kc;
+                                for (keel::usize ir = ir_base; ir < ir_lim; ir += p.mr) {
+                                    const keel::usize cur_mr = keel::min(p.mr, ir_lim - ir);
+                                    GemmtRunMicroTileComplex<kMrRealVec, kNr, C>(
+                                        p.is_upper, p.alpha, p.C_mat, p.ldc, p.mr, m0, jc, kc, current_beta, cur_b_zero,
+                                        cur_b_one, ir, jr, cur_mr, cur_nr, p.a_pack_slab + 2 * ir * kc, b_tile, tmp_c);
+                                }
                             }
                         }
                     }
@@ -727,8 +792,10 @@ void GemmtComplexKernel(MatrixUplo uplo, MatrixTranspose transa, MatrixTranspose
     constexpr keel::usize nc_block = GemmBlocking<C>::kNc;
 
     const keel::usize tri_work = linalg_detail::gemm_work_units<C>(n, n, k) / 2;
+    const keel::usize min_tri_work = (n >= 96) ? 1600000 : 2400000;
+    const keel::usize tri_per_thread = (n >= 96) ? 550000 : 750000;
     const keel::u32 nt_req =
-        (n >= 48 && tri_work >= 2400000) ? linalg_detail::effective_threads(tri_work, 750000) : 1u;
+        (n >= 48 && tri_work >= min_tri_work) ? linalg_detail::effective_threads(tri_work, tri_per_thread) : 1u;
 
     if (nt_req <= 1u) {
         GemmtComplexSingle<kMrRealVec, kNr, C>(uplo, transa, transb, n, k, alpha, A, lda, B, ldb, beta, C_mat, ldc,
@@ -864,7 +931,7 @@ HWY_NOINLINE void Syr2kRealMtWorker(const Syr2kRealMtParams<R>& p, keel::u32 tid
                                     linalg_detail::TeamBarrier& bar) noexcept {
     constexpr keel::usize nr = kNr;
     constexpr keel::usize kc_half = GemmBlocking<R>::kKc / 2;
-    const keel::usize k_macro_m = (p.n >= 512) ? 8 : 4;
+    const keel::usize k_macro_m = (p.n >= 512) ? 8 : ((p.n >= 256) ? 4 : 2);
     constexpr keel::usize k_macro_n = 2;
     const keel::usize macro_m = k_macro_m * p.mr;
     const keel::usize macro_n = k_macro_n * nr;
@@ -1152,7 +1219,7 @@ HWY_NOINLINE void Syr2kHer2kComplexMtWorker(const Syr2kComplexMtParams<C>& p, ke
     using R = RealOf<C>;
     constexpr keel::usize nr = kNr;
     constexpr keel::usize kc_half = GemmBlocking<C>::kKc / 2;
-    const keel::usize k_macro_m = (p.n >= 512) ? 8 : 4;
+    const keel::usize k_macro_m = (p.n >= 512) ? 8 : ((p.n >= 256) ? 4 : 2);
     constexpr keel::usize k_macro_n = 2;
     const keel::usize macro_m = k_macro_m * p.mr;
     const keel::usize macro_n = k_macro_n * nr;
@@ -2225,8 +2292,10 @@ HWY_NOINLINE void TrmmRealKernel(MatrixSide side, MatrixUplo uplo, MatrixTranspo
         const keel::usize work = linalg_detail::gemm_work_units<R>(tdim, tdim, odim) / 2;
         const keel::u32 max_t =
             as<keel::u32>(keel::min(odim_tiles, as<keel::usize>(linalg_detail::kMaxTeamThreads)));
+        const keel::usize min_trmm_work = (odim >= 96) ? 900000 : 2200000;
+        const keel::usize trmm_per_thread = (odim >= 96) ? 450000 : 800000;
         const keel::u32 req_nt =
-            (odim_tiles >= 2 && work >= 2200000) ? linalg_detail::effective_threads(work, 800000, max_t) : 1u;
+            (odim_tiles >= 2 && work >= min_trmm_work) ? linalg_detail::effective_threads(work, trmm_per_thread, max_t) : 1u;
         if (req_nt > 1u) {
             const keel::usize kc_step = (tdim <= 256) ? keel::min<keel::usize>(128, kc_block) : kc_block;
             if (side == MatrixSide::Left) {
@@ -2763,8 +2832,10 @@ HWY_NOINLINE void TrmmComplexKernel(MatrixSide side, MatrixUplo uplo, MatrixTran
         const keel::usize work = linalg_detail::gemm_work_units<C>(tdim, tdim, odim) / 2;
         const keel::u32 max_t =
             as<keel::u32>(keel::min(odim_tiles, as<keel::usize>(linalg_detail::kMaxTeamThreads)));
+        const keel::usize min_trmm_work = (odim >= 96) ? 900000 : 2200000;
+        const keel::usize trmm_per_thread = (odim >= 96) ? 450000 : 800000;
         const keel::u32 req_nt =
-            (odim_tiles >= 2 && work >= 2200000) ? linalg_detail::effective_threads(work, 800000, max_t) : 1u;
+            (odim_tiles >= 2 && work >= min_trmm_work) ? linalg_detail::effective_threads(work, trmm_per_thread, max_t) : 1u;
         if (req_nt > 1u) {
             const keel::usize kc_step = (tdim <= 256) ? keel::min<keel::usize>(128, kc_block) : kc_block;
             if (side == MatrixSide::Left) {
@@ -5347,7 +5418,9 @@ void trsm(
     const usize odim = (side == MatrixSide::Left) ? n : m;
     const usize work = linalg_detail::gemm_work_units<T>(tdim, tdim, odim) / 2;
     const u32 max_t = (odim >= 24) ? as<u32>(odim / 12) : 1u;
-    const u32 nt = (odim >= 24 && work >= 2400000) ? linalg_detail::effective_threads(work, 750000, max_t) : 1u;
+    const usize min_trsm_work = (odim >= 96) ? 1600000 : 2400000;
+    const usize trsm_per_thread = (odim >= 96) ? 550000 : 750000;
+    const u32 nt = (odim >= 24 && work >= min_trsm_work) ? linalg_detail::effective_threads(work, trsm_per_thread, max_t) : 1u;
     if (nt > 1u) {
         const usize calign = (side == MatrixSide::Left)
                                  ? ((odim >= as<usize>(nt) * 24) ? 24 : 12)

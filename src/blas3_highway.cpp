@@ -435,8 +435,10 @@ void GemmRealKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize 
     const keel::usize n_tiles = (n + nr - 1) / nr;
     const keel::u32 max_tile_threads =
         as<keel::u32>(keel::min(m_tiles * n_panel_tiles, as<keel::usize>(linalg_detail::kMaxTeamThreads)));
+    const keel::usize min_mt_work = (m >= 96 && n >= 96) ? 1600000 : 1800000;
+    const keel::usize work_per_thread = (m >= 96 && n >= 96) ? 550000 : 600000;
     const keel::u32 req_threads =
-        (work_units >= 1800000) ? linalg_detail::effective_threads(work_units, 600000, max_tile_threads) : 1u;
+        (work_units >= min_mt_work) ? linalg_detail::effective_threads(work_units, work_per_thread, max_tile_threads) : 1u;
 
     keel::u32 tm = 1u;
     keel::u32 tn = 1u;
@@ -988,8 +990,10 @@ void GemmComplexKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usi
     const keel::usize n_tiles = (n + nr - 1) / nr;
     const keel::u32 max_tile_threads =
         as<keel::u32>(keel::min(m_tiles * n_panel_tiles, as<keel::usize>(linalg_detail::kMaxTeamThreads)));
+    const keel::usize min_mt_work = (m >= 96 && n >= 96) ? 1600000 : 1800000;
+    const keel::usize work_per_thread = (m >= 96 && n >= 96) ? 550000 : 600000;
     const keel::u32 req_threads =
-        (work_units >= 1800000) ? linalg_detail::effective_threads(work_units, 600000, max_tile_threads) : 1u;
+        (work_units >= min_mt_work) ? linalg_detail::effective_threads(work_units, work_per_thread, max_tile_threads) : 1u;
 
     keel::u32 tm = 1u;
     keel::u32 tn = 1u;

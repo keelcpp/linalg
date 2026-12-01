@@ -5925,6 +5925,130 @@ void test_stage8_multithreading() {
                   )
                       .is_ok());
             CHECK(max_diff(S1.data(), Sm.data(), ns) < 1e-11);
+
+            // Odd-dimension MT vs 1T checks for blocked Cholesky, LU, QR generate, tri_inv, and eig_sym(390)
+            const keel::usize nl = 263;
+            {
+                keel::Array<keel::f64> Hpd(nl * nl), C1(nl * nl), Cm(nl * nl), R1(nl * nl), Rm(nl * nl);
+                for (keel::usize j = 0; j < nl; ++j) {
+                    for (keel::usize i = 0; i <= j; ++i) {
+                        const keel::f64 v = (i == j) ? 40.0 : (0.05 * det_val(i, j, 860));
+                        Hpd[i + j * nl] = v;
+                        Hpd[j + i * nl] = v;
+                    }
+                }
+                const MatrixUplo uplos[2] = {MatrixUplo::Upper, MatrixUplo::Lower};
+                for (keel::usize u = 0; u < 2; ++u) {
+                    keel::mem_copy(C1.data(), Hpd.data(), nl * nl * sizeof(keel::f64));
+                    keel::mem_copy(Cm.data(), Hpd.data(), nl * nl * sizeof(keel::f64));
+                    set_num_threads(1u);
+                    CHECK(keel::linalg::cholesky_factor(uplos[u], keel::MutMatRef<keel::f64>(C1.as_mut_ref(), nl, nl)).is_ok());
+                    set_num_threads(mt);
+                    CHECK(keel::linalg::cholesky_factor(uplos[u], keel::MutMatRef<keel::f64>(Cm.as_mut_ref(), nl, nl)).is_ok());
+                    CHECK(max_diff(C1.data(), Cm.data(), nl * nl) < 1e-11);
+                }
+                set_num_threads(1u);
+                CHECK(keel::linalg::cholesky_upper(keel::MatRef<keel::f64>(Hpd.as_ref(), nl, nl),
+                                                   keel::MutMatRef<keel::f64>(R1.as_mut_ref(), nl, nl))
+                          .is_ok());
+                set_num_threads(mt);
+                CHECK(keel::linalg::cholesky_upper(keel::MatRef<keel::f64>(Hpd.as_ref(), nl, nl),
+                                                   keel::MutMatRef<keel::f64>(Rm.as_mut_ref(), nl, nl))
+                          .is_ok());
+                CHECK(max_diff(R1.data(), Rm.data(), nl * nl) < 1e-11);
+
+                // Complex blocked Cholesky
+                keel::Array<keel::c64> ZH(nl * nl), ZC1(nl * nl), ZCm(nl * nl);
+                for (keel::usize j = 0; j < nl; ++j) {
+                    for (keel::usize i = 0; i < j; ++i) {
+                        const keel::c64 v = keel::c64(0.03, -0.02) * det_cval(i, j, 861);
+                        ZH[i + j * nl] = v;
+                        ZH[j + i * nl] = keel::conj(v);
+                    }
+                    ZH[j + j * nl] = keel::c64(45.0, 0.0);
+                }
+                keel::mem_copy(ZC1.data(), ZH.data(), nl * nl * sizeof(keel::c64));
+                keel::mem_copy(ZCm.data(), ZH.data(), nl * nl * sizeof(keel::c64));
+                set_num_threads(1u);
+                CHECK(keel::linalg::cholesky_factor(MatrixUplo::Lower, keel::MutMatRef<keel::c64>(ZC1.as_mut_ref(), nl, nl)).is_ok());
+                set_num_threads(mt);
+                CHECK(keel::linalg::cholesky_factor(MatrixUplo::Lower, keel::MutMatRef<keel::c64>(ZCm.as_mut_ref(), nl, nl)).is_ok());
+                CHECK(max_diff(ZC1.data(), ZCm.data(), nl * nl) < 1e-11);
+            }
+            {
+                // Blocked MT LU + row_permute + tri_inv (Upper/Lower, Unit/NonUnit)
+                keel::Array<keel::f64> Lorig(nl * nl), LU1(nl * nl), LUm(nl * nl);
+                keel::Array<keel::i32> piv1(nl), pivm(nl);
+                for (keel::usize j = 0; j < nl; ++j) {
+                    for (keel::usize i = 0; i < nl; ++i) {
+                        Lorig[i + j * nl] = det_val(i, j, 862) + ((i == j) ? 12.0 : 0.0);
+                    }
+                }
+                keel::mem_copy(LU1.data(), Lorig.data(), nl * nl * sizeof(keel::f64));
+                keel::mem_copy(LUm.data(), Lorig.data(), nl * nl * sizeof(keel::f64));
+                set_num_threads(1u);
+                CHECK(keel::linalg::lu_factor(keel::MutMatRef<keel::f64>(LU1.as_mut_ref(), nl, nl), piv1.as_mut_ref()).is_ok());
+                set_num_threads(mt);
+                CHECK(keel::linalg::lu_factor(keel::MutMatRef<keel::f64>(LUm.as_mut_ref(), nl, nl), pivm.as_mut_ref()).is_ok());
+                for (keel::usize i = 0; i < nl; ++i) CHECK(piv1[i] == pivm[i]);
+                CHECK(max_diff(LU1.data(), LUm.data(), nl * nl) < 1e-11);
+
+                keel::Array<keel::f64> TriSrc(nl * nl);
+                for (keel::usize j = 0; j < nl; ++j) {
+                    for (keel::usize i = 0; i < nl; ++i) {
+                        TriSrc[i + j * nl] = (i == j) ? (2.5 + 0.2 * det_val(i, j, 865)) : (0.015 * det_val(i, j, 865));
+                    }
+                }
+                const MatrixUplo uplos[2] = {MatrixUplo::Upper, MatrixUplo::Lower};
+                const MatrixDiag diags[2] = {MatrixDiag::NonUnit, MatrixDiag::Unit};
+                for (keel::usize u = 0; u < 2; ++u) {
+                    for (keel::usize d = 0; d < 2; ++d) {
+                        keel::Array<keel::f64> T1(nl * nl), Tm(nl * nl);
+                        keel::mem_copy(T1.data(), TriSrc.data(), nl * nl * sizeof(keel::f64));
+                        keel::mem_copy(Tm.data(), TriSrc.data(), nl * nl * sizeof(keel::f64));
+                        set_num_threads(1u);
+                        CHECK(keel::linalg::tri_inv(uplos[u], diags[d], keel::MutMatRef<keel::f64>(T1.as_mut_ref(), nl, nl)).is_ok());
+                        set_num_threads(mt);
+                        CHECK(keel::linalg::tri_inv(uplos[u], diags[d], keel::MutMatRef<keel::f64>(Tm.as_mut_ref(), nl, nl)).is_ok());
+                        CHECK(max_diff(T1.data(), Tm.data(), nl * nl) < 1e-11);
+                    }
+                }
+            }
+            {
+                // BLAS-3 qr_generate (complex rectangular m > n > k)
+                const keel::usize mq = 541, nq = 523, kq = 517;
+                keel::Array<keel::c64> QA(mq * nq), Q1(mq * nq), Qm(mq * nq), tau(kq);
+                for (keel::usize i = 0; i < QA.size(); ++i) QA[i] = det_cval(i, 3, 863);
+                CHECK(keel::linalg::qr_factor(keel::MutMatRef<keel::c64>(QA.as_mut_ref(), mq, kq), tau.as_mut_ref()).is_ok());
+                keel::mem_copy(Q1.data(), QA.data(), QA.size() * sizeof(keel::c64));
+                keel::mem_copy(Qm.data(), QA.data(), QA.size() * sizeof(keel::c64));
+                set_num_threads(1u);
+                CHECK(keel::linalg::qr_generate(tau.as_ref(), kq, keel::MutMatRef<keel::c64>(Q1.as_mut_ref(), mq, nq)).is_ok());
+                set_num_threads(mt);
+                CHECK(keel::linalg::qr_generate(tau.as_ref(), kq, keel::MutMatRef<keel::c64>(Qm.as_mut_ref(), mq, nq)).is_ok());
+                CHECK(max_diff(Q1.data(), Qm.data(), mq * nq) < 1e-11);
+            }
+            {
+                // eig_sym at n=390 (exercises full-team merge above 320 and 2-branch below 320)
+                const keel::usize ne = 390;
+                keel::Array<keel::f64> EA(ne * ne), ew1(ne), ewm(ne), EV1(ne * ne), EVm(ne * ne);
+                for (keel::usize j = 0; j < ne; ++j) {
+                    for (keel::usize i = 0; i <= j; ++i) {
+                        const keel::f64 v = (i == j) ? 14.0 : (0.03 * det_val(i, j, 864));
+                        EA[i + j * ne] = v;
+                        EA[j + i * ne] = v;
+                    }
+                }
+                set_num_threads(1u);
+                CHECK(keel::linalg::eig_sym(keel::MatRef<keel::f64>(EA.as_ref(), ne, ne),
+                                            keel::MutMatRef<keel::f64>(EV1.as_mut_ref(), ne, ne), ew1.as_mut_ref())
+                          .is_ok());
+                set_num_threads(mt);
+                CHECK(keel::linalg::eig_sym(keel::MatRef<keel::f64>(EA.as_ref(), ne, ne),
+                                            keel::MutMatRef<keel::f64>(EVm.as_mut_ref(), ne, ne), ewm.as_mut_ref())
+                          .is_ok());
+                CHECK(max_diff(ew1.data(), ewm.data(), ne) < 1e-11);
+            }
         }
     }
 
