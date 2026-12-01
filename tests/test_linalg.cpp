@@ -5755,6 +5755,62 @@ void test_stage8_multithreading() {
             hemv(MatrixLayout::RowMajor, MatrixUplo::Lower, n, keel::c64(1.0, -0.5), ZAm.data(), n, zx.data(), 1,
                  keel::c64(0.2, 0.4), zym.data(), 1);
             CHECK(max_diff(zy1.data(), zym.data(), n) < 1e-10);
+
+            // TRMV MT across Upper/Lower and NoTrans/ConjTrans
+            const MatrixUplo uplos[2] = {MatrixUplo::Upper, MatrixUplo::Lower};
+            const MatrixTranspose trans_ops[2] = {MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans};
+            for (keel::usize ui = 0; ui < 2; ++ui) {
+                for (keel::usize ti = 0; ti < 2; ++ti) {
+                    keel::mem_copy(zy1.data(), zx.data(), n * sizeof(keel::c64));
+                    keel::mem_copy(zym.data(), zx.data(), n * sizeof(keel::c64));
+                    set_num_threads(1u);
+                    trmv(uplos[ui], trans_ops[ti], MatrixDiag::NonUnit, n, ZA.data(), n, zy1.data(), 1);
+                    set_num_threads(mt);
+                    trmv(uplos[ui], trans_ops[ti], MatrixDiag::NonUnit, n, ZA.data(), n, zym.data(), 1);
+                    CHECK(max_diff(zy1.data(), zym.data(), n) < 1e-10);
+                }
+            }
+        }
+
+        // 3b) Large BLAS-1 MT: dot, dsdot, dotc, axpy, axpby, scal, nrm2, asum, iamax, iamin, rot
+        {
+            const keel::usize n1 = 1050013;
+            keel::Array<keel::f64> dx(n1), dy1(n1), dym(n1);
+            for (keel::usize i = 0; i < n1; ++i) {
+                dx[i] = det_val(i, 1, 881);
+                dy1[i] = dym[i] = det_val(i, 2, 882);
+            }
+            set_num_threads(1u);
+            const keel::f64 d1 = dot(n1, dx.data(), dy1.data());
+            const keel::f64 nrm1 = nrm2(n1, dx.data());
+            const keel::f64 as1 = asum(n1, dx.data());
+            const keel::usize imx1 = iamax(n1, dx.data());
+            const keel::usize imn1 = iamin(n1, dx.data());
+            axpy(n1, 1.35, dx.data(), dy1.data());
+            axpby(n1, -0.45, dx.data(), 0.85, dy1.data());
+
+            set_num_threads(mt);
+            const keel::f64 dm = dot(n1, dx.data(), dym.data());
+            const keel::f64 nrmm = nrm2(n1, dx.data());
+            const keel::f64 asm_v = asum(n1, dx.data());
+            const keel::usize imxm = iamax(n1, dx.data());
+            const keel::usize imnm = iamin(n1, dx.data());
+            axpy(n1, 1.35, dx.data(), dym.data());
+            axpby(n1, -0.45, dx.data(), 0.85, dym.data());
+
+            CHECK(keel::abs(d1 - dm) <= 1e-9 * (1.0 + keel::abs(d1)));
+            CHECK(keel::abs(nrm1 - nrmm) <= 1e-11 * (1.0 + nrm1));
+            CHECK(keel::abs(as1 - asm_v) <= 1e-9 * (1.0 + as1));
+            CHECK(imx1 == imxm);
+            CHECK(imn1 == imnm);
+            CHECK(max_diff(dy1.data(), dym.data(), n1) < 1e-12);
+
+            // Overflow-safe large-vector nrm2 in MT mode
+            keel::Array<keel::f64> huge_v(200000, 1e200);
+            set_num_threads(mt);
+            const keel::f64 hn_mt = nrm2(huge_v.size(), huge_v.data());
+            const keel::f64 hn_ref = keel::sqrt(keel::as<keel::f64>(huge_v.size())) * 1e200;
+            CHECK(keel::abs(hn_mt - hn_ref) <= 1e-12 * hn_ref);
         }
 
         // 4) LAPACK MT (LU, Cholesky, QR, eig_sym D&C, SVD D&C)

@@ -1490,19 +1490,85 @@ void SyrHerComplexKernel(MatrixUplo uplo, bool is_herm, bool conj_x, keel::usize
 }
 
 template <RealScalar R>
-void Syr2RealKernel(MatrixUplo uplo, keel::usize n, R alpha, const R* x, keel::isize incx, const R* y, keel::isize incy,
-                    R* A, keel::usize lda) noexcept {
-    if (n == 0 || alpha == R(0)) return;
+void Syr2RealColsKernel(MatrixUplo uplo, keel::usize n, keel::usize j_beg, keel::usize j_end, R alpha, const R* xp,
+                        const R* yp, R* A, keel::usize lda) noexcept {
+    if (n == 0 || j_beg >= j_end || alpha == R(0)) return;
     const hn::ScalableTag<R> d;
     const keel::usize N = hn::Lanes(d);
-    alignas(64) R x_stack[512];
-    alignas(64) R y_stack[512];
-    keel::ArenaTemp scratch = keel::get_scratch(nullptr);
-    const R* xp = GatherContigVec(x, n, incx, false, x_stack, scratch);
-    const R* yp = GatherContigVec(y, n, incy, false, y_stack, scratch);
     const bool is_upper = (uplo == MatrixUplo::Upper);
 
-    for (keel::usize j = 0; j < n; ++j) {
+    keel::usize j = j_beg;
+    for (; j + 2 <= j_end; j += 2) {
+        const R t1_0 = alpha * yp[j + 0], t2_0 = alpha * xp[j + 0];
+        const R t1_1 = alpha * yp[j + 1], t2_1 = alpha * xp[j + 1];
+        R* HWY_RESTRICT aj0 = A + (j + 0) * lda;
+        R* HWY_RESTRICT aj1 = A + (j + 1) * lda;
+
+        const auto vt1_0 = hn::Set(d, t1_0), vt2_0 = hn::Set(d, t2_0);
+        const auto vt1_1 = hn::Set(d, t1_1), vt2_1 = hn::Set(d, t2_1);
+
+        if (is_upper) {
+            keel::usize i = 0;
+            for (; i + 2 * N <= j; i += 2 * N) {
+                const auto vx0 = hn::LoadU(d, xp + i), vy0 = hn::LoadU(d, yp + i);
+                const auto vx1 = hn::LoadU(d, xp + i + N), vy1 = hn::LoadU(d, yp + i + N);
+                auto a00 = hn::LoadU(d, aj0 + i), a10 = hn::LoadU(d, aj1 + i);
+                auto a01 = hn::LoadU(d, aj0 + i + N), a11 = hn::LoadU(d, aj1 + i + N);
+                a00 = hn::MulAdd(vy0, vt2_0, hn::MulAdd(vx0, vt1_0, a00));
+                a10 = hn::MulAdd(vy0, vt2_1, hn::MulAdd(vx0, vt1_1, a10));
+                a01 = hn::MulAdd(vy1, vt2_0, hn::MulAdd(vx1, vt1_0, a01));
+                a11 = hn::MulAdd(vy1, vt2_1, hn::MulAdd(vx1, vt1_1, a11));
+                hn::StoreU(a00, d, aj0 + i);
+                hn::StoreU(a10, d, aj1 + i);
+                hn::StoreU(a01, d, aj0 + i + N);
+                hn::StoreU(a11, d, aj1 + i + N);
+            }
+            for (; i + N <= j; i += N) {
+                const auto vx = hn::LoadU(d, xp + i), vy = hn::LoadU(d, yp + i);
+                hn::StoreU(hn::MulAdd(vy, vt2_0, hn::MulAdd(vx, vt1_0, hn::LoadU(d, aj0 + i))), d, aj0 + i);
+                hn::StoreU(hn::MulAdd(vy, vt2_1, hn::MulAdd(vx, vt1_1, hn::LoadU(d, aj1 + i))), d, aj1 + i);
+            }
+            for (; i < j; ++i) {
+                const R xi = xp[i], yi = yp[i];
+                aj0[i] += xi * t1_0 + yi * t2_0;
+                aj1[i] += xi * t1_1 + yi * t2_1;
+            }
+            aj0[j] += xp[j] * t1_0 + yp[j] * t2_0;
+            aj1[j] += xp[j] * t1_1 + yp[j] * t2_1;
+            aj1[j + 1] += xp[j + 1] * t1_1 + yp[j + 1] * t2_1;
+        } else {
+            aj0[j] += xp[j] * t1_0 + yp[j] * t2_0;
+            aj0[j + 1] += xp[j + 1] * t1_0 + yp[j + 1] * t2_0;
+            aj1[j + 1] += xp[j + 1] * t1_1 + yp[j + 1] * t2_1;
+            keel::usize i = j + 2;
+            for (; i + 2 * N <= n; i += 2 * N) {
+                const auto vx0 = hn::LoadU(d, xp + i), vy0 = hn::LoadU(d, yp + i);
+                const auto vx1 = hn::LoadU(d, xp + i + N), vy1 = hn::LoadU(d, yp + i + N);
+                auto a00 = hn::LoadU(d, aj0 + i), a10 = hn::LoadU(d, aj1 + i);
+                auto a01 = hn::LoadU(d, aj0 + i + N), a11 = hn::LoadU(d, aj1 + i + N);
+                a00 = hn::MulAdd(vy0, vt2_0, hn::MulAdd(vx0, vt1_0, a00));
+                a10 = hn::MulAdd(vy0, vt2_1, hn::MulAdd(vx0, vt1_1, a10));
+                a01 = hn::MulAdd(vy1, vt2_0, hn::MulAdd(vx1, vt1_0, a01));
+                a11 = hn::MulAdd(vy1, vt2_1, hn::MulAdd(vx1, vt1_1, a11));
+                hn::StoreU(a00, d, aj0 + i);
+                hn::StoreU(a10, d, aj1 + i);
+                hn::StoreU(a01, d, aj0 + i + N);
+                hn::StoreU(a11, d, aj1 + i + N);
+            }
+            for (; i + N <= n; i += N) {
+                const auto vx = hn::LoadU(d, xp + i), vy = hn::LoadU(d, yp + i);
+                hn::StoreU(hn::MulAdd(vy, vt2_0, hn::MulAdd(vx, vt1_0, hn::LoadU(d, aj0 + i))), d, aj0 + i);
+                hn::StoreU(hn::MulAdd(vy, vt2_1, hn::MulAdd(vx, vt1_1, hn::LoadU(d, aj1 + i))), d, aj1 + i);
+            }
+            for (; i < n; ++i) {
+                const R xi = xp[i], yi = yp[i];
+                aj0[i] += xi * t1_0 + yi * t2_0;
+                aj1[i] += xi * t1_1 + yi * t2_1;
+            }
+        }
+    }
+
+    for (; j < j_end; ++j) {
         const R t1 = alpha * yp[j], t2 = alpha * xp[j];
         if (t1 == R(0) && t2 == R(0)) continue;
         const auto vt1 = hn::Set(d, t1), vt2 = hn::Set(d, t2);
@@ -1520,6 +1586,67 @@ void Syr2RealKernel(MatrixUplo uplo, keel::usize n, R alpha, const R* x, keel::i
     }
 }
 
+template <RealScalar R>
+void Syr2RealKernel(MatrixUplo uplo, keel::usize n, R alpha, const R* x, keel::isize incx, const R* y, keel::isize incy,
+                    R* A, keel::usize lda) noexcept {
+    if (n == 0 || alpha == R(0)) return;
+    alignas(64) R x_stack[512];
+    alignas(64) R y_stack[512];
+    keel::ArenaTemp scratch = keel::get_scratch(nullptr);
+    const R* xp = GatherContigVec(x, n, incx, false, x_stack, scratch);
+    const R* yp = GatherContigVec(y, n, incy, false, y_stack, scratch);
+    Syr2RealColsKernel<R>(uplo, n, 0, n, alpha, xp, yp, A, lda);
+}
+
+template <ComplexScalar C>
+void Syr2Her2ComplexColsKernel(MatrixUplo uplo, bool is_herm, keel::usize n, keel::usize j_beg, keel::usize j_end,
+                               C alpha, const C* xp, const C* yp, C* A, keel::usize lda) noexcept {
+    using R = RealOf<C>;
+    if (n == 0 || j_beg >= j_end || alpha == C(R(0), R(0))) return;
+    const hn::ScalableTag<R> d;
+    const keel::usize N = hn::Lanes(d);
+    const bool is_upper = (uplo == MatrixUplo::Upper);
+    const C alpha_c = is_herm ? keel::conj(alpha) : alpha;
+
+    for (keel::usize j = j_beg; j < j_end; ++j) {
+        const C xj = xp[j], yj = yp[j];
+        if (xj == C(R(0), R(0)) && yj == C(R(0), R(0))) {
+            if (is_herm) A[j + j * lda] = C(A[j + j * lda].real(), R(0));
+            continue;
+        }
+        const C t1 = alpha * (is_herm ? keel::conj(yj) : yj);
+        const C t2 = alpha_c * (is_herm ? keel::conj(xj) : xj);
+        C* aj = A + j * lda;
+        const keel::usize off_beg = is_upper ? 0 : (j + 1);
+        const keel::usize off_end = is_upper ? j : n;
+        keel::usize i = off_beg;
+        if (N >= 2 && off_end > off_beg) {
+            const auto vt1r = hn::Set(d, t1.real());
+            const auto vt1i = hn::OddEven(hn::Set(d, t1.imag()), hn::Set(d, -t1.imag()));
+            const auto vt2r = hn::Set(d, t2.real());
+            const auto vt2i = hn::OddEven(hn::Set(d, t2.imag()), hn::Set(d, -t2.imag()));
+            const keel::usize cplx_step = N / 2;
+            for (; i + cplx_step <= off_end; i += cplx_step) {
+                const auto vx = hn::LoadU(d, reinterpret_cast<const R*>(xp + i));
+                const auto vy = hn::LoadU(d, reinterpret_cast<const R*>(yp + i));
+                auto va = hn::LoadU(d, reinterpret_cast<const R*>(aj + i));
+                va = hn::MulAdd(hn::Reverse2(d, vx), vt1i, hn::MulAdd(vx, vt1r, va));
+                va = hn::MulAdd(hn::Reverse2(d, vy), vt2i, hn::MulAdd(vy, vt2r, va));
+                hn::StoreU(va, d, reinterpret_cast<R*>(aj + i));
+            }
+        }
+        for (; i < off_end; ++i) {
+            aj[i] += xp[i] * t1 + yp[i] * t2;
+        }
+        if (is_herm) {
+            const C prod = xj * t1 + yj * t2;
+            aj[j] = C(aj[j].real() + prod.real(), R(0));
+        } else {
+            aj[j] += xj * t1 + yj * t2;
+        }
+    }
+}
+
 template <ComplexScalar C>
 void Syr2Her2ComplexKernel(MatrixUplo uplo, bool is_herm, bool conj_xy, keel::usize n, C alpha, const C* x,
                            keel::isize incx, const C* y, keel::isize incy, C* A, keel::usize lda) noexcept {
@@ -1530,32 +1657,7 @@ void Syr2Her2ComplexKernel(MatrixUplo uplo, bool is_herm, bool conj_xy, keel::us
     keel::ArenaTemp scratch = keel::get_scratch(nullptr);
     const C* xp = GatherContigVec(x, n, incx, conj_xy, x_stack, scratch);
     const C* yp = GatherContigVec(y, n, incy, conj_xy, y_stack, scratch);
-    const bool is_upper = (uplo == MatrixUplo::Upper);
-    const C alpha_c = is_herm ? keel::conj(alpha) : alpha;
-
-    for (keel::usize j = 0; j < n; ++j) {
-        const C xj = xp[j], yj = yp[j];
-        if (xj == C(R(0), R(0)) && yj == C(R(0), R(0))) {
-            if (is_herm) A[j + j * lda] = C(A[j + j * lda].real(), R(0));
-            continue;
-        }
-        const C t1 = alpha * (is_herm ? keel::conj(yj) : yj);
-        const C t2 = alpha_c * (is_herm ? keel::conj(xj) : xj);
-        C* aj = A + j * lda;
-        if (is_upper) {
-            SimdAxpyComplex(j, t1, false, xp, aj);
-            SimdAxpyComplex(j, t2, false, yp, aj);
-        } else {
-            SimdAxpyComplex(n - j - 1, t1, false, xp + j + 1, aj + j + 1);
-            SimdAxpyComplex(n - j - 1, t2, false, yp + j + 1, aj + j + 1);
-        }
-        if (is_herm) {
-            const C prod = xj * t1 + yj * t2;
-            aj[j] = C(aj[j].real() + prod.real(), R(0));
-        } else {
-            aj[j] += xj * t1 + yj * t2;
-        }
-    }
+    Syr2Her2ComplexColsKernel<C>(uplo, is_herm, n, 0, n, alpha, xp, yp, A, lda);
 }
 
 // ============================================================================
@@ -2632,6 +2734,11 @@ void Spr2Hpr2Kernel(MatrixUplo uplo, bool is_herm, bool conj_xy, keel::usize n, 
         (void)cxy;                                                                                                     \
         Syr2RealKernel<R>(uplo, n, alpha, x, incx, y, incy, A, lda);                                                   \
     }                                                                                                                  \
+    void Syr2Her2Cols##NAME(MatrixUplo uplo, bool ih, keel::usize n, keel::usize j0, keel::usize j1, R alpha,          \
+                            const R* xp, const R* yp, R* A, keel::usize lda) {                                         \
+        (void)ih;                                                                                                      \
+        Syr2RealColsKernel<R>(uplo, n, j0, j1, alpha, xp, yp, A, lda);                                                 \
+    }                                                                                                                  \
     KEEL_BLAS2_HWY_COMMON(NAME, R)
 
 #define KEEL_BLAS2_HWY_CPLX(NAME, C)                                                                                   \
@@ -2664,6 +2771,10 @@ void Spr2Hpr2Kernel(MatrixUplo uplo, bool is_herm, bool conj_xy, keel::usize n, 
                         const C* y, keel::isize incy, C* A, keel::usize lda) {                                         \
         Syr2Her2ComplexKernel<C>(uplo, ih, cxy, n, alpha, x, incx, y, incy, A, lda);                                   \
     }                                                                                                                  \
+    void Syr2Her2Cols##NAME(MatrixUplo uplo, bool ih, keel::usize n, keel::usize j0, keel::usize j1, C alpha,          \
+                            const C* xp, const C* yp, C* A, keel::usize lda) {                                         \
+        Syr2Her2ComplexColsKernel<C>(uplo, ih, n, j0, j1, alpha, xp, yp, A, lda);                                      \
+    }                                                                                                                  \
     KEEL_BLAS2_HWY_COMMON(NAME, C)
 
 KEEL_BLAS2_HWY_REAL(Float, keel::f32)
@@ -2695,6 +2806,7 @@ using namespace lapack;
     HWY_EXPORT(Ger##NAME);                                                                                             \
     HWY_EXPORT(SyrHer##NAME);                                                                                          \
     HWY_EXPORT(Syr2Her2##NAME);                                                                                        \
+    HWY_EXPORT(Syr2Her2Cols##NAME);                                                                                    \
     HWY_EXPORT(Gbmv##NAME);                                                                                            \
     HWY_EXPORT(SbmvHbmv##NAME);                                                                                        \
     HWY_EXPORT(Tbmv##NAME);                                                                                            \
@@ -2835,6 +2947,54 @@ inline void hwy_syr2_her2<c64>(MatrixUplo uplo, bool ih, bool cxy, usize n, c64 
 }
 
 template <typename T>
+inline void hwy_syr2_her2_cols(MatrixUplo uplo, bool ih, usize n, usize j0, usize j1, T alpha, const T* xp,
+                               const T* yp, T* A, usize lda) noexcept;
+template <>
+inline void hwy_syr2_her2_cols<f32>(MatrixUplo uplo, bool ih, usize n, usize j0, usize j1, f32 alpha, const f32* xp,
+                                    const f32* yp, f32* A, usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(Syr2Her2ColsFloat)(uplo, ih, n, j0, j1, alpha, xp, yp, A, lda);
+}
+template <>
+inline void hwy_syr2_her2_cols<f64>(MatrixUplo uplo, bool ih, usize n, usize j0, usize j1, f64 alpha, const f64* xp,
+                                    const f64* yp, f64* A, usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(Syr2Her2ColsDouble)(uplo, ih, n, j0, j1, alpha, xp, yp, A, lda);
+}
+template <>
+inline void hwy_syr2_her2_cols<c32>(MatrixUplo uplo, bool ih, usize n, usize j0, usize j1, c32 alpha, const c32* xp,
+                                    const c32* yp, c32* A, usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(Syr2Her2ColsComplexFloat)(uplo, ih, n, j0, j1, alpha, xp, yp, A, lda);
+}
+template <>
+inline void hwy_syr2_her2_cols<c64>(MatrixUplo uplo, bool ih, usize n, usize j0, usize j1, c64 alpha, const c64* xp,
+                                    const c64* yp, c64* A, usize lda) noexcept {
+    HWY_DYNAMIC_DISPATCH(Syr2Her2ColsComplexDouble)(uplo, ih, n, j0, j1, alpha, xp, yp, A, lda);
+}
+
+[[nodiscard]] inline usize tri_col_cut(bool is_upper, usize n, u32 k, u32 parts) noexcept {
+    if (k == 0u) return 0;
+    if (k >= parts) return n;
+    usize raw = 0;
+    if (is_upper) {
+        raw = as<usize>(keel::sqrt(as<f64>(k) / as<f64>(parts)) * as<f64>(n) + 0.5);
+    } else {
+        const usize rem = as<usize>(keel::sqrt(as<f64>(parts - k) / as<f64>(parts)) * as<f64>(n) + 0.5);
+        raw = (rem < n) ? (n - rem) : 0;
+    }
+    raw = (raw + 1) & ~usize{1};
+    return (raw <= n) ? raw : n;
+}
+
+inline void split_tri_cols(bool is_upper, usize n, u32 tid, u32 parts, usize& j0, usize& j1) noexcept {
+    if (parts == 0u || tid >= parts || n == 0) {
+        j0 = 0;
+        j1 = 0;
+        return;
+    }
+    j0 = tri_col_cut(is_upper, n, tid, parts);
+    j1 = tri_col_cut(is_upper, n, tid + 1u, parts);
+}
+
+template <typename T>
 inline const T* gather_host_vec(const T* src, usize n, isize inc, bool do_conj, ArenaTemp& scratch) noexcept {
     if (n == 0 || (inc == 1 && !do_conj)) return src;
     T* dst = scratch.alloc_slice<T>(n, 64).data();
@@ -2849,12 +3009,59 @@ template <typename T>
 void gemv_mt(bool ta, bool ca, usize m, usize n, T alpha, const T* A, usize lda, const T* x, isize incx, T beta, T* y,
              isize incy) noexcept {
     const usize bytes = linalg_detail::saturating_mul(m, linalg_detail::saturating_mul(n, sizeof(T)));
+    if (!ta && alpha != T(0) && m >= 64 && m <= 4096 && n >= 128 && incy == 1 && bytes >= 768 * 1024) {
+        const bool no_alias =
+            (reinterpret_cast<usize>(y + m) <= reinterpret_cast<usize>(A)) ||
+            (reinterpret_cast<usize>(A + (n - 1) * lda + m) <= reinterpret_cast<usize>(y));
+        if (no_alias) {
+            const u32 col_max_t = keel::min(as<u32>(n / 32), u32{16});
+            const u32 nt_col = linalg_detail::effective_threads(bytes, 196608, col_max_t);
+            if (nt_col > 1u) {
+                ArenaTemp scratch = keel::get_scratch(nullptr);
+                const T* xp = gather_host_vec(x, n, incx, false, scratch);
+                const usize y_stride = (m + usize{15}) & ~usize{15};
+                T* y_priv = scratch.alloc_slice<T>(as<usize>(nt_col) * y_stride, 64).data();
+                bool active_part[linalg_detail::kMaxTeamThreads]{};
+                u32 used_nt = 1u;
+
+                linalg_detail::parallel_team(
+                    nt_col, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+                        if (tid == 0u) used_nt = actual_nt;
+                        usize j0 = 0;
+                        usize j1 = 0;
+                        linalg_detail::split_aligned_range(n, tid, actual_nt, 4, j0, j1);
+                        if (j0 >= j1) {
+                            if (tid == 0u) blas2_detail::scale_vec(m, beta, y, 1);
+                            return;
+                        }
+                        const usize nb = j1 - j0;
+                        if (tid == 0u) {
+                            hwy_gemv(false, ca, m, nb, alpha, A + j0 * lda, lda, xp + j0, 1, beta, y, 1);
+                        } else {
+                            T* yp_t = y_priv + as<usize>(tid) * y_stride;
+                            hwy_gemv(false, ca, m, nb, alpha, A + j0 * lda, lda, xp + j0, 1, T(0), yp_t, 1);
+                            active_part[tid] = true;
+                        }
+                    }
+                );
+
+                for (u32 t = 1u; t < used_nt; ++t) {
+                    if (active_part[t]) {
+                        blas::axpy(m, T(1), y_priv + as<usize>(t) * y_stride, y);
+                    }
+                }
+                return;
+            }
+        }
+    }
+
     const usize out_dim = ta ? n : m;
-    const usize min_out = ta ? 64 : 128;
-    const u32 raw_max_t = (out_dim >= 32) ? as<u32>(out_dim / 16) : 1u;
-    const u32 max_t = keel::min(raw_max_t, u32{8});
+    const usize min_out = 64;
+    const usize min_slice = (!ta) ? 32 : 16;
+    const u32 raw_max_t = (out_dim >= 2 * min_slice) ? as<u32>(out_dim / min_slice) : 1u;
+    const u32 max_t = keel::min(raw_max_t, u32{16});
     const u32 nt = (alpha != T(0) && m > 0 && n > 0 && incy > 0 && out_dim >= min_out && bytes >= 768 * 1024)
-                       ? linalg_detail::effective_threads(bytes, 393216, max_t)
+                       ? linalg_detail::effective_threads(bytes, 196608, max_t)
                        : 1u;
     if (nt <= 1u) {
         hwy_gemv(ta, ca, m, n, alpha, A, lda, x, incx, beta, y, incy);
@@ -2885,9 +3092,9 @@ void symv_hemv_mt(MatrixUplo uplo, bool ih, bool cs, usize n, T alpha, const T* 
                   T beta, T* y, isize incy) noexcept {
     const usize bytes = linalg_detail::saturating_mul(n, linalg_detail::saturating_mul(n, sizeof(T)));
     const u32 raw_max_t = (n >= 64) ? as<u32>(n / 32) : 1u;
-    const u32 max_t = keel::min(raw_max_t, u32{8});
-    const u32 nt = (alpha != T(0) && n >= 512 && incy > 0 && bytes >= 1536 * 1024)
-                       ? linalg_detail::effective_threads(bytes / 2, 393216, max_t)
+    const u32 max_t = keel::min(raw_max_t, u32{16});
+    const u32 nt = (alpha != T(0) && n >= 512 && incy > 0 && bytes >= 1024 * 1024)
+                       ? linalg_detail::effective_threads(bytes / 2, 196608, max_t)
                        : 1u;
     if (nt <= 1u) {
         hwy_symv_hemv(uplo, ih, cs, n, alpha, A, lda, x, incx, beta, y, incy);
@@ -2899,6 +3106,56 @@ void symv_hemv_mt(MatrixUplo uplo, bool ih, bool cs, usize n, T alpha, const T* 
     const bool is_upper = (uplo == MatrixUplo::Upper);
     const bool conj_lo = ih && cs;
     const bool conj_tr = ih && !cs;
+
+    if (n <= 4096 && incy == 1) {
+        const bool no_alias =
+            (reinterpret_cast<usize>(y + n) <= reinterpret_cast<usize>(A)) ||
+            (reinterpret_cast<usize>(A + (n - 1) * lda + n) <= reinterpret_cast<usize>(y));
+        if (no_alias) {
+            const usize y_stride = (n + usize{15}) & ~usize{15};
+            T* y_priv = scratch.alloc_slice<T>(as<usize>(nt) * y_stride, 64).data();
+            usize j0_arr[linalg_detail::kMaxTeamThreads]{};
+            usize j1_arr[linalg_detail::kMaxTeamThreads]{};
+            u32 used_nt = 1u;
+
+            linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+                if (tid == 0u) used_nt = actual_nt;
+                usize j0 = 0;
+                usize j1 = 0;
+                split_tri_cols(is_upper, n, tid, actual_nt, j0, j1);
+                j0_arr[tid] = j0;
+                j1_arr[tid] = j1;
+                if (j0 >= j1) return;
+                const usize nb = j1 - j0;
+                T* yp_t = y_priv + as<usize>(tid) * y_stride;
+
+                hwy_symv_hemv(uplo, ih, cs, nb, alpha, A + j0 + j0 * lda, lda, xp + j0, 1, T(0), yp_t + j0, 1);
+
+                if (is_upper && j0 > 0) {
+                    hwy_gemv(false, conj_lo, j0, nb, alpha, A + j0 * lda, lda, xp + j0, 1, T(0), yp_t, 1);
+                    hwy_gemv(true, conj_tr, j0, nb, alpha, A + j0 * lda, lda, xp, 1, T(1), yp_t + j0, 1);
+                } else if (!is_upper && j1 < n) {
+                    const usize rem = n - j1;
+                    hwy_gemv(false, conj_lo, rem, nb, alpha, A + j1 + j0 * lda, lda, xp + j0, 1, T(0), yp_t + j1, 1);
+                    hwy_gemv(true, conj_tr, rem, nb, alpha, A + j1 + j0 * lda, lda, xp + j1, 1, T(1), yp_t + j0, 1);
+                }
+            });
+
+            blas2_detail::scale_vec(n, beta, y, 1);
+            for (u32 t = 0u; t < used_nt; ++t) {
+                const usize j0 = j0_arr[t];
+                const usize j1 = j1_arr[t];
+                if (j0 >= j1) continue;
+                const T* yp_t = y_priv + as<usize>(t) * y_stride;
+                if (is_upper) {
+                    blas::axpy(j1, T(1), yp_t, y);
+                } else {
+                    blas::axpy(n - j0, T(1), yp_t + j0, y + j0);
+                }
+            }
+            return;
+        }
+    }
 
     linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
         usize i0 = 0;
@@ -2933,9 +3190,9 @@ void ger_mt(bool cx, bool cy, usize m, usize n, T alpha, const T* x, isize incx,
             usize lda) noexcept {
     const usize bytes = linalg_detail::saturating_mul(m, linalg_detail::saturating_mul(n, sizeof(T)));
     const u32 raw_max_t = (n >= 16) ? as<u32>(n / 8) : 1u;
-    const u32 max_t = keel::min(raw_max_t, u32{6});
-    const u32 nt = (alpha != T(0) && m >= 256 && n >= 256 && bytes >= 1536 * 1024)
-                       ? linalg_detail::effective_threads(bytes, 786432, max_t)
+    const u32 max_t = keel::min(raw_max_t, u32{16});
+    const u32 nt = (alpha != T(0) && m >= 128 && n >= 128 && bytes >= 512 * 1024)
+                       ? linalg_detail::effective_threads(bytes, 196608, max_t)
                        : 1u;
     if (nt <= 1u) {
         hwy_ger(cx, cy, m, n, alpha, x, incx, y, incy, A, lda);
@@ -2949,7 +3206,7 @@ void ger_mt(bool cx, bool cy, usize m, usize n, T alpha, const T* x, isize incx,
     linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
         usize j0 = 0;
         usize j1 = 0;
-        linalg_detail::split_range(n, tid, actual_nt, j0, j1);
+        linalg_detail::split_aligned_range(n, tid, actual_nt, 4, j0, j1);
         if (j0 < j1) {
             hwy_ger(false, false, m, j1 - j0, alpha, xp, 1, yp + j0, 1, A + j0 * lda, lda);
         }
@@ -2961,9 +3218,9 @@ void syr_her_mt(MatrixUplo uplo, bool ih, bool cx, usize n, T alpha, const T* x,
                 usize lda) noexcept {
     const usize bytes = linalg_detail::saturating_mul(n, linalg_detail::saturating_mul(n, sizeof(T))) / 2;
     const u32 raw_max_t = (n >= 32) ? as<u32>(n / 16) : 1u;
-    const u32 max_t = keel::min(raw_max_t, u32{6});
-    const u32 nt = (alpha != T(0) && n >= 512 && bytes >= 1024 * 1024)
-                       ? linalg_detail::effective_threads(bytes, 524288, max_t)
+    const u32 max_t = keel::min(raw_max_t, u32{16});
+    const u32 nt = (alpha != T(0) && n >= 256 && bytes >= 256 * 1024)
+                       ? linalg_detail::effective_threads(bytes, 196608, max_t)
                        : 1u;
     if (nt <= 1u) {
         hwy_syr_her(uplo, ih, cx, n, alpha, x, incx, A, lda);
@@ -2973,23 +3230,18 @@ void syr_her_mt(MatrixUplo uplo, bool ih, bool cx, usize n, T alpha, const T* x,
     ArenaTemp scratch = keel::get_scratch(nullptr);
     const T* xp = gather_host_vec(x, n, incx, cx, scratch);
     const bool is_upper = (uplo == MatrixUplo::Upper);
-    constexpr usize kBlk = 64;
-    const usize n_blks = (n + kBlk - 1) / kBlk;
-    keel::Atomic<usize> next_blk{0};
 
-    linalg_detail::parallel_team(nt, [&](u32, u32, linalg_detail::TeamBarrier&) noexcept {
-        for (;;) {
-            const usize b = next_blk.fetch_add(1, keel::MemoryOrder::Relaxed);
-            if (b >= n_blks) break;
-            const usize j0 = b * kBlk;
-            const usize nb = (j0 + kBlk <= n) ? kBlk : (n - j0);
-            const usize j1 = j0 + nb;
-            hwy_syr_her(uplo, ih, false, nb, alpha, xp + j0, 1, A + j0 + j0 * lda, lda);
-            if (is_upper && j0 > 0) {
-                hwy_ger(false, ih, j0, nb, alpha, xp, 1, xp + j0, 1, A + j0 * lda, lda);
-            } else if (!is_upper && j1 < n) {
-                hwy_ger(false, ih, n - j1, nb, alpha, xp + j1, 1, xp + j0, 1, A + j1 + j0 * lda, lda);
-            }
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize j0 = 0;
+        usize j1 = 0;
+        split_tri_cols(is_upper, n, tid, actual_nt, j0, j1);
+        if (j0 >= j1) return;
+        const usize nb = j1 - j0;
+        hwy_syr_her(uplo, ih, false, nb, alpha, xp + j0, 1, A + j0 + j0 * lda, lda);
+        if (is_upper && j0 > 0) {
+            hwy_ger(false, ih, j0, nb, alpha, xp, 1, xp + j0, 1, A + j0 * lda, lda);
+        } else if (!is_upper && j1 < n) {
+            hwy_ger(false, ih, n - j1, nb, alpha, xp + j1, 1, xp + j0, 1, A + j1 + j0 * lda, lda);
         }
     });
 }
@@ -2997,11 +3249,11 @@ void syr_her_mt(MatrixUplo uplo, bool ih, bool cx, usize n, T alpha, const T* x,
 template <typename T>
 void syr2_her2_mt(MatrixUplo uplo, bool ih, bool cxy, usize n, T alpha, const T* x, isize incx, const T* y, isize incy,
                  T* A, usize lda) noexcept {
-    const usize bytes = linalg_detail::saturating_mul(n, linalg_detail::saturating_mul(n, sizeof(T)));
+    const usize bytes = linalg_detail::saturating_mul(n, linalg_detail::saturating_mul(n, sizeof(T))) / 2;
     const u32 raw_max_t = (n >= 32) ? as<u32>(n / 16) : 1u;
-    const u32 max_t = keel::min(raw_max_t, u32{6});
-    const u32 nt = (alpha != T(0) && n >= 512 && bytes >= 2 * 1024 * 1024)
-                       ? linalg_detail::effective_threads(bytes, 1048576, max_t)
+    const u32 max_t = keel::min(raw_max_t, u32{16});
+    const u32 nt = (alpha != T(0) && n >= 256 && bytes >= 256 * 1024)
+                       ? linalg_detail::effective_threads(bytes, 196608, max_t)
                        : 1u;
     if (nt <= 1u) {
         hwy_syr2_her2(uplo, ih, cxy, n, alpha, x, incx, y, incy, A, lda);
@@ -3012,30 +3264,13 @@ void syr2_her2_mt(MatrixUplo uplo, bool ih, bool cxy, usize n, T alpha, const T*
     const T* xp = gather_host_vec(x, n, incx, cxy, scratch);
     const T* yp = gather_host_vec(y, n, incy, cxy, scratch);
     const bool is_upper = (uplo == MatrixUplo::Upper);
-    const T alpha_c = (ComplexScalar<T> && ih) ? blas2_detail::conj_if(alpha, true) : alpha;
-    constexpr usize kBlk = 64;
-    const usize n_blks = (n + kBlk - 1) / kBlk;
-    keel::Atomic<usize> next_blk{0};
 
-    linalg_detail::parallel_team(nt, [&](u32, u32, linalg_detail::TeamBarrier&) noexcept {
-        for (;;) {
-            const usize b = next_blk.fetch_add(1, keel::MemoryOrder::Relaxed);
-            if (b >= n_blks) break;
-            const usize j0 = b * kBlk;
-            const usize nb = (j0 + kBlk <= n) ? kBlk : (n - j0);
-            const usize j1 = j0 + nb;
-            hwy_syr2_her2(uplo, ih, false, nb, alpha, xp + j0, 1, yp + j0, 1, A + j0 + j0 * lda, lda);
-            const usize row_off = is_upper ? 0 : j1;
-            const usize row_len = is_upper ? j0 : (n - j1);
-            if (row_len > 0) {
-                for (usize jj = 0; jj < nb; ++jj) {
-                    const T y_c = blas2_detail::conj_if(yp[j0 + jj], ih);
-                    const T x_c = blas2_detail::conj_if(xp[j0 + jj], ih);
-                    T* col = A + row_off + (j0 + jj) * lda;
-                    axpy(row_len, alpha * y_c, xp + row_off, 1, col, 1);
-                    axpy(row_len, alpha_c * x_c, yp + row_off, 1, col, 1);
-                }
-            }
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize j0 = 0;
+        usize j1 = 0;
+        split_tri_cols(is_upper, n, tid, actual_nt, j0, j1);
+        if (j0 < j1) {
+            hwy_syr2_her2_cols(uplo, ih, n, j0, j1, alpha, xp, yp, A, lda);
         }
     });
 }
@@ -3053,6 +3288,80 @@ void dispatch_trmv(
     } else {
         HWY_DYNAMIC_DISPATCH(TrmvComplexDouble)(uplo, ta, ca, diag, n, a, lda, x, incx);
     }
+}
+
+template <LinalgScalar T>
+void trmv_mt(
+    MatrixUplo uplo, bool ta, bool ca, MatrixDiag diag, usize n, const T* A, usize lda, T* x, isize incx
+) noexcept {
+    const usize bytes = linalg_detail::saturating_mul(n, linalg_detail::saturating_mul(n, sizeof(T))) / 2;
+    const u32 raw_max_t = (n >= 64) ? as<u32>(n / 32) : 1u;
+    const u32 max_t = keel::min(raw_max_t, u32{16});
+    const u32 nt = (n >= 512 && incx > 0 && bytes >= 512 * 1024)
+                       ? linalg_detail::effective_threads(bytes, 196608, max_t)
+                       : 1u;
+    if (nt <= 1u) {
+        dispatch_trmv(uplo, ta, ca, diag, n, A, lda, x, incx);
+        return;
+    }
+
+    ArenaTemp scratch = keel::get_scratch(nullptr);
+    T* xp = scratch.alloc_slice<T>(n, 64).data();
+    if (incx == 1) {
+        keel::mem_copy(xp, x, n * sizeof(T));
+    } else {
+        for (usize i = 0; i < n; ++i) {
+            xp[i] = x[as<isize>(i) * incx];
+        }
+    }
+
+    const bool is_upper = (uplo == MatrixUplo::Upper);
+    constexpr usize kBlk = 64;
+    const usize n_blks = (n + kBlk - 1) / kBlk;
+    keel::Atomic<usize> next_blk{0};
+
+    linalg_detail::parallel_team(nt, [&](u32, u32, linalg_detail::TeamBarrier&) noexcept {
+        for (;;) {
+            const usize b = next_blk.fetch_add(1, keel::MemoryOrder::Relaxed);
+            if (b >= n_blks) break;
+            const usize i0 = b * kBlk;
+            const usize nb = (i0 + kBlk <= n) ? kBlk : (n - i0);
+            const usize i1 = i0 + nb;
+            T* x_strip = x + as<isize>(i0) * incx;
+
+            if (incx == 1) {
+                keel::mem_copy(x_strip, xp + i0, nb * sizeof(T));
+            } else {
+                for (usize k = 0; k < nb; ++k) {
+                    x_strip[as<isize>(k) * incx] = xp[i0 + k];
+                }
+            }
+
+            dispatch_trmv(uplo, ta, ca, diag, nb, A + i0 + i0 * lda, lda, x_strip, incx);
+
+            if (!ta) {
+                if (is_upper) {
+                    if (i1 < n) {
+                        hwy_gemv(false, ca, nb, n - i1, T(1), A + i0 + i1 * lda, lda, xp + i1, 1, T(1), x_strip, incx);
+                    }
+                } else {
+                    if (i0 > 0) {
+                        hwy_gemv(false, ca, nb, i0, T(1), A + i0, lda, xp, 1, T(1), x_strip, incx);
+                    }
+                }
+            } else {
+                if (is_upper) {
+                    if (i0 > 0) {
+                        hwy_gemv(true, ca, i0, nb, T(1), A + i0 * lda, lda, xp, 1, T(1), x_strip, incx);
+                    }
+                } else {
+                    if (i1 < n) {
+                        hwy_gemv(true, ca, n - i1, nb, T(1), A + i1 + i0 * lda, lda, xp + i1, 1, T(1), x_strip, incx);
+                    }
+                }
+            }
+        }
+    });
 }
 
 template <LinalgScalar T>
@@ -3383,7 +3692,7 @@ void trmv(
     bool ta = false;
     bool ca = false;
     blas2_detail::decode_trans(MatrixLayout::ColMajor, trans, ComplexScalar<T>, ta, ca);
-    dispatch_trmv(uplo, ta, ca, diag, n, a, lda, x, incx);
+    trmv_mt(uplo, ta, ca, diag, n, a, lda, x, incx);
 }
 
 template <LinalgScalar T>
@@ -3403,7 +3712,7 @@ void trmv(
     bool ta = false;
     bool ca = false;
     blas2_detail::decode_trans(layout, trans, ComplexScalar<T>, ta, ca);
-    dispatch_trmv(eu, ta, ca, diag, n, a, lda, x, incx);
+    trmv_mt(eu, ta, ca, diag, n, a, lda, x, incx);
 }
 
 template <LinalgScalar T>

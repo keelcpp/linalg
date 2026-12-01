@@ -7,6 +7,7 @@
 #define HWY_TARGET_INCLUDE "blas1_highway.cpp"
 #include <hwy/foreach_target.h>
 #include <hwy/highway.h>
+#include <hwy/cache_control.h>
 
 HWY_BEFORE_NAMESPACE();
 namespace keel::linalg {
@@ -404,6 +405,16 @@ void AxpbyComplexVec(usize n, C alpha, const C* x, C beta, C* y) {
         const auto v_ar = hn::Set(d, alpha.real());
         const auto v_ai = hn::OddEven(hn::Set(d, alpha.imag()), hn::Set(d, -alpha.imag()));
         if (b0) {
+            for (; i + 4 * lanes <= count; i += 4 * lanes) {
+                const auto vx0 = hn::LoadU(d, xp + i + 0 * lanes);
+                const auto vx1 = hn::LoadU(d, xp + i + 1 * lanes);
+                const auto vx2 = hn::LoadU(d, xp + i + 2 * lanes);
+                const auto vx3 = hn::LoadU(d, xp + i + 3 * lanes);
+                hn::StoreU(hn::MulAdd(hn::Reverse2(d, vx0), v_ai, hn::Mul(vx0, v_ar)), d, yp + i + 0 * lanes);
+                hn::StoreU(hn::MulAdd(hn::Reverse2(d, vx1), v_ai, hn::Mul(vx1, v_ar)), d, yp + i + 1 * lanes);
+                hn::StoreU(hn::MulAdd(hn::Reverse2(d, vx2), v_ai, hn::Mul(vx2, v_ar)), d, yp + i + 2 * lanes);
+                hn::StoreU(hn::MulAdd(hn::Reverse2(d, vx3), v_ai, hn::Mul(vx3, v_ar)), d, yp + i + 3 * lanes);
+            }
             for (; i + lanes <= count; i += lanes) {
                 const auto vx = hn::LoadU(d, xp + i);
                 const auto res = hn::MulAdd(hn::Reverse2(d, vx), v_ai, hn::Mul(vx, v_ar));
@@ -412,6 +423,28 @@ void AxpbyComplexVec(usize n, C alpha, const C* x, C beta, C* y) {
         } else {
             const auto v_br = hn::Set(d, beta.real());
             const auto v_bi = hn::OddEven(hn::Set(d, beta.imag()), hn::Set(d, -beta.imag()));
+            for (; i + 4 * lanes <= count; i += 4 * lanes) {
+                const auto vx0 = hn::LoadU(d, xp + i + 0 * lanes);
+                const auto vy0 = hn::LoadU(d, yp + i + 0 * lanes);
+                const auto vx1 = hn::LoadU(d, xp + i + 1 * lanes);
+                const auto vy1 = hn::LoadU(d, yp + i + 1 * lanes);
+                const auto vx2 = hn::LoadU(d, xp + i + 2 * lanes);
+                const auto vy2 = hn::LoadU(d, yp + i + 2 * lanes);
+                const auto vx3 = hn::LoadU(d, xp + i + 3 * lanes);
+                const auto vy3 = hn::LoadU(d, yp + i + 3 * lanes);
+                auto r0 = hn::MulAdd(hn::Reverse2(d, vy0), v_bi, hn::Mul(vy0, v_br));
+                auto r1 = hn::MulAdd(hn::Reverse2(d, vy1), v_bi, hn::Mul(vy1, v_br));
+                auto r2 = hn::MulAdd(hn::Reverse2(d, vy2), v_bi, hn::Mul(vy2, v_br));
+                auto r3 = hn::MulAdd(hn::Reverse2(d, vy3), v_bi, hn::Mul(vy3, v_br));
+                r0 = hn::MulAdd(hn::Reverse2(d, vx0), v_ai, hn::MulAdd(vx0, v_ar, r0));
+                r1 = hn::MulAdd(hn::Reverse2(d, vx1), v_ai, hn::MulAdd(vx1, v_ar, r1));
+                r2 = hn::MulAdd(hn::Reverse2(d, vx2), v_ai, hn::MulAdd(vx2, v_ar, r2));
+                r3 = hn::MulAdd(hn::Reverse2(d, vx3), v_ai, hn::MulAdd(vx3, v_ar, r3));
+                hn::StoreU(r0, d, yp + i + 0 * lanes);
+                hn::StoreU(r1, d, yp + i + 1 * lanes);
+                hn::StoreU(r2, d, yp + i + 2 * lanes);
+                hn::StoreU(r3, d, yp + i + 3 * lanes);
+            }
             for (; i + lanes <= count; i += lanes) {
                 const auto vx = hn::LoadU(d, xp + i);
                 const auto vy = hn::LoadU(d, yp + i);
@@ -833,6 +866,8 @@ void RotRealVec(usize count, R* x, R* y, R c, R s) {
             R* HWY_RESTRICT yp = y;
             i = blocks * 4 * lanes;
             for (; blocks > 0; --blocks, xp += 4 * lanes, yp += 4 * lanes) {
+                hwy::Prefetch(xp + 16 * lanes);
+                hwy::Prefetch(yp + 16 * lanes);
                 const auto x0 = hn::LoadU(d, xp + 0 * lanes);
                 const auto y0 = hn::LoadU(d, yp + 0 * lanes);
                 const auto x1 = hn::LoadU(d, xp + 1 * lanes);
@@ -2310,10 +2345,27 @@ HWY_EXPORT(Zlarfx2LeftC64Kernel);
 HWY_EXPORT(Zlaqr5SlabC32Kernel);
 HWY_EXPORT(Zlaqr5SlabC64Kernel);
 
-namespace blas {
+namespace {
+
+template <typename T>
+[[nodiscard]] constexpr usize blas1_elem_align() noexcept {
+    return (64 / sizeof(T) >= 8) ? (64 / sizeof(T)) : 8;
+}
+
+template <typename T>
+[[nodiscard]] inline bool blas1_disjoint(const T* x, const T* y, usize n) noexcept {
+    const usize xb = reinterpret_cast<usize>(x);
+    const usize xe = reinterpret_cast<usize>(x + n);
+    const usize yb = reinterpret_cast<usize>(y);
+    const usize ye = reinterpret_cast<usize>(y + n);
+    return (xe <= yb) || (ye <= xb);
+}
+
+constexpr usize kBlas1MinBytes1Vec = 524288;
+constexpr usize kBlas1MinBytes2Vec = 786432;
 
 template <LinalgScalar T>
-void swap(usize n, T* x, T* y) noexcept {
+inline void swap_1t(usize n, T* x, T* y) noexcept {
     if constexpr (IsSame<T, f32>) {
         HWY_DYNAMIC_DISPATCH(SwapF32Kernel)(n, x, y);
     } else if constexpr (IsSame<T, f64>) {
@@ -2326,12 +2378,7 @@ void swap(usize n, T* x, T* y) noexcept {
 }
 
 template <LinalgScalar T>
-void copy(usize n, const T* x, T* y) noexcept {
-    blas1_scalar::copy_unit(n, x, y);
-}
-
-template <LinalgScalar T>
-void scal(usize n, T alpha, T* x) noexcept {
+inline void scal_1t(usize n, T alpha, T* x) noexcept {
     if constexpr (IsSame<T, f32>) {
         HWY_DYNAMIC_DISPATCH(ScalF32Kernel)(n, alpha, x);
     } else if constexpr (IsSame<T, f64>) {
@@ -2344,7 +2391,7 @@ void scal(usize n, T alpha, T* x) noexcept {
 }
 
 template <ComplexScalar C>
-void scal(usize n, RealOf<C> alpha, C* x) noexcept {
+inline void scal_real_1t(usize n, RealOf<C> alpha, C* x) noexcept {
     if constexpr (IsSame<C, c32>) {
         HWY_DYNAMIC_DISPATCH(ScalC32RealKernel)(n, alpha, x);
     } else {
@@ -2353,7 +2400,7 @@ void scal(usize n, RealOf<C> alpha, C* x) noexcept {
 }
 
 template <LinalgScalar T>
-void axpy(usize n, ScalarOf<T> alpha, const T* x, T* y) noexcept {
+inline void axpy_1t(usize n, ScalarOf<T> alpha, const T* x, T* y) noexcept {
     if constexpr (IsSame<T, f32>) {
         HWY_DYNAMIC_DISPATCH(AxpyF32Kernel)(n, alpha, x, y);
     } else if constexpr (IsSame<T, f64>) {
@@ -2366,7 +2413,7 @@ void axpy(usize n, ScalarOf<T> alpha, const T* x, T* y) noexcept {
 }
 
 template <ComplexScalar C>
-void axpyc(usize n, ScalarOf<C> alpha, const C* x, C* y) noexcept {
+inline void axpyc_1t(usize n, ScalarOf<C> alpha, const C* x, C* y) noexcept {
     if constexpr (IsSame<C, c32>) {
         HWY_DYNAMIC_DISPATCH(AxpycC32Kernel)(n, alpha, x, y);
     } else {
@@ -2375,7 +2422,7 @@ void axpyc(usize n, ScalarOf<C> alpha, const C* x, C* y) noexcept {
 }
 
 template <LinalgScalar T>
-void axpby(usize n, ScalarOf<T> alpha, const T* x, ScalarOf<T> beta, T* y) noexcept {
+inline void axpby_1t(usize n, ScalarOf<T> alpha, const T* x, ScalarOf<T> beta, T* y) noexcept {
     if constexpr (IsSame<T, f32>) {
         HWY_DYNAMIC_DISPATCH(AxpbyF32Kernel)(n, alpha, x, beta, y);
     } else if constexpr (IsSame<T, f64>) {
@@ -2388,7 +2435,7 @@ void axpby(usize n, ScalarOf<T> alpha, const T* x, ScalarOf<T> beta, T* y) noexc
 }
 
 template <RealScalar R>
-R dot(usize n, const R* x, const R* y) noexcept {
+inline R dot_1t(usize n, const R* x, const R* y) noexcept {
     if constexpr (IsSame<R, f32>) {
         return HWY_DYNAMIC_DISPATCH(DotF32Kernel)(n, x, y);
     } else {
@@ -2396,10 +2443,8 @@ R dot(usize n, const R* x, const R* y) noexcept {
     }
 }
 
-f64 dsdot(usize n, const f32* x, const f32* y) noexcept { return HWY_DYNAMIC_DISPATCH(DsdotKernel)(n, x, y); }
-
 template <ComplexScalar C>
-C dotc(usize n, const C* x, const C* y) noexcept {
+inline C dotc_1t(usize n, const C* x, const C* y) noexcept {
     if constexpr (IsSame<C, c32>) {
         return HWY_DYNAMIC_DISPATCH(DotcC32Kernel)(n, x, y);
     } else {
@@ -2408,7 +2453,7 @@ C dotc(usize n, const C* x, const C* y) noexcept {
 }
 
 template <ComplexScalar C>
-C dotu(usize n, const C* x, const C* y) noexcept {
+inline C dotu_1t(usize n, const C* x, const C* y) noexcept {
     if constexpr (IsSame<C, c32>) {
         return HWY_DYNAMIC_DISPATCH(DotuC32Kernel)(n, x, y);
     } else {
@@ -2417,7 +2462,7 @@ C dotu(usize n, const C* x, const C* y) noexcept {
 }
 
 template <LinalgScalar T>
-RealOf<T> nrm2(usize n, const T* x) noexcept {
+inline RealOf<T> nrm2_1t(usize n, const T* x) noexcept {
     if constexpr (IsSame<T, f32>) {
         return HWY_DYNAMIC_DISPATCH(Nrm2F32Kernel)(n, x);
     } else if constexpr (IsSame<T, f64>) {
@@ -2430,7 +2475,7 @@ RealOf<T> nrm2(usize n, const T* x) noexcept {
 }
 
 template <LinalgScalar T>
-RealOf<T> asum(usize n, const T* x) noexcept {
+inline RealOf<T> asum_1t(usize n, const T* x) noexcept {
     if constexpr (IsSame<T, f32>) {
         return HWY_DYNAMIC_DISPATCH(AsumF32Kernel)(n, x);
     } else if constexpr (IsSame<T, f64>) {
@@ -2443,7 +2488,7 @@ RealOf<T> asum(usize n, const T* x) noexcept {
 }
 
 template <LinalgScalar T>
-RealOf<T> sum(usize n, const T* x) noexcept {
+inline RealOf<T> sum_1t(usize n, const T* x) noexcept {
     if constexpr (IsSame<T, f32>) {
         return HWY_DYNAMIC_DISPATCH(SumF32Kernel)(n, x);
     } else if constexpr (IsSame<T, f64>) {
@@ -2456,7 +2501,7 @@ RealOf<T> sum(usize n, const T* x) noexcept {
 }
 
 template <LinalgScalar T>
-usize iamax(usize n, const T* x) noexcept {
+inline usize iamax_1t(usize n, const T* x) noexcept {
     if constexpr (IsSame<T, f32>) {
         return HWY_DYNAMIC_DISPATCH(IamaxF32Kernel)(n, x);
     } else if constexpr (IsSame<T, f64>) {
@@ -2469,7 +2514,7 @@ usize iamax(usize n, const T* x) noexcept {
 }
 
 template <LinalgScalar T>
-usize iamin(usize n, const T* x) noexcept {
+inline usize iamin_1t(usize n, const T* x) noexcept {
     if constexpr (IsSame<T, f32>) {
         return HWY_DYNAMIC_DISPATCH(IaminF32Kernel)(n, x);
     } else if constexpr (IsSame<T, f64>) {
@@ -2482,7 +2527,7 @@ usize iamin(usize n, const T* x) noexcept {
 }
 
 template <LinalgScalar T>
-void rot(usize n, T* x, T* y, RealOf<T> c, T s) noexcept {
+inline void rot_1t(usize n, T* x, T* y, RealOf<T> c, T s) noexcept {
     if constexpr (IsSame<T, f32>) {
         HWY_DYNAMIC_DISPATCH(RotF32Kernel)(n, x, y, c, s);
     } else if constexpr (IsSame<T, f64>) {
@@ -2495,7 +2540,7 @@ void rot(usize n, T* x, T* y, RealOf<T> c, T s) noexcept {
 }
 
 template <ComplexScalar C>
-void rot(usize n, C* x, C* y, RealOf<C> c, RealOf<C> s) noexcept {
+inline void rot_real_1t(usize n, C* x, C* y, RealOf<C> c, RealOf<C> s) noexcept {
     if constexpr (IsSame<C, c32>) {
         HWY_DYNAMIC_DISPATCH(RotCsKernel)(n, x, y, c, s);
     } else {
@@ -2504,12 +2549,402 @@ void rot(usize n, C* x, C* y, RealOf<C> c, RealOf<C> s) noexcept {
 }
 
 template <RealScalar R>
-void rotm(usize n, R* x, R* y, const R* param) noexcept {
+inline void rotm_1t(usize n, R* x, R* y, const R* param) noexcept {
     if constexpr (IsSame<R, f32>) {
         HWY_DYNAMIC_DISPATCH(RotmF32Kernel)(n, x, y, param);
     } else {
         HWY_DYNAMIC_DISPATCH(RotmF64Kernel)(n, x, y, param);
     }
+}
+
+} // namespace
+
+namespace blas {
+
+template <LinalgScalar T>
+void swap(usize n, T* x, T* y) noexcept {
+    if (n == 0 || x == y) return;
+    const usize bytes = linalg_detail::saturating_mul(n, 2 * sizeof(T));
+    const u32 nt = blas1_disjoint(x, y, n) ? linalg_detail::effective_threads(bytes, kBlas1MinBytes2Vec) : 1u;
+    if (nt <= 1u) {
+        swap_1t(n, x, y);
+        return;
+    }
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<T>(), beg, end);
+        if (beg < end) swap_1t(end - beg, x + beg, y + beg);
+    });
+}
+
+template <LinalgScalar T>
+void copy(usize n, const T* x, T* y) noexcept {
+    if (n == 0 || x == y) return;
+    const usize bytes = linalg_detail::saturating_mul(n, 2 * sizeof(T));
+    const u32 nt = blas1_disjoint(x, y, n) ? linalg_detail::effective_threads(bytes, kBlas1MinBytes2Vec) : 1u;
+    if (nt <= 1u) {
+        blas1_scalar::copy_unit(n, x, y);
+        return;
+    }
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<T>(), beg, end);
+        if (beg < end) blas1_scalar::copy_unit(end - beg, x + beg, y + beg);
+    });
+}
+
+template <LinalgScalar T>
+void scal(usize n, T alpha, T* x) noexcept {
+    if (n == 0 || alpha == T(1)) return;
+    const usize bytes = linalg_detail::saturating_mul(n, sizeof(T));
+    const u32 nt = linalg_detail::effective_threads(bytes, kBlas1MinBytes1Vec);
+    if (nt <= 1u) {
+        scal_1t(n, alpha, x);
+        return;
+    }
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<T>(), beg, end);
+        if (beg < end) scal_1t(end - beg, alpha, x + beg);
+    });
+}
+
+template <ComplexScalar C>
+void scal(usize n, RealOf<C> alpha, C* x) noexcept {
+    if (n == 0 || alpha == RealOf<C>(1)) return;
+    const usize bytes = linalg_detail::saturating_mul(n, sizeof(C));
+    const u32 nt = linalg_detail::effective_threads(bytes, kBlas1MinBytes1Vec);
+    if (nt <= 1u) {
+        scal_real_1t(n, alpha, x);
+        return;
+    }
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<C>(), beg, end);
+        if (beg < end) scal_real_1t(end - beg, alpha, x + beg);
+    });
+}
+
+template <LinalgScalar T>
+void axpy(usize n, ScalarOf<T> alpha, const T* x, T* y) noexcept {
+    if (n == 0 || alpha == T(0)) return;
+    const usize bytes = linalg_detail::saturating_mul(n, 2 * sizeof(T));
+    const u32 nt =
+        (x == y || blas1_disjoint(x, y, n)) ? linalg_detail::effective_threads(bytes, kBlas1MinBytes2Vec) : 1u;
+    if (nt <= 1u) {
+        axpy_1t(n, alpha, x, y);
+        return;
+    }
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<T>(), beg, end);
+        if (beg < end) axpy_1t(end - beg, alpha, x + beg, y + beg);
+    });
+}
+
+template <ComplexScalar C>
+void axpyc(usize n, ScalarOf<C> alpha, const C* x, C* y) noexcept {
+    if (n == 0 || alpha == C(RealOf<C>(0), RealOf<C>(0))) return;
+    const usize bytes = linalg_detail::saturating_mul(n, 2 * sizeof(C));
+    const u32 nt =
+        (x == y || blas1_disjoint(x, y, n)) ? linalg_detail::effective_threads(bytes, kBlas1MinBytes2Vec) : 1u;
+    if (nt <= 1u) {
+        axpyc_1t(n, alpha, x, y);
+        return;
+    }
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<C>(), beg, end);
+        if (beg < end) axpyc_1t(end - beg, alpha, x + beg, y + beg);
+    });
+}
+
+template <LinalgScalar T>
+void axpby(usize n, ScalarOf<T> alpha, const T* x, ScalarOf<T> beta, T* y) noexcept {
+    if (n == 0 || (alpha == T(0) && beta == T(1))) return;
+    const usize bytes = linalg_detail::saturating_mul(n, 2 * sizeof(T));
+    const u32 nt =
+        (x == y || blas1_disjoint(x, y, n)) ? linalg_detail::effective_threads(bytes, kBlas1MinBytes2Vec) : 1u;
+    if (nt <= 1u) {
+        axpby_1t(n, alpha, x, beta, y);
+        return;
+    }
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<T>(), beg, end);
+        if (beg < end) axpby_1t(end - beg, alpha, x + beg, beta, y + beg);
+    });
+}
+
+template <RealScalar R>
+R dot(usize n, const R* x, const R* y) noexcept {
+    if (n == 0) return R(0);
+    const usize bytes = linalg_detail::saturating_mul(n, 2 * sizeof(R));
+    const u32 nt = linalg_detail::effective_threads(bytes, kBlas1MinBytes2Vec);
+    if (nt <= 1u) return dot_1t(n, x, y);
+    R partials[linalg_detail::kMaxTeamThreads]{};
+    u32 used_nt = 1u;
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        if (tid == 0u) used_nt = actual_nt;
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<R>(), beg, end);
+        if (beg < end) partials[tid] = dot_1t(end - beg, x + beg, y + beg);
+    });
+    R total = R(0);
+    for (u32 t = 0u; t < used_nt; ++t) total += partials[t];
+    return total;
+}
+
+f64 dsdot(usize n, const f32* x, const f32* y) noexcept {
+    if (n == 0) return 0.0;
+    const usize bytes = linalg_detail::saturating_mul(n, 2 * sizeof(f32));
+    const u32 nt = linalg_detail::effective_threads(bytes, kBlas1MinBytes2Vec);
+    if (nt <= 1u) return HWY_DYNAMIC_DISPATCH(DsdotKernel)(n, x, y);
+    f64 partials[linalg_detail::kMaxTeamThreads]{};
+    u32 used_nt = 1u;
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        if (tid == 0u) used_nt = actual_nt;
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<f32>(), beg, end);
+        if (beg < end) partials[tid] = HWY_DYNAMIC_DISPATCH(DsdotKernel)(end - beg, x + beg, y + beg);
+    });
+    f64 total = 0.0;
+    for (u32 t = 0u; t < used_nt; ++t) total += partials[t];
+    return total;
+}
+
+template <ComplexScalar C>
+C dotc(usize n, const C* x, const C* y) noexcept {
+    using R = RealOf<C>;
+    if (n == 0) return C(R(0), R(0));
+    const usize bytes = linalg_detail::saturating_mul(n, 2 * sizeof(C));
+    const u32 nt = linalg_detail::effective_threads(bytes, kBlas1MinBytes2Vec);
+    if (nt <= 1u) return dotc_1t(n, x, y);
+    C partials[linalg_detail::kMaxTeamThreads]{};
+    u32 used_nt = 1u;
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        if (tid == 0u) used_nt = actual_nt;
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<C>(), beg, end);
+        if (beg < end) partials[tid] = dotc_1t(end - beg, x + beg, y + beg);
+    });
+    C total(R(0), R(0));
+    for (u32 t = 0u; t < used_nt; ++t) total += partials[t];
+    return total;
+}
+
+template <ComplexScalar C>
+C dotu(usize n, const C* x, const C* y) noexcept {
+    using R = RealOf<C>;
+    if (n == 0) return C(R(0), R(0));
+    const usize bytes = linalg_detail::saturating_mul(n, 2 * sizeof(C));
+    const u32 nt = linalg_detail::effective_threads(bytes, kBlas1MinBytes2Vec);
+    if (nt <= 1u) return dotu_1t(n, x, y);
+    C partials[linalg_detail::kMaxTeamThreads]{};
+    u32 used_nt = 1u;
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        if (tid == 0u) used_nt = actual_nt;
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<C>(), beg, end);
+        if (beg < end) partials[tid] = dotu_1t(end - beg, x + beg, y + beg);
+    });
+    C total(R(0), R(0));
+    for (u32 t = 0u; t < used_nt; ++t) total += partials[t];
+    return total;
+}
+
+template <LinalgScalar T>
+RealOf<T> nrm2(usize n, const T* x) noexcept {
+    using R = RealOf<T>;
+    if (n == 0) return R(0);
+    const usize bytes = linalg_detail::saturating_mul(n, sizeof(T));
+    const u32 nt = linalg_detail::effective_threads(bytes, kBlas1MinBytes1Vec);
+    if (nt <= 1u) return nrm2_1t(n, x);
+    R partials[linalg_detail::kMaxTeamThreads]{};
+    u32 used_nt = 1u;
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        if (tid == 0u) used_nt = actual_nt;
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<T>(), beg, end);
+        if (beg < end) partials[tid] = nrm2_1t(end - beg, x + beg);
+    });
+    R total_scale = R(0);
+    R total_ssq = R(1);
+    bool has_inf = false;
+    for (u32 t = 0u; t < used_nt; ++t) {
+        const R v = partials[t];
+        if (keel::is_nan(v)) return Limits<R>::quiet_nan();
+        if (keel::is_inf(v)) {
+            has_inf = true;
+        } else if (v > R(0)) {
+            blas1_scalar::combine_ssq(total_scale, total_ssq, v, R(1));
+        }
+    }
+    if (has_inf) return Limits<R>::infinity();
+    if (total_scale == R(0)) return R(0);
+    return total_scale * keel::sqrt(total_ssq);
+}
+
+template <LinalgScalar T>
+RealOf<T> asum(usize n, const T* x) noexcept {
+    using R = RealOf<T>;
+    if (n == 0) return R(0);
+    const usize bytes = linalg_detail::saturating_mul(n, sizeof(T));
+    const u32 nt = linalg_detail::effective_threads(bytes, kBlas1MinBytes1Vec);
+    if (nt <= 1u) return asum_1t(n, x);
+    R partials[linalg_detail::kMaxTeamThreads]{};
+    u32 used_nt = 1u;
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        if (tid == 0u) used_nt = actual_nt;
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<T>(), beg, end);
+        if (beg < end) partials[tid] = asum_1t(end - beg, x + beg);
+    });
+    R total = R(0);
+    for (u32 t = 0u; t < used_nt; ++t) total += partials[t];
+    return total;
+}
+
+template <LinalgScalar T>
+RealOf<T> sum(usize n, const T* x) noexcept {
+    using R = RealOf<T>;
+    if (n == 0) return R(0);
+    const usize bytes = linalg_detail::saturating_mul(n, sizeof(T));
+    const u32 nt = linalg_detail::effective_threads(bytes, kBlas1MinBytes1Vec);
+    if (nt <= 1u) return sum_1t(n, x);
+    R partials[linalg_detail::kMaxTeamThreads]{};
+    u32 used_nt = 1u;
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        if (tid == 0u) used_nt = actual_nt;
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<T>(), beg, end);
+        if (beg < end) partials[tid] = sum_1t(end - beg, x + beg);
+    });
+    R total = R(0);
+    for (u32 t = 0u; t < used_nt; ++t) total += partials[t];
+    return total;
+}
+
+template <LinalgScalar T>
+usize iamax(usize n, const T* x) noexcept {
+    using R = RealOf<T>;
+    if (n <= 1) return 0;
+    const usize bytes = linalg_detail::saturating_mul(n, sizeof(T));
+    const u32 nt = linalg_detail::effective_threads(bytes, kBlas1MinBytes1Vec);
+    if (nt <= 1u) return iamax_1t(n, x);
+    usize best_idxs[linalg_detail::kMaxTeamThreads]{};
+    R best_vals[linalg_detail::kMaxTeamThreads]{};
+    bool valid_chunks[linalg_detail::kMaxTeamThreads]{};
+    u32 used_nt = 1u;
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        if (tid == 0u) used_nt = actual_nt;
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<T>(), beg, end);
+        if (beg < end) {
+            const usize gi = beg + iamax_1t(end - beg, x + beg);
+            best_idxs[tid] = gi;
+            best_vals[tid] = blas1_scalar::norm1(x[gi]);
+            valid_chunks[tid] = true;
+        }
+    });
+    R best_val = blas1_scalar::norm1(x[0]);
+    if (keel::is_nan(best_val)) return 0;
+    usize best_idx = 0;
+    for (u32 t = 0u; t < used_nt; ++t) {
+        if (!valid_chunks[t]) continue;
+        const R cv = best_vals[t];
+        if (keel::is_nan(cv)) return iamax_1t(n, x);
+        if (cv > best_val) {
+            best_val = cv;
+            best_idx = best_idxs[t];
+        }
+    }
+    return best_idx;
+}
+
+template <LinalgScalar T>
+usize iamin(usize n, const T* x) noexcept {
+    using R = RealOf<T>;
+    if (n <= 1) return 0;
+    const usize bytes = linalg_detail::saturating_mul(n, sizeof(T));
+    const u32 nt = linalg_detail::effective_threads(bytes, kBlas1MinBytes1Vec);
+    if (nt <= 1u) return iamin_1t(n, x);
+    usize best_idxs[linalg_detail::kMaxTeamThreads]{};
+    R best_vals[linalg_detail::kMaxTeamThreads]{};
+    bool valid_chunks[linalg_detail::kMaxTeamThreads]{};
+    u32 used_nt = 1u;
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        if (tid == 0u) used_nt = actual_nt;
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<T>(), beg, end);
+        if (beg < end) {
+            const usize gi = beg + iamin_1t(end - beg, x + beg);
+            best_idxs[tid] = gi;
+            best_vals[tid] = blas1_scalar::norm1(x[gi]);
+            valid_chunks[tid] = true;
+        }
+    });
+    R best_val = blas1_scalar::norm1(x[0]);
+    if (keel::is_nan(best_val)) return 0;
+    usize best_idx = 0;
+    for (u32 t = 0u; t < used_nt; ++t) {
+        if (!valid_chunks[t]) continue;
+        const R cv = best_vals[t];
+        if (keel::is_nan(cv)) return iamin_1t(n, x);
+        if (cv < best_val) {
+            best_val = cv;
+            best_idx = best_idxs[t];
+        }
+    }
+    return best_idx;
+}
+
+template <LinalgScalar T>
+void rot(usize n, T* x, T* y, RealOf<T> c, T s) noexcept {
+    if (n == 0 || (c == RealOf<T>(1) && s == T(0))) return;
+    const usize bytes = linalg_detail::saturating_mul(n, 2 * sizeof(T));
+    const u32 nt = blas1_disjoint(x, y, n) ? linalg_detail::effective_threads(bytes, kBlas1MinBytes2Vec, 8u) : 1u;
+    if (nt <= 1u) {
+        rot_1t(n, x, y, c, s);
+        return;
+    }
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<T>(), beg, end);
+        if (beg < end) rot_1t(end - beg, x + beg, y + beg, c, s);
+    });
+}
+
+template <ComplexScalar C>
+void rot(usize n, C* x, C* y, RealOf<C> c, RealOf<C> s) noexcept {
+    if (n == 0 || (c == RealOf<C>(1) && s == RealOf<C>(0))) return;
+    const usize bytes = linalg_detail::saturating_mul(n, 2 * sizeof(C));
+    const u32 nt = blas1_disjoint(x, y, n) ? linalg_detail::effective_threads(bytes, kBlas1MinBytes2Vec, 8u) : 1u;
+    if (nt <= 1u) {
+        rot_real_1t(n, x, y, c, s);
+        return;
+    }
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<C>(), beg, end);
+        if (beg < end) rot_real_1t(end - beg, x + beg, y + beg, c, s);
+    });
+}
+
+template <RealScalar R>
+void rotm(usize n, R* x, R* y, const R* param) noexcept {
+    if (n == 0 || param == nullptr || param[0] == R(-2)) return;
+    const usize bytes = linalg_detail::saturating_mul(n, 2 * sizeof(R));
+    const u32 nt = blas1_disjoint(x, y, n) ? linalg_detail::effective_threads(bytes, kBlas1MinBytes2Vec) : 1u;
+    if (nt <= 1u) {
+        rotm_1t(n, x, y, param);
+        return;
+    }
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        usize beg = 0, end = 0;
+        linalg_detail::split_aligned_range(n, tid, actual_nt, blas1_elem_align<R>(), beg, end);
+        if (beg < end) rotm_1t(end - beg, x + beg, y + beg, param);
+    });
 }
 
 template void swap<f32>(usize, f32*, f32*) noexcept;
