@@ -824,6 +824,34 @@ void RotRealVec(usize count, R* x, R* y, R c, R s) {
     const auto vc = hn::Set(d, c);
     const auto vs = hn::Set(d, s);
     usize i = 0;
+    if (count >= 8192) {
+        const bool disjoint = (reinterpret_cast<usize>(x + count) <= reinterpret_cast<usize>(y)) ||
+                              (reinterpret_cast<usize>(y + count) <= reinterpret_cast<usize>(x));
+        if (disjoint) {
+            usize blocks = count / (4 * lanes);
+            R* HWY_RESTRICT xp = x;
+            R* HWY_RESTRICT yp = y;
+            i = blocks * 4 * lanes;
+            for (; blocks > 0; --blocks, xp += 4 * lanes, yp += 4 * lanes) {
+                const auto x0 = hn::LoadU(d, xp + 0 * lanes);
+                const auto y0 = hn::LoadU(d, yp + 0 * lanes);
+                const auto x1 = hn::LoadU(d, xp + 1 * lanes);
+                const auto y1 = hn::LoadU(d, yp + 1 * lanes);
+                const auto x2 = hn::LoadU(d, xp + 2 * lanes);
+                const auto y2 = hn::LoadU(d, yp + 2 * lanes);
+                const auto x3 = hn::LoadU(d, xp + 3 * lanes);
+                const auto y3 = hn::LoadU(d, yp + 3 * lanes);
+                hn::StoreU(hn::MulAdd(y0, vs, hn::Mul(x0, vc)), d, xp + 0 * lanes);
+                hn::StoreU(hn::NegMulAdd(x0, vs, hn::Mul(y0, vc)), d, yp + 0 * lanes);
+                hn::StoreU(hn::MulAdd(y1, vs, hn::Mul(x1, vc)), d, xp + 1 * lanes);
+                hn::StoreU(hn::NegMulAdd(x1, vs, hn::Mul(y1, vc)), d, yp + 1 * lanes);
+                hn::StoreU(hn::MulAdd(y2, vs, hn::Mul(x2, vc)), d, xp + 2 * lanes);
+                hn::StoreU(hn::NegMulAdd(x2, vs, hn::Mul(y2, vc)), d, yp + 2 * lanes);
+                hn::StoreU(hn::MulAdd(y3, vs, hn::Mul(x3, vc)), d, xp + 3 * lanes);
+                hn::StoreU(hn::NegMulAdd(x3, vs, hn::Mul(y3, vc)), d, yp + 3 * lanes);
+            }
+        }
+    }
     for (; i + 2 * lanes <= count; i += 2 * lanes) {
         const auto x0 = hn::LoadU(d, x + i + 0 * lanes);
         const auto y0 = hn::LoadU(d, y + i + 0 * lanes);

@@ -19,9 +19,9 @@ struct GemmBlocking<keel::f32> {
     static constexpr keel::usize kMc = 240;
     static constexpr keel::usize kKc = 384;
     static constexpr keel::usize kNc = 2016;
-    static constexpr keel::usize kUnpackedMaxM = 64;
-    static constexpr keel::usize kUnpackedMaxN = 64;
-    static constexpr keel::usize kUnpackedMaxK = 64;
+    static constexpr keel::usize kUnpackedMaxM = 128;
+    static constexpr keel::usize kUnpackedMaxN = 128;
+    static constexpr keel::usize kUnpackedMaxK = 128;
 };
 
 template <>
@@ -64,13 +64,13 @@ template <typename R>
 }
 
 template <RealScalar R>
-void PackBReal(keel::usize kc, keel::usize nc, keel::usize nr, MatrixTranspose transb, const R* B, keel::usize ldb,
-               R* B_pack) noexcept {
+void PackBRealStrided(keel::usize kc, keel::usize nc, keel::usize nr, keel::usize kc_stride, MatrixTranspose transb,
+                      const R* B, keel::usize ldb, R* B_pack) noexcept {
     const bool notrans = (transb == MatrixTranspose::NoTrans);
     if (notrans) {
         for (keel::usize jr = 0; jr < nc; jr += nr) {
             const keel::usize cur_nr = keel::min(nr, nc - jr);
-            R* b_p = B_pack + jr * kc;
+            R* b_p = B_pack + jr * kc_stride;
             if (cur_nr == Blas3TileConfig::kRealNr && nr == Blas3TileConfig::kRealNr) {
                 constexpr keel::usize kNr = Blas3TileConfig::kRealNr;
                 const R* b_base = B + jr * ldb;
@@ -127,34 +127,43 @@ void PackBReal(keel::usize kc, keel::usize nc, keel::usize nr, MatrixTranspose t
             }
         }
     } else {
-        for (keel::usize jr = 0; jr < nc; jr += nr) {
-            const keel::usize cur_nr = keel::min(nr, nc - jr);
-            R* b_p = B_pack + jr * kc;
-            if (cur_nr == Blas3TileConfig::kRealNr && nr == Blas3TileConfig::kRealNr) {
-                constexpr keel::usize kNr = Blas3TileConfig::kRealNr;
-                for (keel::usize kk = 0; kk < kc; ++kk) {
-                    if (kk + 4 < kc) {
-                        hwy::Prefetch(B + jr + (kk + 4) * ldb);
+        // Tile kk by 32 (<= 64-entry L1 DTLB) so all jr strips stream forward along
+        // 32 L1D-hot columns of B without DTLB thrashing or cache-line waste.
+        constexpr keel::usize kKTile = 32;
+        for (keel::usize kk0 = 0; kk0 < kc; kk0 += kKTile) {
+            const keel::usize kk_lim = keel::min(kc, kk0 + kKTile);
+            for (keel::usize jr = 0; jr < nc; jr += nr) {
+                const keel::usize cur_nr = keel::min(nr, nc - jr);
+                R* b_p = B_pack + jr * kc_stride;
+                if (cur_nr == Blas3TileConfig::kRealNr && nr == Blas3TileConfig::kRealNr) {
+                    constexpr keel::usize kNr = Blas3TileConfig::kRealNr;
+                    for (keel::usize kk = kk0; kk < kk_lim; ++kk) {
+                        const R* b_row = B + jr + kk * ldb;
+                        R* dst = b_p + kk * kNr;
+                        for (keel::usize c = 0; c < kNr; ++c) {
+                            dst[c] = b_row[c];
+                        }
                     }
-                    const R* b_row = B + jr + kk * ldb;
-                    R* dst = b_p + kk * kNr;
-                    for (keel::usize c = 0; c < kNr; ++c) {
-                        dst[c] = b_row[c];
-                    }
-                }
-            } else {
-                for (keel::usize kk = 0; kk < kc; ++kk) {
-                    const R* b_row = B + jr + kk * ldb;
-                    for (keel::usize c = 0; c < cur_nr; ++c) {
-                        b_p[kk * nr + c] = b_row[c];
-                    }
-                    for (keel::usize c = cur_nr; c < nr; ++c) {
-                        b_p[kk * nr + c] = R(0);
+                } else {
+                    for (keel::usize kk = kk0; kk < kk_lim; ++kk) {
+                        const R* b_row = B + jr + kk * ldb;
+                        for (keel::usize c = 0; c < cur_nr; ++c) {
+                            b_p[kk * nr + c] = b_row[c];
+                        }
+                        for (keel::usize c = cur_nr; c < nr; ++c) {
+                            b_p[kk * nr + c] = R(0);
+                        }
                     }
                 }
             }
         }
     }
+}
+
+template <RealScalar R>
+inline void PackBReal(keel::usize kc, keel::usize nc, keel::usize nr, MatrixTranspose transb, const R* B,
+                      keel::usize ldb, R* B_pack) noexcept {
+    PackBRealStrided(kc, nc, nr, kc, transb, B, ldb, B_pack);
 }
 
 template <keel::usize kMrVec, RealScalar R>
@@ -254,38 +263,68 @@ HWY_INLINE void MicrokernelReal(keel::usize kc, keel::usize cur_mr, keel::usize 
     };
 
     keel::usize kk = 0;
-    for (; kk + 4 <= kc; kk += 4) {
-        if (kk + 16 < kc) {
-            hwy::Prefetch(a_p + (kk + 16) * mr);
-            hwy::Prefetch(b_p + (kk + 16) * kNr);
-        }
+    for (; kk + 8 <= kc; kk += 8) {
+        hwy::Prefetch(a_p + (kk + 16) * mr);
+        hwy::Prefetch(a_p + (kk + 20) * mr);
+        hwy::Prefetch(b_p + (kk + 16) * kNr);
         step_k(a_p + (kk + 0) * mr, b_p + (kk + 0) * kNr);
         step_k(a_p + (kk + 1) * mr, b_p + (kk + 1) * kNr);
         step_k(a_p + (kk + 2) * mr, b_p + (kk + 2) * kNr);
         step_k(a_p + (kk + 3) * mr, b_p + (kk + 3) * kNr);
+        step_k(a_p + (kk + 4) * mr, b_p + (kk + 4) * kNr);
+        step_k(a_p + (kk + 5) * mr, b_p + (kk + 5) * kNr);
+        step_k(a_p + (kk + 6) * mr, b_p + (kk + 6) * kNr);
+        step_k(a_p + (kk + 7) * mr, b_p + (kk + 7) * kNr);
     }
     for (; kk < kc; ++kk) {
         step_k(a_p + kk * mr, b_p + kk * kNr);
     }
 
     if (cur_mr == mr) {
-        const auto v_alpha = hn::Set(d, alpha);
         if (eff_beta == R(0)) {
-            for (keel::usize j = 0; j < cur_nr; ++j) {
-                R* col_c = c_ptr + j * ldc;
-                for (keel::usize v = 0; v < kMrVec; ++v) {
-                    hn::StoreU(hn::Mul(acc[j * kMrVec + v], v_alpha), d, col_c + v * N);
+            if (alpha == R(1)) {
+                for (keel::usize j = 0; j < cur_nr; ++j) {
+                    R* col_c = c_ptr + j * ldc;
+                    for (keel::usize v = 0; v < kMrVec; ++v) {
+                        hn::StoreU(acc[j * kMrVec + v], d, col_c + v * N);
+                    }
+                }
+            } else {
+                const auto v_alpha = hn::Set(d, alpha);
+                for (keel::usize j = 0; j < cur_nr; ++j) {
+                    R* col_c = c_ptr + j * ldc;
+                    for (keel::usize v = 0; v < kMrVec; ++v) {
+                        hn::StoreU(hn::Mul(acc[j * kMrVec + v], v_alpha), d, col_c + v * N);
+                    }
                 }
             }
         } else if (eff_beta == R(1)) {
-            for (keel::usize j = 0; j < cur_nr; ++j) {
-                R* col_c = c_ptr + j * ldc;
-                for (keel::usize v = 0; v < kMrVec; ++v) {
-                    const auto res = hn::MulAdd(acc[j * kMrVec + v], v_alpha, hn::LoadU(d, col_c + v * N));
-                    hn::StoreU(res, d, col_c + v * N);
+            if (alpha == R(1)) {
+                for (keel::usize j = 0; j < cur_nr; ++j) {
+                    R* col_c = c_ptr + j * ldc;
+                    for (keel::usize v = 0; v < kMrVec; ++v) {
+                        hn::StoreU(hn::Add(hn::LoadU(d, col_c + v * N), acc[j * kMrVec + v]), d, col_c + v * N);
+                    }
+                }
+            } else if (alpha == R(-1)) {
+                for (keel::usize j = 0; j < cur_nr; ++j) {
+                    R* col_c = c_ptr + j * ldc;
+                    for (keel::usize v = 0; v < kMrVec; ++v) {
+                        hn::StoreU(hn::Sub(hn::LoadU(d, col_c + v * N), acc[j * kMrVec + v]), d, col_c + v * N);
+                    }
+                }
+            } else {
+                const auto v_alpha = hn::Set(d, alpha);
+                for (keel::usize j = 0; j < cur_nr; ++j) {
+                    R* col_c = c_ptr + j * ldc;
+                    for (keel::usize v = 0; v < kMrVec; ++v) {
+                        const auto res = hn::MulAdd(acc[j * kMrVec + v], v_alpha, hn::LoadU(d, col_c + v * N));
+                        hn::StoreU(res, d, col_c + v * N);
+                    }
                 }
             }
         } else {
+            const auto v_alpha = hn::Set(d, alpha);
             const auto v_beta = hn::Set(d, eff_beta);
             for (keel::usize j = 0; j < cur_nr; ++j) {
                 R* col_c = c_ptr + j * ldc;
@@ -348,8 +387,8 @@ HWY_INLINE void MicrokernelReal(keel::usize kc, keel::usize cur_mr, keel::usize 
 }
 
 template <ComplexScalar C>
-void PackBComplex(keel::usize kc, keel::usize nc, keel::usize nr, MatrixTranspose transb, const C* B, keel::usize ldb,
-                  RealOf<C>* B_pack_r) noexcept {
+void PackBComplexStrided(keel::usize kc, keel::usize nc, keel::usize nr, keel::usize kc_stride,
+                         MatrixTranspose transb, const C* B, keel::usize ldb, RealOf<C>* B_pack_r) noexcept {
     using R = RealOf<C>;
     const bool notrans = (transb == MatrixTranspose::NoTrans);
     const bool conj_b = (transb == MatrixTranspose::ConjTrans);
@@ -358,7 +397,7 @@ void PackBComplex(keel::usize kc, keel::usize nc, keel::usize nr, MatrixTranspos
     if (notrans) {
         for (keel::usize jr = 0; jr < nc; jr += nr) {
             const keel::usize cur_nr = keel::min(nr, nc - jr);
-            R* b_p = B_pack_r + 2 * jr * kc;
+            R* b_p = B_pack_r + 2 * jr * kc_stride;
             if (cur_nr == Blas3TileConfig::kCplxNr && nr == Blas3TileConfig::kCplxNr) {
                 constexpr keel::usize kNr = Blas3TileConfig::kCplxNr;
                 constexpr keel::usize kStride = 2 * kNr;
@@ -430,41 +469,50 @@ void PackBComplex(keel::usize kc, keel::usize nc, keel::usize nr, MatrixTranspos
             }
         }
     } else {
-        for (keel::usize jr = 0; jr < nc; jr += nr) {
-            const keel::usize cur_nr = keel::min(nr, nc - jr);
-            R* b_p = B_pack_r + 2 * jr * kc;
-            if (cur_nr == Blas3TileConfig::kCplxNr && nr == Blas3TileConfig::kCplxNr) {
-                constexpr keel::usize kNr = Blas3TileConfig::kCplxNr;
-                constexpr keel::usize kStride = 2 * kNr;
-                for (keel::usize kk = 0; kk < kc; ++kk) {
-                    if (kk + 4 < kc) {
-                        hwy::Prefetch(B + jr + (kk + 4) * ldb);
+        // Tile kk by 32 (<= 64-entry L1 DTLB) so all jr strips reuse L1D cache lines
+        // and stream forward down B's columns without L1 DTLB misses.
+        constexpr keel::usize kKTile = 32;
+        for (keel::usize kk0 = 0; kk0 < kc; kk0 += kKTile) {
+            const keel::usize kk_lim = keel::min(kc, kk0 + kKTile);
+            for (keel::usize jr = 0; jr < nc; jr += nr) {
+                const keel::usize cur_nr = keel::min(nr, nc - jr);
+                R* b_p = B_pack_r + 2 * jr * kc_stride;
+                if (cur_nr == Blas3TileConfig::kCplxNr && nr == Blas3TileConfig::kCplxNr) {
+                    constexpr keel::usize kNr = Blas3TileConfig::kCplxNr;
+                    constexpr keel::usize kStride = 2 * kNr;
+                    for (keel::usize kk = kk0; kk < kk_lim; ++kk) {
+                        const C* b_row = B + jr + kk * ldb;
+                        R* dst = b_p + kk * kStride;
+                        for (keel::usize c = 0; c < kNr; ++c) {
+                            const C val = b_row[c];
+                            dst[2 * c + 0] = val.real();
+                            dst[2 * c + 1] = conj_b ? -val.imag() : val.imag();
+                        }
                     }
-                    const C* b_row = B + jr + kk * ldb;
-                    R* dst = b_p + kk * kStride;
-                    for (keel::usize c = 0; c < kNr; ++c) {
-                        const C val = b_row[c];
-                        dst[2 * c + 0] = val.real();
-                        dst[2 * c + 1] = conj_b ? -val.imag() : val.imag();
-                    }
-                }
-            } else {
-                for (keel::usize kk = 0; kk < kc; ++kk) {
-                    const C* b_row = B + jr + kk * ldb;
-                    R* dst = b_p + kk * stride;
-                    for (keel::usize c = 0; c < cur_nr; ++c) {
-                        const C val = b_row[c];
-                        dst[2 * c + 0] = val.real();
-                        dst[2 * c + 1] = conj_b ? -val.imag() : val.imag();
-                    }
-                    for (keel::usize c = cur_nr; c < nr; ++c) {
-                        dst[2 * c + 0] = R(0);
-                        dst[2 * c + 1] = R(0);
+                } else {
+                    for (keel::usize kk = kk0; kk < kk_lim; ++kk) {
+                        const C* b_row = B + jr + kk * ldb;
+                        R* dst = b_p + kk * stride;
+                        for (keel::usize c = 0; c < cur_nr; ++c) {
+                            const C val = b_row[c];
+                            dst[2 * c + 0] = val.real();
+                            dst[2 * c + 1] = conj_b ? -val.imag() : val.imag();
+                        }
+                        for (keel::usize c = cur_nr; c < nr; ++c) {
+                            dst[2 * c + 0] = R(0);
+                            dst[2 * c + 1] = R(0);
+                        }
                     }
                 }
             }
         }
     }
+}
+
+template <ComplexScalar C>
+inline void PackBComplex(keel::usize kc, keel::usize nc, keel::usize nr, MatrixTranspose transb, const C* B,
+                         keel::usize ldb, RealOf<C>* B_pack_r) noexcept {
+    PackBComplexStrided(kc, nc, nr, kc, transb, B, ldb, B_pack_r);
 }
 
 template <keel::usize kMrRealVec, ComplexScalar C>

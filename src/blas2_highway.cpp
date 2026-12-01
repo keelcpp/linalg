@@ -7,6 +7,7 @@
 #define HWY_TARGET_INCLUDE "blas2_highway.cpp"
 #include <hwy/foreach_target.h>
 
+#include <hwy/cache_control.h>
 #include <hwy/highway.h>
 
 HWY_BEFORE_NAMESPACE();
@@ -304,6 +305,8 @@ void GemvNoTransRealKernel(keel::usize m, keel::usize n, R alpha, const R* A, ke
     auto x_at = [&](keel::usize j) HWY_ATTR -> R { return alpha * x[x_off_len + keel::as<keel::isize>(j) * incx]; };
 
     constexpr keel::usize kStrip = (sizeof(R) == 4) ? 2048 : 1024;
+    const bool stride_4k_alias =
+        (sizeof(R) == 8) && (lda >= 1024) && (((lda * sizeof(R)) & keel::usize{4095}) == 0);
     const bool beta_zero = (beta == R(0));
     const bool beta_one = (beta == R(1));
 
@@ -324,78 +327,80 @@ void GemvNoTransRealKernel(keel::usize m, keel::usize n, R alpha, const R* A, ke
         }
 
         keel::usize j = 0;
-        for (; j + 8 <= n; j += 8) {
-            const R s0 = x_at(j + 0), s1 = x_at(j + 1), s2 = x_at(j + 2), s3 = x_at(j + 3);
-            const R s4 = x_at(j + 4), s5 = x_at(j + 5), s6 = x_at(j + 6), s7 = x_at(j + 7);
-            const auto vx0 = hn::Set(d, s0), vx1 = hn::Set(d, s1), vx2 = hn::Set(d, s2), vx3 = hn::Set(d, s3);
-            const auto vx4 = hn::Set(d, s4), vx5 = hn::Set(d, s5), vx6 = hn::Set(d, s6), vx7 = hn::Set(d, s7);
-            const R* HWY_RESTRICT a0 = A + i0 + (j + 0) * lda;
-            const R* HWY_RESTRICT a1 = A + i0 + (j + 1) * lda;
-            const R* HWY_RESTRICT a2 = A + i0 + (j + 2) * lda;
-            const R* HWY_RESTRICT a3 = A + i0 + (j + 3) * lda;
-            const R* HWY_RESTRICT a4 = A + i0 + (j + 4) * lda;
-            const R* HWY_RESTRICT a5 = A + i0 + (j + 5) * lda;
-            const R* HWY_RESTRICT a6 = A + i0 + (j + 6) * lda;
-            const R* HWY_RESTRICT a7 = A + i0 + (j + 7) * lda;
+        if (!stride_4k_alias) {
+            for (; j + 8 <= n; j += 8) {
+                const R s0 = x_at(j + 0), s1 = x_at(j + 1), s2 = x_at(j + 2), s3 = x_at(j + 3);
+                const R s4 = x_at(j + 4), s5 = x_at(j + 5), s6 = x_at(j + 6), s7 = x_at(j + 7);
+                const auto vx0 = hn::Set(d, s0), vx1 = hn::Set(d, s1), vx2 = hn::Set(d, s2), vx3 = hn::Set(d, s3);
+                const auto vx4 = hn::Set(d, s4), vx5 = hn::Set(d, s5), vx6 = hn::Set(d, s6), vx7 = hn::Set(d, s7);
+                const R* HWY_RESTRICT a0 = A + i0 + (j + 0) * lda;
+                const R* HWY_RESTRICT a1 = A + i0 + (j + 1) * lda;
+                const R* HWY_RESTRICT a2 = A + i0 + (j + 2) * lda;
+                const R* HWY_RESTRICT a3 = A + i0 + (j + 3) * lda;
+                const R* HWY_RESTRICT a4 = A + i0 + (j + 4) * lda;
+                const R* HWY_RESTRICT a5 = A + i0 + (j + 5) * lda;
+                const R* HWY_RESTRICT a6 = A + i0 + (j + 6) * lda;
+                const R* HWY_RESTRICT a7 = A + i0 + (j + 7) * lda;
 
-            keel::usize i = 0;
-            if (first_col_zero) {
-                for (; i + 2 * N <= cur_m; i += 2 * N) {
-                    auto y0 = hn::Mul(hn::LoadU(d, a0 + i), vx0);
-                    auto y1 = hn::Mul(hn::LoadU(d, a0 + i + N), vx0);
-                    auto y0_b = hn::Mul(hn::LoadU(d, a4 + i), vx4);
-                    auto y1_b = hn::Mul(hn::LoadU(d, a4 + i + N), vx4);
-                    y0 = hn::MulAdd(hn::LoadU(d, a1 + i), vx1, y0);
-                    y1 = hn::MulAdd(hn::LoadU(d, a1 + i + N), vx1, y1);
-                    y0_b = hn::MulAdd(hn::LoadU(d, a5 + i), vx5, y0_b);
-                    y1_b = hn::MulAdd(hn::LoadU(d, a5 + i + N), vx5, y1_b);
-                    y0 = hn::MulAdd(hn::LoadU(d, a2 + i), vx2, y0);
-                    y1 = hn::MulAdd(hn::LoadU(d, a2 + i + N), vx2, y1);
-                    y0_b = hn::MulAdd(hn::LoadU(d, a6 + i), vx6, y0_b);
-                    y1_b = hn::MulAdd(hn::LoadU(d, a6 + i + N), vx6, y1_b);
-                    y0 = hn::MulAdd(hn::LoadU(d, a3 + i), vx3, y0);
-                    y1 = hn::MulAdd(hn::LoadU(d, a3 + i + N), vx3, y1);
-                    y0_b = hn::MulAdd(hn::LoadU(d, a7 + i), vx7, y0_b);
-                    y1_b = hn::MulAdd(hn::LoadU(d, a7 + i + N), vx7, y1_b);
-                    hn::StoreU(hn::Add(y0, y0_b), d, yp + i);
-                    hn::StoreU(hn::Add(y1, y1_b), d, yp + i + N);
-                }
-                for (; i < cur_m; ++i) {
-                    yp[i] = ((a0[i] * s0 + a1[i] * s1) + (a2[i] * s2 + a3[i] * s3)) +
-                            ((a4[i] * s4 + a5[i] * s5) + (a6[i] * s6 + a7[i] * s7));
-                }
-                first_col_zero = false;
-            } else {
-                for (; i + 2 * N <= cur_m; i += 2 * N) {
-                    auto y0 = hn::LoadU(d, yp + i);
-                    auto y1 = hn::LoadU(d, yp + i + N);
-                    auto y0_b = hn::Mul(hn::LoadU(d, a4 + i), vx4);
-                    auto y1_b = hn::Mul(hn::LoadU(d, a4 + i + N), vx4);
-                    y0 = hn::MulAdd(hn::LoadU(d, a0 + i), vx0, y0);
-                    y1 = hn::MulAdd(hn::LoadU(d, a0 + i + N), vx0, y1);
-                    y0_b = hn::MulAdd(hn::LoadU(d, a5 + i), vx5, y0_b);
-                    y1_b = hn::MulAdd(hn::LoadU(d, a5 + i + N), vx5, y1_b);
-                    y0 = hn::MulAdd(hn::LoadU(d, a1 + i), vx1, y0);
-                    y1 = hn::MulAdd(hn::LoadU(d, a1 + i + N), vx1, y1);
-                    y0_b = hn::MulAdd(hn::LoadU(d, a6 + i), vx6, y0_b);
-                    y1_b = hn::MulAdd(hn::LoadU(d, a6 + i + N), vx6, y1_b);
-                    y0 = hn::MulAdd(hn::LoadU(d, a2 + i), vx2, y0);
-                    y1 = hn::MulAdd(hn::LoadU(d, a2 + i + N), vx2, y1);
-                    y0_b = hn::MulAdd(hn::LoadU(d, a7 + i), vx7, y0_b);
-                    y1_b = hn::MulAdd(hn::LoadU(d, a7 + i + N), vx7, y1_b);
-                    y0 = hn::MulAdd(hn::LoadU(d, a3 + i), vx3, y0);
-                    y1 = hn::MulAdd(hn::LoadU(d, a3 + i + N), vx3, y1);
-                    hn::StoreU(hn::Add(y0, y0_b), d, yp + i);
-                    hn::StoreU(hn::Add(y1, y1_b), d, yp + i + N);
-                }
-                for (; i < cur_m; ++i) {
-                    yp[i] += ((a0[i] * s0 + a1[i] * s1) + (a2[i] * s2 + a3[i] * s3)) +
-                             ((a4[i] * s4 + a5[i] * s5) + (a6[i] * s6 + a7[i] * s7));
+                keel::usize i = 0;
+                if (first_col_zero) {
+                    for (; i + 2 * N <= cur_m; i += 2 * N) {
+                        auto y0 = hn::Mul(hn::LoadU(d, a0 + i), vx0);
+                        auto y1 = hn::Mul(hn::LoadU(d, a0 + i + N), vx0);
+                        auto y0_b = hn::Mul(hn::LoadU(d, a4 + i), vx4);
+                        auto y1_b = hn::Mul(hn::LoadU(d, a4 + i + N), vx4);
+                        y0 = hn::MulAdd(hn::LoadU(d, a1 + i), vx1, y0);
+                        y1 = hn::MulAdd(hn::LoadU(d, a1 + i + N), vx1, y1);
+                        y0_b = hn::MulAdd(hn::LoadU(d, a5 + i), vx5, y0_b);
+                        y1_b = hn::MulAdd(hn::LoadU(d, a5 + i + N), vx5, y1_b);
+                        y0 = hn::MulAdd(hn::LoadU(d, a2 + i), vx2, y0);
+                        y1 = hn::MulAdd(hn::LoadU(d, a2 + i + N), vx2, y1);
+                        y0_b = hn::MulAdd(hn::LoadU(d, a6 + i), vx6, y0_b);
+                        y1_b = hn::MulAdd(hn::LoadU(d, a6 + i + N), vx6, y1_b);
+                        y0 = hn::MulAdd(hn::LoadU(d, a3 + i), vx3, y0);
+                        y1 = hn::MulAdd(hn::LoadU(d, a3 + i + N), vx3, y1);
+                        y0_b = hn::MulAdd(hn::LoadU(d, a7 + i), vx7, y0_b);
+                        y1_b = hn::MulAdd(hn::LoadU(d, a7 + i + N), vx7, y1_b);
+                        hn::StoreU(hn::Add(y0, y0_b), d, yp + i);
+                        hn::StoreU(hn::Add(y1, y1_b), d, yp + i + N);
+                    }
+                    for (; i < cur_m; ++i) {
+                        yp[i] = ((a0[i] * s0 + a1[i] * s1) + (a2[i] * s2 + a3[i] * s3)) +
+                                ((a4[i] * s4 + a5[i] * s5) + (a6[i] * s6 + a7[i] * s7));
+                    }
+                    first_col_zero = false;
+                } else {
+                    for (; i + 2 * N <= cur_m; i += 2 * N) {
+                        auto y0 = hn::LoadU(d, yp + i);
+                        auto y1 = hn::LoadU(d, yp + i + N);
+                        auto y0_b = hn::Mul(hn::LoadU(d, a4 + i), vx4);
+                        auto y1_b = hn::Mul(hn::LoadU(d, a4 + i + N), vx4);
+                        y0 = hn::MulAdd(hn::LoadU(d, a0 + i), vx0, y0);
+                        y1 = hn::MulAdd(hn::LoadU(d, a0 + i + N), vx0, y1);
+                        y0_b = hn::MulAdd(hn::LoadU(d, a5 + i), vx5, y0_b);
+                        y1_b = hn::MulAdd(hn::LoadU(d, a5 + i + N), vx5, y1_b);
+                        y0 = hn::MulAdd(hn::LoadU(d, a1 + i), vx1, y0);
+                        y1 = hn::MulAdd(hn::LoadU(d, a1 + i + N), vx1, y1);
+                        y0_b = hn::MulAdd(hn::LoadU(d, a6 + i), vx6, y0_b);
+                        y1_b = hn::MulAdd(hn::LoadU(d, a6 + i + N), vx6, y1_b);
+                        y0 = hn::MulAdd(hn::LoadU(d, a2 + i), vx2, y0);
+                        y1 = hn::MulAdd(hn::LoadU(d, a2 + i + N), vx2, y1);
+                        y0_b = hn::MulAdd(hn::LoadU(d, a7 + i), vx7, y0_b);
+                        y1_b = hn::MulAdd(hn::LoadU(d, a7 + i + N), vx7, y1_b);
+                        y0 = hn::MulAdd(hn::LoadU(d, a3 + i), vx3, y0);
+                        y1 = hn::MulAdd(hn::LoadU(d, a3 + i + N), vx3, y1);
+                        hn::StoreU(hn::Add(y0, y0_b), d, yp + i);
+                        hn::StoreU(hn::Add(y1, y1_b), d, yp + i + N);
+                    }
+                    for (; i < cur_m; ++i) {
+                        yp[i] += ((a0[i] * s0 + a1[i] * s1) + (a2[i] * s2 + a3[i] * s3)) +
+                                 ((a4[i] * s4 + a5[i] * s5) + (a6[i] * s6 + a7[i] * s7));
+                    }
                 }
             }
         }
 
-        if (j + 4 <= n) {
+        for (; j + 4 <= n; j += 4) {
             const R s0 = x_at(j + 0), s1 = x_at(j + 1), s2 = x_at(j + 2), s3 = x_at(j + 3);
             const auto vx0 = hn::Set(d, s0), vx1 = hn::Set(d, s1), vx2 = hn::Set(d, s2), vx3 = hn::Set(d, s3);
             const R* HWY_RESTRICT a0 = A + i0 + (j + 0) * lda;
@@ -404,6 +409,28 @@ void GemvNoTransRealKernel(keel::usize m, keel::usize n, R alpha, const R* A, ke
             const R* HWY_RESTRICT a3 = A + i0 + (j + 3) * lda;
             keel::usize i = 0;
             if (first_col_zero) {
+                for (; i + 4 * N <= cur_m; i += 4 * N) {
+                    auto y0 = hn::Mul(hn::LoadU(d, a0 + i), vx0);
+                    auto y1 = hn::Mul(hn::LoadU(d, a0 + i + N), vx0);
+                    auto y2 = hn::Mul(hn::LoadU(d, a0 + i + 2 * N), vx0);
+                    auto y3 = hn::Mul(hn::LoadU(d, a0 + i + 3 * N), vx0);
+                    y0 = hn::MulAdd(hn::LoadU(d, a1 + i), vx1, y0);
+                    y1 = hn::MulAdd(hn::LoadU(d, a1 + i + N), vx1, y1);
+                    y2 = hn::MulAdd(hn::LoadU(d, a1 + i + 2 * N), vx1, y2);
+                    y3 = hn::MulAdd(hn::LoadU(d, a1 + i + 3 * N), vx1, y3);
+                    y0 = hn::MulAdd(hn::LoadU(d, a2 + i), vx2, y0);
+                    y1 = hn::MulAdd(hn::LoadU(d, a2 + i + N), vx2, y1);
+                    y2 = hn::MulAdd(hn::LoadU(d, a2 + i + 2 * N), vx2, y2);
+                    y3 = hn::MulAdd(hn::LoadU(d, a2 + i + 3 * N), vx2, y3);
+                    y0 = hn::MulAdd(hn::LoadU(d, a3 + i), vx3, y0);
+                    y1 = hn::MulAdd(hn::LoadU(d, a3 + i + N), vx3, y1);
+                    y2 = hn::MulAdd(hn::LoadU(d, a3 + i + 2 * N), vx3, y2);
+                    y3 = hn::MulAdd(hn::LoadU(d, a3 + i + 3 * N), vx3, y3);
+                    hn::StoreU(y0, d, yp + i);
+                    hn::StoreU(y1, d, yp + i + N);
+                    hn::StoreU(y2, d, yp + i + 2 * N);
+                    hn::StoreU(y3, d, yp + i + 3 * N);
+                }
                 for (; i + 2 * N <= cur_m; i += 2 * N) {
                     auto y0 = hn::Mul(hn::LoadU(d, a0 + i), vx0);
                     auto y1 = hn::Mul(hn::LoadU(d, a0 + i + N), vx0);
@@ -419,6 +446,32 @@ void GemvNoTransRealKernel(keel::usize m, keel::usize n, R alpha, const R* A, ke
                 for (; i < cur_m; ++i) yp[i] = (a0[i] * s0 + a1[i] * s1) + (a2[i] * s2 + a3[i] * s3);
                 first_col_zero = false;
             } else {
+                for (; i + 4 * N <= cur_m; i += 4 * N) {
+                    auto y0 = hn::LoadU(d, yp + i);
+                    auto y1 = hn::LoadU(d, yp + i + N);
+                    auto y2 = hn::LoadU(d, yp + i + 2 * N);
+                    auto y3 = hn::LoadU(d, yp + i + 3 * N);
+                    y0 = hn::MulAdd(hn::LoadU(d, a0 + i), vx0, y0);
+                    y1 = hn::MulAdd(hn::LoadU(d, a0 + i + N), vx0, y1);
+                    y2 = hn::MulAdd(hn::LoadU(d, a0 + i + 2 * N), vx0, y2);
+                    y3 = hn::MulAdd(hn::LoadU(d, a0 + i + 3 * N), vx0, y3);
+                    y0 = hn::MulAdd(hn::LoadU(d, a1 + i), vx1, y0);
+                    y1 = hn::MulAdd(hn::LoadU(d, a1 + i + N), vx1, y1);
+                    y2 = hn::MulAdd(hn::LoadU(d, a1 + i + 2 * N), vx1, y2);
+                    y3 = hn::MulAdd(hn::LoadU(d, a1 + i + 3 * N), vx1, y3);
+                    y0 = hn::MulAdd(hn::LoadU(d, a2 + i), vx2, y0);
+                    y1 = hn::MulAdd(hn::LoadU(d, a2 + i + N), vx2, y1);
+                    y2 = hn::MulAdd(hn::LoadU(d, a2 + i + 2 * N), vx2, y2);
+                    y3 = hn::MulAdd(hn::LoadU(d, a2 + i + 3 * N), vx2, y3);
+                    y0 = hn::MulAdd(hn::LoadU(d, a3 + i), vx3, y0);
+                    y1 = hn::MulAdd(hn::LoadU(d, a3 + i + N), vx3, y1);
+                    y2 = hn::MulAdd(hn::LoadU(d, a3 + i + 2 * N), vx3, y2);
+                    y3 = hn::MulAdd(hn::LoadU(d, a3 + i + 3 * N), vx3, y3);
+                    hn::StoreU(y0, d, yp + i);
+                    hn::StoreU(y1, d, yp + i + N);
+                    hn::StoreU(y2, d, yp + i + 2 * N);
+                    hn::StoreU(y3, d, yp + i + 3 * N);
+                }
                 for (; i + 2 * N <= cur_m; i += 2 * N) {
                     auto y0 = hn::LoadU(d, yp + i);
                     auto y1 = hn::LoadU(d, yp + i + N);
@@ -435,7 +488,6 @@ void GemvNoTransRealKernel(keel::usize m, keel::usize n, R alpha, const R* A, ke
                 }
                 for (; i < cur_m; ++i) yp[i] += (a0[i] * s0 + a1[i] * s1) + (a2[i] * s2 + a3[i] * s3);
             }
-            j += 4;
         }
 
         if (first_col_zero) {
@@ -1084,14 +1136,77 @@ void GerRealKernel(keel::usize m, keel::usize n, R alpha, const R* x, keel::isiz
     }
     const hn::ScalableTag<R> d;
     const keel::usize N = hn::Lanes(d);
-    const R* xp = x;
     const keel::isize y_off = blas2_detail::start_offset(n, incy);
     auto y_at = [&](keel::usize j) HWY_ATTR -> R { return alpha * y[y_off + keel::as<keel::isize>(j) * incy]; };
     const bool cols_disjoint =
         (lda >= m) &&
-        ((reinterpret_cast<keel::usize>(xp + m) <= reinterpret_cast<keel::usize>(A)) ||
-         (reinterpret_cast<keel::usize>(A + (n - 1) * lda + m) <= reinterpret_cast<keel::usize>(xp)));
+        ((reinterpret_cast<keel::usize>(x + m) <= reinterpret_cast<keel::usize>(A)) ||
+         (reinterpret_cast<keel::usize>(A + (n - 1) * lda + m) <= reinterpret_cast<keel::usize>(x)));
 
+    // Use 4-column register reuse while A fits in L2 (< 256 KB); switch to 2-column
+    // RFO-friendly streaming with 8 KB L1D x-strips when A is L3/DRAM-resident.
+    if (m * n * sizeof(R) >= 262144) {
+        constexpr keel::usize kStrip = (sizeof(R) == 4) ? 2048 : 1024;
+        for (keel::usize i0 = 0; i0 < m; i0 += kStrip) {
+            const keel::usize cur_m = keel::min(kStrip, m - i0);
+            const R* xp = x + i0;
+            keel::usize j = 0;
+            for (; j + 2 <= n; j += 2) {
+                const R sy0 = y_at(j + 0);
+                const R sy1 = y_at(j + 1);
+                const auto vy0 = hn::Set(d, sy0);
+                const auto vy1 = hn::Set(d, sy1);
+                R* a0 = A + i0 + (j + 0) * lda;
+                R* a1 = A + i0 + (j + 1) * lda;
+                keel::usize i = 0;
+                if (cols_disjoint && cur_m >= 4 * N) {
+                    keel::usize blocks = cur_m / (4 * N);
+                    const R* HWY_RESTRICT xrp = xp;
+                    R* HWY_RESTRICT c0 = a0;
+                    R* HWY_RESTRICT c1 = a1;
+                    i = blocks * 4 * N;
+                    for (; blocks > 0; --blocks, xrp += 4 * N, c0 += 4 * N, c1 += 4 * N) {
+                        hwy::Prefetch(c0 + 8 * N);
+                        hwy::Prefetch(c1 + 8 * N);
+                        const auto vx0 = hn::LoadU(d, xrp + 0 * N);
+                        const auto vx1 = hn::LoadU(d, xrp + 1 * N);
+                        const auto vx2 = hn::LoadU(d, xrp + 2 * N);
+                        const auto vx3 = hn::LoadU(d, xrp + 3 * N);
+                        const auto c0_0 = hn::LoadU(d, c0 + 0 * N);
+                        const auto c0_1 = hn::LoadU(d, c0 + 1 * N);
+                        const auto c0_2 = hn::LoadU(d, c0 + 2 * N);
+                        const auto c0_3 = hn::LoadU(d, c0 + 3 * N);
+                        const auto c1_0 = hn::LoadU(d, c1 + 0 * N);
+                        const auto c1_1 = hn::LoadU(d, c1 + 1 * N);
+                        const auto c1_2 = hn::LoadU(d, c1 + 2 * N);
+                        const auto c1_3 = hn::LoadU(d, c1 + 3 * N);
+                        hn::StoreU(hn::MulAdd(vx0, vy0, c0_0), d, c0 + 0 * N);
+                        hn::StoreU(hn::MulAdd(vx1, vy0, c0_1), d, c0 + 1 * N);
+                        hn::StoreU(hn::MulAdd(vx2, vy0, c0_2), d, c0 + 2 * N);
+                        hn::StoreU(hn::MulAdd(vx3, vy0, c0_3), d, c0 + 3 * N);
+                        hn::StoreU(hn::MulAdd(vx0, vy1, c1_0), d, c1 + 0 * N);
+                        hn::StoreU(hn::MulAdd(vx1, vy1, c1_1), d, c1 + 1 * N);
+                        hn::StoreU(hn::MulAdd(vx2, vy1, c1_2), d, c1 + 2 * N);
+                        hn::StoreU(hn::MulAdd(vx3, vy1, c1_3), d, c1 + 3 * N);
+                    }
+                }
+                for (; i + N <= cur_m; i += N) {
+                    const auto vx = hn::LoadU(d, xp + i);
+                    hn::StoreU(hn::MulAdd(vx, vy0, hn::LoadU(d, a0 + i)), d, a0 + i);
+                    hn::StoreU(hn::MulAdd(vx, vy1, hn::LoadU(d, a1 + i)), d, a1 + i);
+                }
+                for (; i < cur_m; ++i) {
+                    const R xi = xp[i];
+                    a0[i] += xi * sy0;
+                    a1[i] += xi * sy1;
+                }
+            }
+            for (; j < n; ++j) SimdAxpyReal(cur_m, y_at(j), xp, A + i0 + j * lda);
+        }
+        return;
+    }
+
+    const R* xp = x;
     keel::usize j = 0;
     for (; j + 4 <= n; j += 4) {
         const R sy0 = y_at(j + 0), sy1 = y_at(j + 1), sy2 = y_at(j + 2), sy3 = y_at(j + 3);
@@ -1129,39 +1244,13 @@ void GerRealKernel(keel::usize m, keel::usize n, R alpha, const R* x, keel::isiz
                 hn::StoreU(hn::MulAdd(vx0, vy3, la3_0), d, c3);
                 hn::StoreU(hn::MulAdd(vx1, vy3, la3_1), d, c3 + N);
             }
-        } else {
-            for (; i + 2 * N <= m; i += 2 * N) {
-                const auto vx0 = hn::LoadU(d, xp + i);
-                const auto vx1 = hn::LoadU(d, xp + i + N);
-                const auto va0_0 = hn::MulAdd(vx0, vy0, hn::LoadU(d, a0 + i));
-                const auto va0_1 = hn::MulAdd(vx1, vy0, hn::LoadU(d, a0 + i + N));
-                const auto va1_0 = hn::MulAdd(vx0, vy1, hn::LoadU(d, a1 + i));
-                const auto va1_1 = hn::MulAdd(vx1, vy1, hn::LoadU(d, a1 + i + N));
-                const auto va2_0 = hn::MulAdd(vx0, vy2, hn::LoadU(d, a2 + i));
-                const auto va2_1 = hn::MulAdd(vx1, vy2, hn::LoadU(d, a2 + i + N));
-                const auto va3_0 = hn::MulAdd(vx0, vy3, hn::LoadU(d, a3 + i));
-                const auto va3_1 = hn::MulAdd(vx1, vy3, hn::LoadU(d, a3 + i + N));
-                hn::StoreU(va0_0, d, a0 + i);
-                hn::StoreU(va0_1, d, a0 + i + N);
-                hn::StoreU(va1_0, d, a1 + i);
-                hn::StoreU(va1_1, d, a1 + i + N);
-                hn::StoreU(va2_0, d, a2 + i);
-                hn::StoreU(va2_1, d, a2 + i + N);
-                hn::StoreU(va3_0, d, a3 + i);
-                hn::StoreU(va3_1, d, a3 + i + N);
-            }
         }
-        if (i + N <= m) {
+        for (; i + N <= m; i += N) {
             const auto vx = hn::LoadU(d, xp + i);
-            const auto va0 = hn::MulAdd(vx, vy0, hn::LoadU(d, a0 + i));
-            const auto va1 = hn::MulAdd(vx, vy1, hn::LoadU(d, a1 + i));
-            const auto va2 = hn::MulAdd(vx, vy2, hn::LoadU(d, a2 + i));
-            const auto va3 = hn::MulAdd(vx, vy3, hn::LoadU(d, a3 + i));
-            hn::StoreU(va0, d, a0 + i);
-            hn::StoreU(va1, d, a1 + i);
-            hn::StoreU(va2, d, a2 + i);
-            hn::StoreU(va3, d, a3 + i);
-            i += N;
+            hn::StoreU(hn::MulAdd(vx, vy0, hn::LoadU(d, a0 + i)), d, a0 + i);
+            hn::StoreU(hn::MulAdd(vx, vy1, hn::LoadU(d, a1 + i)), d, a1 + i);
+            hn::StoreU(hn::MulAdd(vx, vy2, hn::LoadU(d, a2 + i)), d, a2 + i);
+            hn::StoreU(hn::MulAdd(vx, vy3, hn::LoadU(d, a3 + i)), d, a3 + i);
         }
         for (; i < m; ++i) {
             const R xi = xp[i];
@@ -1179,10 +1268,8 @@ void GerRealKernel(keel::usize m, keel::usize n, R alpha, const R* x, keel::isiz
         keel::usize i = 0;
         for (; i + N <= m; i += N) {
             const auto vx = hn::LoadU(d, xp + i);
-            const auto va0 = hn::MulAdd(vx, vy0, hn::LoadU(d, a0 + i));
-            const auto va1 = hn::MulAdd(vx, vy1, hn::LoadU(d, a1 + i));
-            hn::StoreU(va0, d, a0 + i);
-            hn::StoreU(va1, d, a1 + i);
+            hn::StoreU(hn::MulAdd(vx, vy0, hn::LoadU(d, a0 + i)), d, a0 + i);
+            hn::StoreU(hn::MulAdd(vx, vy1, hn::LoadU(d, a1 + i)), d, a1 + i);
         }
         for (; i < m; ++i) {
             const R xi = xp[i];

@@ -108,7 +108,8 @@ usize cholesky_factor_impl(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
         return cholesky_unblocked(uplo, n, A, lda);
     }
 
-    const usize n1 = (n >= 64) ? (((n / 2) + 7) & ~usize(7)) : (n / 2);
+    constexpr usize kSplitAlign = IsSame<T, f32> ? 16 : 8;
+    const usize n1 = (n >= 64) ? (((n / 2) + (kSplitAlign - 1)) & ~(kSplitAlign - 1)) : (n / 2);
     const usize n2 = n - n1;
 
     const usize fail1 = cholesky_factor_impl(uplo, n1, A, lda);
