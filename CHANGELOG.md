@@ -2,6 +2,23 @@
 
 All notable changes to `keelcpp/linalg` are documented in this file.
 
+## [1.3.0] - 2026-12-01
+
+### Added
+- **Complete `StridedMatRef` / `MutStridedMatRef`, `AnyMatView`, and `ScalarOf<T>` API coverage (`matfun.h`, `lapack_solve.h`, `lapack_decomp.h`, `lapack_eigen.h`, `types.h`)**:
+  - Promoted strided in-place kernels to `namespace keel::linalg::lapack` with explicit leading dimensions: `cholesky_update`, `qr_update`, `rref`, `svd_jacobi_inplace`, `balance_matrix`, `hess_reduce`, `ordschur_real`, `ordschur_complex`, `qz_real`, `ordqz_real`, `qz_real_eigenvectors`, `qz_complex`, `ordqz_complex`, and `qz_complex_eigenvectors`.
+  - Added zero-copy contiguous `ColMajor` fast paths and automatic `ArenaTemp` boundary pack/unpack overloads (`submatrix(...)`, `RowMatRef`, `MutRowMatRef`, `StridedVecRef`, `MutStridedVecRef`) for `expm`, `sqrtm`, `logm`, `funm`, `sylvester`, `expmv`, `inv` (in-place and out-of-place), `cholesky_upper`, `ldl_factor`, `qr_householder`, `qr_pivoted`, `lstsq_pivoted`, `lstsq_svd`, `gsvd_values`, `gsvd_full`, `qr_insert_col`, `qr_delete_col`, `qr_insert_row`, `qr_delete_row`, `lsqnonneg`, `eig_sym_generalized`, `eigs_sym_generalized_smallest_abs`, `schur_eigenvectors_real`, `schur_eigenvectors_complex`, `rsf2csf`, `cdf2rdf`, and `eig_general`.
+  - Unified `ScalarOf<T>` deduction across mixed `MutMatRef<T>` and `MatRef<T>` arguments without requiring `.as_ref()` or explicit template arguments.
+
+### Performance
+- **Physical CPU topology & thread-pool dispatch (`src/blas_common.cpp`, `src/linalg_internal.h`)**:
+  - Cross-platform physical core detection (`Linux` sysfs `core_id`, `Windows` `GetLogicalProcessorInformationEx`, `macOS` `hw.physicalcpu`), selective worker wakeup for sub-team parallel jobs, and calibrated FLOP/bandwidth multi-threading thresholds.
+- **Single-threaded (`1T`) & Multi-threaded (`MT`) BLAS Level 1/2/3 (`src/blas1_highway.cpp`, `src/blas2_highway.cpp`, `src/blas3_highway.cpp`, `src/trsm_syrk_highway.cpp`)**:
+  - Parallelized large-vector BLAS-1 kernels (`dot`, `dsdot`, `dotc`, `dotu`, `axpy`, `axpby`, `nrm2`, `asum`, `iamax`, `rot`) and column-partitioned BLAS-2 kernels (`gemv`, `symv`, `hemv`, `ger`, `gerc`, `syr2`, `her2`).
+  - Added DTLB-friendly `A`/`B` panel packing, fast `Right`-side `trmm`/`trsm` panels, collaborative multi-threaded `A` slab packing in `gemm`/`symm`/`hemm`, shared-`A` parallel `trmm`, blocked complex `trsm`, and snake column-strip L2-blocked parallel `syrk`/`herk`/`gemmt`.
+- **Multi-threaded LAPACK factorizations & eigensolvers (`src/cholesky_ldl.cpp`, `src/lu.cpp`, `src/qr_lq.cpp`, `src/band_tridiag.cpp`, `src/eig_sym.cpp`, `src/svd.cpp`)**:
+  - Added blocked right-looking multi-threaded `cholesky_factor`, cache-blocked parallel `row_permute` in `lu_factor`, pure BLAS-3 `qr_generate` (`orgqr`/`ungqr`), `gemv + gerc` row reflectors in `lq_factor`/`rq_factor`, parallel recursive `tri_inv`, and full-team divide-and-conquer merges in `eig_sym`/`eig_herm` (`stedc`) and `svd` (`bdsdc`).
+
 ## [1.2.0] - 2026-11-30
 
 ### Added

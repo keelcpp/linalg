@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(keel_linalg VERSION 1.2.0 LANGUAGES CXX)
+project(keel_linalg VERSION 1.3.0 LANGUAGES CXX)
 
 option(KEEL_LINALG_WITH_HIGHWAY "Enable Google Highway SIMD acceleration in keel_linalg" ON)
 option(KEEL_LINALG_WITH_THREADS "Enable multi-threaded parallel execution via keel::ThreadPool" ON)

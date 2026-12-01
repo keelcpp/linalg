@@ -6947,6 +6947,134 @@ void test_api_v1_3_strided_matfun_and_specialist() {
     }
 }
 
+void test_pkg7_concurrency_and_boundary_stress() {
+    using keel::Array;
+    using keel::ArrayRef;
+    using keel::c64;
+    using keel::ErrorCode;
+    using keel::f64;
+    using keel::i32;
+    using keel::Limits;
+    using keel::MatRef;
+    using keel::MutArrayRef;
+    using keel::MutMatRef;
+    using keel::u32;
+    using keel::usize;
+
+    // 1. 1x1 and NaN / Inf boundary non-hang & clean status checks
+    {
+        f64 one_a[1] = {4.0}, one_out[1] = {}, one_s[1] = {}, one_u[1] = {}, one_v[1] = {};
+        i32 one_piv[1] = {};
+        CHECK(keel::linalg::expm(MatRef<f64>(one_a, 1, 1), MutMatRef<f64>(one_out, 1, 1)).is_ok());
+        CHECK(keel::abs(one_out[0] - keel::exp(4.0)) < 1e-11);
+        CHECK(keel::linalg::sqrtm(MatRef<f64>(one_a, 1, 1), MutMatRef<f64>(one_out, 1, 1)).is_ok());
+        CHECK(keel::abs(one_out[0] - 2.0) < 1e-12);
+        CHECK(keel::linalg::logm(MatRef<f64>(one_a, 1, 1), MutMatRef<f64>(one_out, 1, 1)).is_ok());
+        CHECK(keel::abs(one_out[0] - keel::log(4.0)) < 1e-12);
+        CHECK(keel::linalg::svd_full(
+                  MatRef<f64>(one_a, 1, 1), MutMatRef<f64>(one_u, 1, 1), MutArrayRef<f64>(one_s, 1),
+                  MutMatRef<f64>(one_v, 1, 1)
+              )
+                  .is_ok());
+        CHECK(keel::abs(one_s[0] - 4.0) < 1e-12);
+        CHECK(keel::linalg::lu_factor(MutMatRef<f64>(one_a, 1, 1), MutArrayRef<i32>(one_piv, 1)).is_ok());
+
+        const f64 qnan = Limits<f64>::quiet_nan();
+        const f64 pinf = Limits<f64>::infinity();
+        f64 nan_m[4] = {qnan, 0.0, qnan, 2.0};
+        f64 inf_m[4] = {pinf, 0.0, 0.0, 1.0};
+        f64 w1[4] = {}, s2[2] = {};
+        c64 ew2[2] = {};
+        // Must terminate promptly without hanging on NaN/Inf inputs
+        const auto chol_nan = keel::linalg::cholesky_upper(MatRef<f64>(nan_m, 2, 2), MutMatRef<f64>(w1, 2, 2));
+        CHECK(!chol_nan.is_ok());
+        (void)keel::linalg::expm(MatRef<f64>(nan_m, 2, 2), MutMatRef<f64>(w1, 2, 2));
+        (void)keel::linalg::expm(MatRef<f64>(inf_m, 2, 2), MutMatRef<f64>(w1, 2, 2));
+        (void)keel::linalg::eig_general(MatRef<f64>(nan_m, 2, 2), MutArrayRef<c64>(ew2, 2));
+        (void)keel::linalg::svd_values(MatRef<f64>(nan_m, 2, 2), MutArrayRef<f64>(s2, 2));
+    }
+
+    // 2. Multi-caller concurrency stress: 4 independent caller threads concurrently invoking MT BLAS-3 & LAPACK
+    {
+        const u32 saved_nt = keel::linalg::get_num_threads();
+        keel::linalg::set_num_threads(0u);
+
+        const usize n = 136;
+        Array<f64> A_gemm(n * n), B_gemm(n * n), C_ref(n * n, 0.0);
+        Array<f64> A_spd(n * n), L_ref(n * n), A_lu(n * n), LU_ref(n * n), A_sym(n * n), ew_ref(n);
+        Array<i32> piv_ref(n);
+        for (usize j = 0; j < n; ++j) {
+            for (usize i = 0; i < n; ++i) {
+                A_gemm[i + j * n] = det_val(i, j, 980);
+                B_gemm[i + j * n] = det_val(i, j, 981);
+                A_lu[i + j * n] = det_val(i, j, 982) + ((i == j) ? 15.0 : 0.0);
+                const f64 s_ij = 0.04 * det_val(i < j ? i : j, i < j ? j : i, 983);
+                A_spd[i + j * n] = s_ij + ((i == j) ? 25.0 : 0.0);
+                A_sym[i + j * n] = s_ij + ((i == j) ? (5.0 + 0.05 * keel::as<f64>(i)) : 0.0);
+            }
+        }
+        keel::mem_copy(L_ref.data(), A_spd.data(), n * n * sizeof(f64));
+        keel::mem_copy(LU_ref.data(), A_lu.data(), n * n * sizeof(f64));
+        CHECK(keel::linalg::matmul(MatRef<f64>(A_gemm.as_ref(), n, n), MatRef<f64>(B_gemm.as_ref(), n, n),
+                                   MutMatRef<f64>(C_ref.as_mut_ref(), n, n))
+                  .is_ok());
+        CHECK(keel::linalg::cholesky_factor(MutMatRef<f64>(L_ref.as_mut_ref(), n, n)).is_ok());
+        CHECK(keel::linalg::lu_factor(MutMatRef<f64>(LU_ref.as_mut_ref(), n, n), piv_ref.as_mut_ref()).is_ok());
+        Array<f64> V_ref(n * n);
+        CHECK(keel::linalg::eig_sym(MatRef<f64>(A_sym.as_ref(), n, n), MutMatRef<f64>(V_ref.as_mut_ref(), n, n),
+                                    ew_ref.as_mut_ref())
+                  .is_ok());
+
+        u32 bad_flags[4] = {0u, 0u, 0u, 0u};
+        auto run_slot = [&](usize slot) noexcept {
+            Array<f64> C_loc(n * n, 0.0), L_loc(n * n), LU_loc(n * n), QR_loc(n * n), tau_loc(n), V_loc(n * n),
+                ew_loc(n);
+            Array<i32> piv_loc(n);
+            for (usize iter = 0; iter < 3; ++iter) {
+                if (!keel::linalg::matmul(MatRef<f64>(A_gemm.as_ref(), n, n), MatRef<f64>(B_gemm.as_ref(), n, n),
+                                          MutMatRef<f64>(C_loc.as_mut_ref(), n, n))
+                         .is_ok() ||
+                    max_diff(C_loc.data(), C_ref.data(), n * n) > 1e-10) {
+                    ++bad_flags[slot];
+                }
+                keel::mem_copy(L_loc.data(), A_spd.data(), n * n * sizeof(f64));
+                if (!keel::linalg::cholesky_factor(MutMatRef<f64>(L_loc.as_mut_ref(), n, n)).is_ok() ||
+                    max_diff(L_loc.data(), L_ref.data(), n * n) > 1e-10) {
+                    ++bad_flags[slot];
+                }
+                keel::mem_copy(LU_loc.data(), A_lu.data(), n * n * sizeof(f64));
+                if (!keel::linalg::lu_factor(MutMatRef<f64>(LU_loc.as_mut_ref(), n, n), piv_loc.as_mut_ref()).is_ok() ||
+                    max_diff(LU_loc.data(), LU_ref.data(), n * n) > 1e-10) {
+                    ++bad_flags[slot];
+                }
+                keel::mem_copy(QR_loc.data(), A_lu.data(), n * n * sizeof(f64));
+                if (!keel::linalg::qr_factor(MutMatRef<f64>(QR_loc.as_mut_ref(), n, n), tau_loc.as_mut_ref()).is_ok()) {
+                    ++bad_flags[slot];
+                }
+                if (!keel::linalg::eig_sym(MatRef<f64>(A_sym.as_ref(), n, n), MutMatRef<f64>(V_loc.as_mut_ref(), n, n),
+                                           ew_loc.as_mut_ref())
+                         .is_ok() ||
+                    max_diff(ew_loc.data(), ew_ref.data(), n) > 1e-10) {
+                    ++bad_flags[slot];
+                }
+            }
+        };
+
+        auto t0 = keel::Thread::spawn([&]() noexcept { run_slot(0); });
+        auto t1 = keel::Thread::spawn([&]() noexcept { run_slot(1); });
+        auto t2 = keel::Thread::spawn([&]() noexcept { run_slot(2); });
+        auto t3 = keel::Thread::spawn([&]() noexcept { run_slot(3); });
+        CHECK(t0.is_ok() && t1.is_ok() && t2.is_ok() && t3.is_ok());
+        if (t0.is_ok()) t0.value().join();
+        if (t1.is_ok()) t1.value().join();
+        if (t2.is_ok()) t2.value().join();
+        if (t3.is_ok()) t3.value().join();
+        CHECK(bad_flags[0] == 0u && bad_flags[1] == 0u && bad_flags[2] == 0u && bad_flags[3] == 0u);
+
+        keel::linalg::set_num_threads(saved_nt);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -6980,6 +7108,7 @@ int main(int argc, char** argv) {
     test_api_v1_safe_wrappers();
     test_api_v1_2_strided_and_new_wrappers();
     test_api_v1_3_strided_matfun_and_specialist();
+    test_pkg7_concurrency_and_boundary_stress();
 
     if (g_failures == 0) {
         keel::println("All keel::linalg::linalg tests passed.");
