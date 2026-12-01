@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(keel_linalg VERSION 1.3.2 LANGUAGES CXX)
+project(keel_linalg VERSION 1.3.3 LANGUAGES CXX)
 
 option(KEEL_LINALG_WITH_HIGHWAY "Enable Google Highway SIMD acceleration in keel_linalg" ON)
 option(KEEL_LINALG_WITH_THREADS "Enable multi-threaded parallel execution via keel::ThreadPool" ON)
@@ -22,7 +22,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        befcdeb5e42861791535c3a22948cf14f3b50241
+        GIT_TAG        66383c8534eedeca2f82d1bf4d12b3b0bbcc12b1
     )
     FetchContent_MakeAvailable(keel)
 endif()

@@ -4,72 +4,34 @@
 #include "keel/core.h"
 #include "keel/function_ref.h"
 #include "keel/linalg.h"
-
-#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || defined(_M_IX86))
-extern "C" void _mm_pause(void);
-#pragma intrinsic(_mm_pause)
-#endif
+#include "keel/thread_pool.h"
 
 namespace keel::linalg::linalg_detail {
 
-inline constexpr u32 kMaxTeamThreads = 64u;
+inline constexpr u32 kMaxTeamThreads = 128u;
 
 inline keel::Atomic<usize> g_last_gemm_threads_used{0};
 inline keel::Atomic<u32> g_configured_threads{0u};
 
-inline void cpu_pause() noexcept {
-#if defined(_MSC_VER) && !defined(__clang__) && (defined(_M_X64) || defined(_M_IX86))
-    _mm_pause();
-#elif (defined(__clang__) || defined(__GNUC__)) && (defined(__x86_64__) || defined(__i386__))
-    __builtin_ia32_pause();
-#elif (defined(__clang__) || defined(__GNUC__)) && defined(__aarch64__)
-    __asm__ __volatile__("yield" ::: "memory");
-#elif (defined(__clang__) || defined(__GNUC__))
-    __asm__ __volatile__("" ::: "memory");
+using TeamBarrier = keel::TeamBarrier;
+
+[[nodiscard]] inline bool in_parallel_team() noexcept {
+#if defined(KEEL_LINALG_WITH_THREADS)
+    return keel::in_parallel_region();
+#else
+    return false;
 #endif
 }
 
-void team_yield() noexcept;
-
-#if defined(_MSC_VER) && !defined(__clang__)
-#pragma warning(push)
-#pragma warning(disable : 4324)
+inline void parallel_team(u32 num_threads, keel::FunctionRef<void(u32 tid, u32 nthreads, TeamBarrier& barrier)> fn) noexcept {
+#if defined(KEEL_LINALG_WITH_THREADS)
+    keel::parallel_team(num_threads, fn);
+#else
+    (void)num_threads;
+    TeamBarrier single(1u);
+    fn(0u, 1u, single);
 #endif
-struct alignas(64) TeamBarrier {
-    keel::Atomic<u32> arrived{0u};
-    alignas(64) keel::Atomic<u32> sense{0u};
-    u32 total = 1u;
-
-    explicit TeamBarrier(u32 n = 1u) noexcept : total((n > 0u) ? n : 1u) {}
-
-    void wait(u32& local_sense) noexcept {
-        if (total <= 1u) return;
-        const u32 next = local_sense ^ 1u;
-        local_sense = next;
-        if (arrived.fetch_add(1u, keel::MemoryOrder::AcqRel) + 1u == total) {
-            arrived.store(0u, keel::MemoryOrder::Relaxed);
-            sense.store(next, keel::MemoryOrder::Release);
-            return;
-        }
-        u32 spins = 0u;
-        u32 yield_thresh = 2048u;
-        while (sense.load(keel::MemoryOrder::Acquire) != next) {
-            cpu_pause();
-            if (++spins >= yield_thresh) {
-                spins = 0u;
-                yield_thresh = 256u;
-                team_yield();
-            }
-        }
-    }
-};
-#if defined(_MSC_VER) && !defined(__clang__)
-#pragma warning(pop)
-#endif
-
-[[nodiscard]] bool in_parallel_team() noexcept;
-
-void parallel_team(u32 num_threads, keel::FunctionRef<void(u32 tid, u32 nthreads, TeamBarrier& barrier)> fn) noexcept;
+}
 
 inline void split_range(usize total, u32 idx, u32 parts, usize& beg, usize& end) noexcept {
     if (parts == 0u || idx >= parts || total == 0) {

@@ -2,6 +2,12 @@
 
 All notable changes to `keelcpp/linalg` are documented in this file.
 
+## [1.3.3] - 2026-12-02
+
+### Changed & Cleaned Up
+- **Delegated CPU topology & SPMD team execution to `keel` `1.4.0` (`src/blas_common.cpp`, `src/linalg_internal.h`, `CMakeLists.txt`)**:
+  - Replaced internal OS CPU-topology queries (`<windows.h>`, `<sys/sysctl.h>`, `/proc/cpuinfo`), inline spin-wait assembly, and `LinalgTeamPool` (~600 lines) with `keel::sys_physical_cpu_count()`, `keel::TeamBarrier`, `keel::parallel_team()`, and `keel::in_parallel_region()`, eliminating all direct OS/intrinsic headers from `keel_linalg` and respecting process affinity and Linux cgroup container CPU quotas automatically.
+
 ## [1.3.2] - 2026-12-01
 
 ### Fixed & Hardened
