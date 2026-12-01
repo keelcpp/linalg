@@ -5541,6 +5541,29 @@ void test_thread_control_and_types() {
 
     keel::linalg::set_num_threads(0u);
     CHECK(keel::linalg::get_num_threads() >= 1u);
+    CHECK(keel::linalg::get_num_threads() <= keel::hardware_concurrency());
+
+    // Small matrices (N <= 64) must stay single-threaded even when MT is enabled.
+    {
+        constexpr keel::usize sm = 64;
+        keel::Array<keel::f64> sA(sm * sm, 1.0);
+        keel::Array<keel::f64> sB(sm * sm, 1.0);
+        keel::Array<keel::f64> sC(sm * sm, 0.0);
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                                 sm, sm, sm, 1.0, sA.data(), sm, sB.data(), sm, 0.0, sC.data(), sm);
+        CHECK(keel::linalg::last_gemm_threads_used() == 1);
+    }
+
+    // Selective worker wakeup when stepping thread count up and down (8 -> 2 -> 4 -> 0).
+    const keel::u32 seq_caps[3] = {8u, 2u, 4u};
+    for (keel::usize qi = 0; qi < 3; ++qi) {
+        keel::linalg::set_num_threads(seq_caps[qi]);
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                                 n, n, n, 1.0, A.data(), n, B.data(), n, 0.0, C.data(), n);
+        CHECK(keel::linalg::last_gemm_threads_used() <= seq_caps[qi]);
+        CHECK(keel::abs(C[0] - keel::as<keel::f64>(n)) < 1e-12);
+    }
+    keel::linalg::set_num_threads(0u);
 }
 
 void test_stage8_multithreading() {

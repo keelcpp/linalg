@@ -13,6 +13,28 @@
 #include "keel/thread.h"
 #include "keel/thread_pool.h"
 #include "keel/time.h"
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#if !defined(_WIN32_WINNT)
+#define _WIN32_WINNT 0x0601
+#elif _WIN32_WINNT < 0x0601
+#undef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
+#if !defined(WINVER) || (WINVER < _WIN32_WINNT)
+#undef WINVER
+#define WINVER _WIN32_WINNT
+#endif
+#include <windows.h>
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__DragonFly__) || defined(__NetBSD__) || defined(__OpenBSD__)
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#endif
 #endif
 
 namespace keel::linalg {
@@ -33,13 +55,67 @@ struct InTeamGuard {
     ~InTeamGuard() noexcept { t_in_parallel_team = prev; }
 };
 
+#if defined(__linux__)
 [[nodiscard]] inline StringRef trim_ascii(StringRef s) noexcept {
     usize b = 0;
     usize e = s.size();
-    while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r')) ++b;
-    while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r')) --e;
+    while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r' || s[b] == '\n')) ++b;
+    while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r' || s[e - 1] == '\n')) --e;
     return s.substr(b, e - b);
 }
+
+[[nodiscard]] inline u32 count_cpulist_entries(StringRef s) noexcept {
+    s = trim_ascii(s);
+    if (s.empty()) return 0u;
+    u32 count = 0u;
+    usize pos = 0;
+    const usize len = s.size();
+    while (pos < len) {
+        usize comma = pos;
+        while (comma < len && s[comma] != ',') ++comma;
+        const StringRef tok = trim_ascii(s.substr(pos, comma - pos));
+        pos = (comma < len) ? (comma + 1) : len;
+        if (tok.empty()) continue;
+
+        usize dash = 0;
+        bool has_dash = false;
+        for (usize i = 0; i < tok.size(); ++i) {
+            if (tok[i] == '-') {
+                dash = i;
+                has_dash = true;
+                break;
+            }
+        }
+        if (!has_dash) {
+            auto p = keel::parse_u64(tok);
+            if (p.is_ok()) ++count;
+        } else {
+            auto pa = keel::parse_u64(trim_ascii(tok.substr(0, dash)));
+            auto pb = keel::parse_u64(trim_ascii(tok.substr(dash + 1, tok.size() - dash - 1)));
+            if (pa.is_ok() && pb.is_ok() && pb.value() >= pa.value()) {
+                count += as<u32>(pb.value() - pa.value() + 1ULL);
+            }
+        }
+    }
+    return count;
+}
+#endif
+
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__DragonFly__) || defined(__NetBSD__)
+[[nodiscard]] inline u32 query_sysctl_u32(const char* name) noexcept {
+    i32 val32 = 0;
+    usize sz32 = sizeof(val32);
+    if (sysctlbyname(name, &val32, &sz32, nullptr, 0) == 0 && val32 > 0) {
+        return as<u32>(val32);
+    }
+    i64 val64 = 0;
+    usize sz64 = sizeof(val64);
+    if (sysctlbyname(name, &val64, &sz64, nullptr, 0) == 0 && val64 > 0) {
+        return as<u32>(val64);
+    }
+    return 0u;
+}
+#endif
 
 [[nodiscard]] u32 detect_physical_cores() noexcept {
     static keel::Atomic<u32> s_cached{0u};
@@ -50,7 +126,57 @@ struct InTeamGuard {
     if (logical == 0u) logical = 1u;
     u32 phys = logical;
 
-    if (keel::sys_os_name() == "Linux") {
+#if defined(_WIN32)
+    DWORD byte_len = 0;
+    (void)GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &byte_len);
+    if (byte_len > 0 && GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
+        keel::ArenaTemp scratch = keel::get_scratch(nullptr);
+        u8* buf = scratch.alloc_slice<u8>(as<usize>(byte_len), alignof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)).data();
+        auto* info_ptr = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf);
+        if (GetLogicalProcessorInformationEx(RelationProcessorCore, info_ptr, &byte_len)) {
+            u32 cores = 0u;
+            DWORD offset = 0;
+            while (offset + sizeof(LOGICAL_PROCESSOR_RELATIONSHIP) + sizeof(DWORD) <= byte_len) {
+                const auto* rec = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buf + offset);
+                if (rec->Size == 0u) break;
+                if (rec->Relationship == RelationProcessorCore) {
+                    ++cores;
+                }
+                offset += rec->Size;
+            }
+            if (cores > 0u) {
+                phys = linalg_min(logical, cores);
+            }
+        }
+    }
+#elif defined(__APPLE__)
+    const u32 apple_phys = query_sysctl_u32("hw.physicalcpu");
+    if (apple_phys > 0u) {
+        phys = linalg_min(logical, apple_phys);
+    }
+#elif defined(__FreeBSD__) || defined(__DragonFly__) || defined(__NetBSD__)
+    u32 bsd_phys = query_sysctl_u32("kern.smp.cores");
+    if (bsd_phys == 0u) {
+        bsd_phys = query_sysctl_u32("hw.ncpu");
+    }
+    if (bsd_phys > 0u) {
+        phys = linalg_min(logical, bsd_phys);
+    }
+#elif defined(__OpenBSD__)
+    i32 mib[2] = {CTL_HW,
+#if defined(HW_NCPUONLINE)
+                  HW_NCPUONLINE
+#else
+                  HW_NCPU
+#endif
+    };
+    i32 ncpu = 0;
+    usize sz = sizeof(ncpu);
+    if (sysctl(mib, 2, &ncpu, &sz, nullptr, 0) == 0 && ncpu > 0) {
+        phys = linalg_min(logical, as<u32>(ncpu));
+    }
+#elif defined(__linux__)
+    {
         keel::ArenaTemp scratch = keel::get_scratch(nullptr);
         auto txt_res = keel::fs_read_text("/proc/cpuinfo", scratch.allocator());
         if (txt_res.is_ok()) {
@@ -122,21 +248,15 @@ struct InTeamGuard {
             auto sib_res = keel::fs_read_text("/sys/devices/system/cpu/cpu0/topology/thread_siblings_list",
                                               scratch.allocator());
             if (sib_res.is_ok()) {
-                const keel::String& sib = sib_res.value();
-                bool has_smt = false;
-                for (usize i = 0; i < sib.size(); ++i) {
-                    if (sib[i] == ',' || sib[i] == '-') {
-                        has_smt = true;
-                        break;
-                    }
-                }
-                if (has_smt) {
-                    phys = logical / 2u;
+                const u32 smt_way = count_cpulist_entries(sib_res.value().as_ref());
+                if (smt_way >= 2u) {
+                    phys = logical / smt_way;
                     if (phys == 0u) phys = 1u;
                 }
             }
         }
     }
+#endif
 
     if (phys == 0u) phys = 1u;
     u32 expected = 0u;
@@ -146,26 +266,33 @@ struct InTeamGuard {
     return phys;
 }
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
 class LinalgTeamPool {
 public:
-    static constexpr u64 kSpinWindowNs = 2000000ULL;
+    static constexpr u32 kFastSpinIters = 512u;
+    static constexpr u64 kPoliteSpinWindowNs = 400000ULL;
 
-    struct WorkerArg {
+    struct alignas(64) WorkerSlot {
         LinalgTeamPool* pool = nullptr;
         u32 worker_id = 0u;
         u64 init_epoch = 0ULL;
+        keel::Atomic<u64> target_epoch{0ULL};
+        keel::Atomic<u32> sleeping{0u};
+        keel::Mutex mu{};
+        keel::CondVar cv{};
     };
 
     LinalgTeamPool() noexcept = default;
 
     ~LinalgTeamPool() noexcept {
         m_shutdown.store(1u, keel::MemoryOrder::SeqCst);
-        const u64 next_seq = m_seq + 1ULL;
-        m_seq = next_seq;
-        m_state.store(next_seq << 8, keel::MemoryOrder::SeqCst);
-        {
-            keel::LockGuard<keel::Mutex> lk(m_park_mu);
-            m_cv_start.notify_all();
+        for (u32 i = 0u; i < m_spawned_workers; ++i) {
+            WorkerSlot& slot = m_slots[i];
+            keel::LockGuard<keel::Mutex> lk(slot.mu);
+            slot.cv.notify_one();
         }
         for (u32 i = 0u; i < m_spawned_workers; ++i) {
             if (m_workers[i].joinable()) {
@@ -195,11 +322,13 @@ public:
 
         while (m_spawned_workers < want_bg && (m_spawned_workers + 1u) < kMaxTeamThreads) {
             const u32 idx = m_spawned_workers;
-            WorkerArg* warg = &m_args[idx];
-            warg->pool = this;
-            warg->worker_id = idx + 1u;
-            warg->init_epoch = cur_seq;
-            auto spawned = keel::Thread::spawn([warg]() noexcept { warg->pool->worker_loop(warg); }, "keel-la");
+            WorkerSlot* slot = &m_slots[idx];
+            slot->pool = this;
+            slot->worker_id = idx + 1u;
+            slot->init_epoch = cur_seq;
+            slot->target_epoch.store(cur_seq, keel::MemoryOrder::Relaxed);
+            slot->sleeping.store(0u, keel::MemoryOrder::Relaxed);
+            auto spawned = keel::Thread::spawn([slot]() noexcept { slot->pool->worker_loop(slot); }, "keel-la");
             if (!spawned.is_ok()) break;
             m_workers[idx] = keel::move(spawned.value());
             ++m_spawned_workers;
@@ -213,18 +342,24 @@ public:
             return;
         }
 
+        const u32 active_bg = k - 1u;
         TeamBarrier barrier(k);
+        m_active_threads = k;
         m_task_fn = fn;
         m_task_barrier = &barrier;
-        m_remaining.store(k - 1u, keel::MemoryOrder::Relaxed);
+        m_remaining.store(active_bg, keel::MemoryOrder::Relaxed);
         m_caller_sleeping.store(0u, keel::MemoryOrder::Relaxed);
 
         const u64 next_seq = cur_seq + 1ULL;
         m_seq = next_seq;
-        m_state.store((next_seq << 8) | as<u64>(k), keel::MemoryOrder::SeqCst);
-        if (m_sleeping_workers.load(keel::MemoryOrder::SeqCst) > 0u) {
-            keel::LockGuard<keel::Mutex> lk(m_park_mu);
-            m_cv_start.notify_all();
+
+        for (u32 i = 0u; i < active_bg; ++i) {
+            WorkerSlot& slot = m_slots[i];
+            slot.target_epoch.store(next_seq, keel::MemoryOrder::SeqCst);
+            if (slot.sleeping.load(keel::MemoryOrder::SeqCst) != 0u) {
+                keel::LockGuard<keel::Mutex> lk(slot.mu);
+                slot.cv.notify_one();
+            }
         }
 
         {
@@ -232,17 +367,25 @@ public:
             fn(0u, k, barrier);
         }
 
-        for (u32 spin = 0u; spin < 16384u; ++spin) {
+        for (u32 spin = 0u; spin < 2048u; ++spin) {
             if (m_remaining.load(keel::MemoryOrder::Acquire) == 0u) break;
             cpu_pause();
         }
 
         if (m_remaining.load(keel::MemoryOrder::Acquire) != 0u) {
+            for (u32 polite = 0u; polite < 128u; ++polite) {
+                if (m_remaining.load(keel::MemoryOrder::Acquire) == 0u) break;
+                for (u32 p = 0u; p < 32u; ++p) cpu_pause();
+                keel::thread_yield();
+            }
+        }
+
+        if (m_remaining.load(keel::MemoryOrder::Acquire) != 0u) {
             m_caller_sleeping.store(1u, keel::MemoryOrder::SeqCst);
             {
-                keel::LockGuard<keel::Mutex> lk(m_park_mu);
+                keel::LockGuard<keel::Mutex> lk(m_done_mu);
                 while (m_remaining.load(keel::MemoryOrder::SeqCst) != 0u) {
-                    m_cv_done.wait(m_park_mu);
+                    m_cv_done.wait(m_done_mu);
                 }
             }
             m_caller_sleeping.store(0u, keel::MemoryOrder::Relaxed);
@@ -254,86 +397,103 @@ public:
     }
 
 private:
-    void worker_loop(const WorkerArg* warg) noexcept {
-        const u32 id = warg->worker_id;
-        u64 seen_epoch = warg->init_epoch;
+    void worker_loop(WorkerSlot* slot) noexcept {
+        const u32 id = slot->worker_id;
+        u64 seen_epoch = slot->init_epoch;
 
         for (;;) {
-            u64 spin_start_ns = 0ULL;
-            u32 check_div = 0u;
-            u64 cur_state = 0ULL;
+            u64 cur_ep = 0ULL;
             bool woke = false;
 
-            for (;;) {
+            for (u32 fspin = 0u; fspin < kFastSpinIters; ++fspin) {
                 if (m_shutdown.load(keel::MemoryOrder::Acquire) != 0u) return;
-                cur_state = m_state.load(keel::MemoryOrder::Acquire);
-                const u64 cur_ep = cur_state >> 8;
+                cur_ep = slot->target_epoch.load(keel::MemoryOrder::Acquire);
                 if (cur_ep != seen_epoch) {
                     seen_epoch = cur_ep;
                     woke = true;
                     break;
                 }
                 cpu_pause();
-                if ((++check_div & 255u) == 0u) {
-                    const u64 now = keel::monotonic_ns();
-                    if (spin_start_ns == 0ULL) {
-                        spin_start_ns = now;
-                    } else if (now - spin_start_ns >= kSpinWindowNs) {
-                        break;
+            }
+
+            if (!woke) {
+                u64 polite_start_ns = 0ULL;
+                u32 polite_rounds = 0u;
+                for (;;) {
+                    if (m_shutdown.load(keel::MemoryOrder::Acquire) != 0u) return;
+                    for (u32 p = 0u; p < 32u; ++p) {
+                        cur_ep = slot->target_epoch.load(keel::MemoryOrder::Acquire);
+                        if (cur_ep != seen_epoch) {
+                            seen_epoch = cur_ep;
+                            woke = true;
+                            break;
+                        }
+                        cpu_pause();
+                    }
+                    if (woke) break;
+                    keel::thread_yield();
+                    if ((++polite_rounds & 7u) == 0u) {
+                        const u64 now = keel::monotonic_ns();
+                        if (polite_start_ns == 0ULL) {
+                            polite_start_ns = now;
+                        } else if (now - polite_start_ns >= kPoliteSpinWindowNs) {
+                            break;
+                        }
                     }
                 }
             }
 
             if (!woke) {
-                m_sleeping_workers.fetch_add(1u, keel::MemoryOrder::SeqCst);
+                slot->sleeping.store(1u, keel::MemoryOrder::SeqCst);
                 {
-                    keel::LockGuard<keel::Mutex> lk(m_park_mu);
+                    keel::LockGuard<keel::Mutex> lk(slot->mu);
                     while (m_shutdown.load(keel::MemoryOrder::Acquire) == 0u) {
-                        cur_state = m_state.load(keel::MemoryOrder::SeqCst);
-                        if ((cur_state >> 8) != seen_epoch) break;
-                        m_cv_start.wait(m_park_mu);
+                        cur_ep = slot->target_epoch.load(keel::MemoryOrder::SeqCst);
+                        if (cur_ep != seen_epoch) break;
+                        slot->cv.wait(slot->mu);
                     }
                 }
-                m_sleeping_workers.fetch_sub(1u, keel::MemoryOrder::Relaxed);
+                slot->sleeping.store(0u, keel::MemoryOrder::Relaxed);
                 if (m_shutdown.load(keel::MemoryOrder::Acquire) != 0u) return;
-                seen_epoch = cur_state >> 8;
+                seen_epoch = cur_ep;
             }
 
             if (m_shutdown.load(keel::MemoryOrder::Acquire) != 0u) return;
 
-            const u32 active = as<u32>(cur_state & 0xFFULL);
+            const u32 active = m_active_threads;
             if (id < active) {
                 InTeamGuard guard;
                 m_task_fn(id, active, *m_task_barrier);
-                if (m_remaining.fetch_sub(1u, keel::MemoryOrder::SeqCst) == 1u) {
-                    if (m_caller_sleeping.load(keel::MemoryOrder::SeqCst) != 0u) {
-                        keel::LockGuard<keel::Mutex> lk(m_park_mu);
-                        m_cv_done.notify_one();
-                    }
+            }
+            if (m_remaining.fetch_sub(1u, keel::MemoryOrder::SeqCst) == 1u) {
+                if (m_caller_sleeping.load(keel::MemoryOrder::SeqCst) != 0u) {
+                    keel::LockGuard<keel::Mutex> lk(m_done_mu);
+                    m_cv_done.notify_one();
                 }
             }
         }
     }
 
     keel::Mutex m_submit_mu{};
-    keel::Mutex m_park_mu{};
-    keel::CondVar m_cv_start{};
+    keel::Mutex m_done_mu{};
     keel::CondVar m_cv_done{};
 
-    keel::Atomic<u64> m_state{0ULL};
     keel::Atomic<u32> m_remaining{0u};
-    keel::Atomic<u32> m_sleeping_workers{0u};
     keel::Atomic<u32> m_caller_sleeping{0u};
     keel::Atomic<u32> m_shutdown{0u};
 
     keel::FunctionRef<void(u32, u32, TeamBarrier&)> m_task_fn{};
     TeamBarrier* m_task_barrier = nullptr;
     u64 m_seq = 0ULL;
+    u32 m_active_threads = 1u;
 
     keel::Thread m_workers[kMaxTeamThreads]{};
-    WorkerArg m_args[kMaxTeamThreads]{};
+    WorkerSlot m_slots[kMaxTeamThreads]{};
     u32 m_spawned_workers = 0u;
 };
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
 
 [[nodiscard]] inline LinalgTeamPool& global_team_pool() noexcept {
     static LinalgTeamPool s_pool;

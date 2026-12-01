@@ -52,10 +52,12 @@ struct alignas(64) TeamBarrier {
             return;
         }
         u32 spins = 0u;
+        u32 yield_thresh = 2048u;
         while (sense.load(keel::MemoryOrder::Acquire) != next) {
             cpu_pause();
-            if (++spins >= 16384u) {
+            if (++spins >= yield_thresh) {
                 spins = 0u;
+                yield_thresh = 256u;
                 team_yield();
             }
         }
@@ -100,9 +102,9 @@ inline void split_aligned_range(usize total, u32 idx, u32 parts, usize align, us
 
 [[nodiscard]] inline u32 effective_threads(usize work_units, usize min_units_per_thread, u32 max_cap = 0u) noexcept {
 #if defined(KEEL_LINALG_WITH_THREADS)
+    if (min_units_per_thread > 0 && work_units < 2 * min_units_per_thread) return 1u;
     const u32 cfg = g_configured_threads.load(keel::MemoryOrder::Relaxed);
     if (cfg == 1u) return 1u;
-    if (min_units_per_thread > 0 && work_units < 2 * min_units_per_thread) return 1u;
     if (in_parallel_team()) return 1u;
 
     u32 avail = (cfg == 0u) ? get_num_threads() : cfg;

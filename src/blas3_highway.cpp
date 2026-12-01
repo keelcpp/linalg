@@ -386,7 +386,9 @@ void GemmRealKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize 
         return;
     }
 
-    if (transa == MatrixTranspose::NoTrans && transb == MatrixTranspose::NoTrans &&
+    const keel::usize work_units = linalg_detail::gemm_work_units<R>(m, n, k);
+
+    if (work_units < 1800000 && transa == MatrixTranspose::NoTrans && transb == MatrixTranspose::NoTrans &&
         m <= GemmBlocking<R>::kUnpackedMaxM && n <= GemmBlocking<R>::kUnpackedMaxN &&
         k <= GemmBlocking<R>::kUnpackedMaxK) {
         GemmRealUnpackedSmall(m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
@@ -417,10 +419,10 @@ void GemmRealKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize 
 
     const keel::usize m_tiles = (m + mr - 1) / mr;
     const keel::usize n_tiles = (n + nr - 1) / nr;
-    const keel::usize work_units = linalg_detail::gemm_work_units<R>(m, n, k);
     const keel::u32 max_tile_threads =
         as<keel::u32>(keel::min(m_tiles * n_panel_tiles, as<keel::usize>(linalg_detail::kMaxTeamThreads)));
-    const keel::u32 req_threads = linalg_detail::effective_threads(work_units, 2000000, max_tile_threads);
+    const keel::u32 req_threads =
+        (work_units >= 1800000) ? linalg_detail::effective_threads(work_units, 600000, max_tile_threads) : 1u;
 
     keel::u32 tm = 1u;
     keel::u32 tn = 1u;
@@ -431,6 +433,13 @@ void GemmRealKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize 
     (void)n_tiles;
 
     if (actual_threads <= 1u) {
+        if (transa == MatrixTranspose::NoTrans && transb == MatrixTranspose::NoTrans &&
+            m <= GemmBlocking<R>::kUnpackedMaxM && n <= GemmBlocking<R>::kUnpackedMaxN &&
+            k <= GemmBlocking<R>::kUnpackedMaxK) {
+            GemmRealUnpackedSmall(m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+            keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+            return;
+        }
         GemmRealSingle<kMrVec, kNr, R>(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, mr);
         return;
     }
@@ -891,7 +900,9 @@ void GemmComplexKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usi
         return;
     }
 
-    if (transa == MatrixTranspose::NoTrans && transb == MatrixTranspose::NoTrans &&
+    const keel::usize work_units = linalg_detail::gemm_work_units<C>(m, n, k);
+
+    if (work_units < 1800000 && transa == MatrixTranspose::NoTrans && transb == MatrixTranspose::NoTrans &&
         m <= GemmBlocking<C>::kUnpackedMaxM && n <= GemmBlocking<C>::kUnpackedMaxN &&
         k <= GemmBlocking<C>::kUnpackedMaxK) {
         GemmComplexUnpackedSmall(m, n, k, alpha, A, lda, B, ldb, beta, C_mat, ldc);
@@ -948,10 +959,10 @@ void GemmComplexKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usi
 
     const keel::usize m_tiles = (m + mr - 1) / mr;
     const keel::usize n_tiles = (n + nr - 1) / nr;
-    const keel::usize work_units = linalg_detail::gemm_work_units<C>(m, n, k);
     const keel::u32 max_tile_threads =
         as<keel::u32>(keel::min(m_tiles * n_panel_tiles, as<keel::usize>(linalg_detail::kMaxTeamThreads)));
-    const keel::u32 req_threads = linalg_detail::effective_threads(work_units, 2000000, max_tile_threads);
+    const keel::u32 req_threads =
+        (work_units >= 1800000) ? linalg_detail::effective_threads(work_units, 600000, max_tile_threads) : 1u;
 
     keel::u32 tm = 1u;
     keel::u32 tn = 1u;
@@ -963,6 +974,13 @@ void GemmComplexKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usi
     (void)mc_block;
 
     if (actual_threads <= 1u) {
+        if (transa == MatrixTranspose::NoTrans && transb == MatrixTranspose::NoTrans &&
+            m <= GemmBlocking<C>::kUnpackedMaxM && n <= GemmBlocking<C>::kUnpackedMaxN &&
+            k <= GemmBlocking<C>::kUnpackedMaxK) {
+            GemmComplexUnpackedSmall(m, n, k, alpha, A, lda, B, ldb, beta, C_mat, ldc);
+            keel::linalg::linalg_detail::g_last_gemm_threads_used.store(1);
+            return;
+        }
         GemmComplexSingle<kMrRealVec, kNr, C>(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C_mat, ldc, mr);
         return;
     }

@@ -392,7 +392,8 @@ void GemmtRealKernel(MatrixUplo uplo, MatrixTranspose transa, MatrixTranspose tr
     constexpr keel::usize nc_block = GemmBlocking<R>::kNc;
 
     const keel::usize tri_work = linalg_detail::gemm_work_units<R>(n, n, k) / 2;
-    const keel::u32 nt_req = (n >= 64) ? linalg_detail::effective_threads(tri_work, 4500000) : 1u;
+    const keel::u32 nt_req =
+        (n >= 64 && tri_work >= 3000000) ? linalg_detail::effective_threads(tri_work, 1400000) : 1u;
 
     if (nt_req <= 1u) {
         GemmtRealSingle<kMrVec, kNr, R>(uplo, transa, transb, n, k, alpha, A, lda, B, ldb, beta, C, ldc, mr);
@@ -707,7 +708,8 @@ void GemmtComplexKernel(MatrixUplo uplo, MatrixTranspose transa, MatrixTranspose
     constexpr keel::usize nc_block = GemmBlocking<C>::kNc;
 
     const keel::usize tri_work = linalg_detail::gemm_work_units<C>(n, n, k) / 2;
-    const keel::u32 nt_req = (n >= 48) ? linalg_detail::effective_threads(tri_work, 4500000) : 1u;
+    const keel::u32 nt_req =
+        (n >= 48 && tri_work >= 3000000) ? linalg_detail::effective_threads(tri_work, 1400000) : 1u;
 
     if (nt_req <= 1u) {
         GemmtComplexSingle<kMrRealVec, kNr, C>(uplo, transa, transb, n, k, alpha, A, lda, B, ldb, beta, C_mat, ldc,
@@ -832,8 +834,9 @@ void Syr2kRealKernel(MatrixUplo uplo, MatrixTranspose trans, keel::usize n, keel
     constexpr keel::usize kNr = Blas3TileConfig::kRealNr;
     const keel::usize mr = kMrVec * N;
 
-    const keel::usize tri_work = linalg_detail::gemm_work_units<R>(n, n, k) / 2;
-    const keel::u32 nt_req = (n >= 64) ? linalg_detail::effective_threads(tri_work, 4500000) : 1u;
+    const keel::usize tri_work = linalg_detail::gemm_work_units<R>(n, n, k);
+    const keel::u32 nt_req =
+        (n >= 64 && tri_work >= 6000000) ? linalg_detail::effective_threads(tri_work, 2000000) : 1u;
     if (nt_req <= 1u) {
         Syr2kRealSingle<kMrVec, kNr, R>(uplo, trans, n, k, alpha, A, lda, B, ldb, beta, C, ldc, mr);
         return;
@@ -965,8 +968,9 @@ void Syr2kHer2kComplexKernel(MatrixUplo uplo, MatrixTranspose trans, keel::usize
     constexpr keel::usize kNr = Blas3TileConfig::kCplxNr;
     const keel::usize mr = kMrRealVec * (N / 2);
 
-    const keel::usize tri_work = linalg_detail::gemm_work_units<C>(n, n, k) / 2;
-    const keel::u32 nt_req = (n >= 48) ? linalg_detail::effective_threads(tri_work, 4500000) : 1u;
+    const keel::usize tri_work = linalg_detail::gemm_work_units<C>(n, n, k);
+    const keel::u32 nt_req =
+        (n >= 48 && tri_work >= 6000000) ? linalg_detail::effective_threads(tri_work, 2000000) : 1u;
     if (nt_req <= 1u) {
         Syr2kHer2kComplexSingle<kMrRealVec, kNr, C, kIsHerm>(uplo, trans, n, k, alpha, A, lda, B, ldb, beta, C_mat,
                                                              ldc, mr);
@@ -1403,7 +1407,7 @@ void SymmRealKernel(MatrixSide side, MatrixUplo uplo, keel::usize m, keel::usize
     const keel::usize work_units = linalg_detail::gemm_work_units<R>(m, n, k);
     const keel::u32 max_tile_threads =
         as<keel::u32>(keel::min(m_tiles * n_panel_tiles, as<keel::usize>(linalg_detail::kMaxTeamThreads)));
-    const keel::u32 req_threads = linalg_detail::effective_threads(work_units, 2000000, max_tile_threads);
+    const keel::u32 req_threads = linalg_detail::effective_threads(work_units, 600000, max_tile_threads);
 
     keel::u32 tm = 1u;
     keel::u32 tn = 1u;
@@ -1700,7 +1704,7 @@ void SymmHermComplexKernel(MatrixSide side, MatrixUplo uplo, keel::usize m, keel
     const keel::usize work_units = linalg_detail::gemm_work_units<C>(m, n, k);
     const keel::u32 max_tile_threads =
         as<keel::u32>(keel::min(m_tiles * n_panel_tiles, as<keel::usize>(linalg_detail::kMaxTeamThreads)));
-    const keel::u32 req_threads = linalg_detail::effective_threads(work_units, 2000000, max_tile_threads);
+    const keel::u32 req_threads = linalg_detail::effective_threads(work_units, 600000, max_tile_threads);
 
     keel::u32 tm = 1u;
     keel::u32 tn = 1u;
@@ -4159,7 +4163,7 @@ void trsm(
     const usize odim = (side == MatrixSide::Left) ? n : m;
     const usize work = linalg_detail::gemm_work_units<T>(tdim, tdim, odim) / 2;
     const u32 max_t = (odim >= 32) ? as<u32>(odim / 16) : 1u;
-    const u32 nt = (odim >= 32) ? linalg_detail::effective_threads(work, 4500000, max_t) : 1u;
+    const u32 nt = (odim >= 32 && work >= 3000000) ? linalg_detail::effective_threads(work, 1400000, max_t) : 1u;
     if (nt > 1u) {
         const usize calign = (side == MatrixSide::Left) ? 8 : 16;
         linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
@@ -4243,7 +4247,7 @@ void trmm(
     const usize odim = (side == MatrixSide::Left) ? n : m;
     const usize work = linalg_detail::gemm_work_units<T>(tdim, tdim, odim) / 2;
     const u32 max_t = (odim >= 32) ? as<u32>(odim / 16) : 1u;
-    const u32 nt = (odim >= 32) ? linalg_detail::effective_threads(work, 4500000, max_t) : 1u;
+    const u32 nt = (odim >= 32 && work >= 3000000) ? linalg_detail::effective_threads(work, 1400000, max_t) : 1u;
     if (nt > 1u) {
         const usize calign = (side == MatrixSide::Left) ? 8 : 16;
         linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
