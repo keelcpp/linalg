@@ -2,6 +2,12 @@
 
 Production dense linear algebra (BLAS Level 1/2/3, linear solvers, orthogonal & spectral decompositions, Schur/QZ, and matrix functions) for the [keel](https://github.com/keelcpp/keel) C++20 ecosystem — full `f32`, `f64`, `c32`, `c64` support, zero-copy `StridedVecRef` / `StridedMatRef` / `RowMatRef` views, Google Highway SIMD acceleration + physical-core multi-threading across BLAS-1/2/3 and LAPACK, zero STL or C stdlib headers, `-fno-exceptions -fno-rtti` compatible.
 
+## SAST Tools
+
+[![PVS-Studio](https://img.shields.io/badge/PVS--Studio-SAST%20Verified-01a8e5?style=for-the-badge)](https://pvs-studio.com/pvs-studio/?utm_source=website&utm_medium=github&utm_campaign=open_source)
+
+[PVS-Studio](https://pvs-studio.com/pvs-studio/?utm_source=website&utm_medium=github&utm_campaign=open_source) - static code analyzer for Enterprise (C, C++, C#, Go, and Java) and Web (JS and TS) development.
+
 ## Features
 
 - **Unified View & Slice API (`types.h`)**:
