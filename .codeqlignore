@@ -1,0 +1,6 @@
+# Highway SIMD complex kernels operate on C++20 standard-layout Complex<T> as R[2]
+cpp/suspicious-pointer-scaling:src/blas1_highway.cpp
+cpp/suspicious-pointer-scaling:src/blas2_highway.cpp
+cpp/suspicious-pointer-scaling:src/blas3_highway.cpp
+cpp/suspicious-pointer-scaling:src/blas3_microkernels_inl.h
+cpp/suspicious-pointer-scaling:src/trsm_trmm_highway.cpp
