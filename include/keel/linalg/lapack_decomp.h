@@ -2986,4 +2986,35 @@ template <AnyMatView MC, AnyVecView VD, AnyMutVecView VX, AnyMutVecView VRES = M
     );
 }
 
+/// Randomized low-rank SVD approximation `A ~= U(:, 0:r) * diag(S(0:r)) * V(:, 0:r)^T`
+/// given an `n x l` probe matrix `omega` (`l <= min(m, n)`). Returns the truncated rank `r` (`1 <= r <= l`).
+[[nodiscard]] Result<usize> svd_sketch(
+    MatRef<f64> a,
+    MatRef<f64> omega,
+    f64 tol,
+    MutMatRef<f64> u_out,
+    MutArrayRef<f64> s_out,
+    MutMatRef<f64> v_out,
+    Allocator* alloc = nullptr
+);
+
+/// Brand's incremental SVD update of `[U, S, V]` (`m x k`, `k x k`, `n x k`) by appending columns `a_new` (`m x p`, `m >= p`).
+[[nodiscard]] Error svd_append(
+    MatRef<f64> u,
+    MatRef<f64> s_mat,
+    MatRef<f64> v,
+    MatRef<f64> a_new,
+    MutMatRef<f64> u_out,
+    MutArrayRef<f64> s_out,
+    MutMatRef<f64> v_out,
+    Allocator* alloc = nullptr
+);
+
+/// Symmetric Reverse Cuthill-McKee bandwidth-reducing permutation (0-based) for an `n x n` boolean nonzero pattern.
+[[nodiscard]] Error symrcm_order(
+    MatRef<u8> adj_mask,
+    MutArrayRef<usize> order_out,
+    Allocator* alloc = nullptr
+);
+
 } // namespace keel::linalg
