@@ -332,6 +332,22 @@ void gemmt(
     usize ldc
 ) noexcept;
 
+/// Out-of-place cache-blocked SIMD + multi-threaded 2D column-major matrix transpose
+/// (`[rows x cols] -> [cols x rows]`) for arbitrary fixed-width element sizes (1, 2, 4, 8, 16, ... bytes).
+void transpose_bytes_2d(const void* src, void* dst, usize rows, usize cols, usize elem_size) noexcept;
+
+/// Out-of-place cache-blocked 2D column-major complex transpose (`conjugate = false` for A.' or `true` for A').
+template <ComplexScalar C>
+void transpose_complex_2d(const C* src, C* dst, usize rows, usize cols, bool conjugate = false) noexcept;
+
+template <typename T>
+inline void transpose_2d(const T* src, T* dst, usize rows, usize cols) noexcept {
+    transpose_bytes_2d(src, dst, rows, cols, sizeof(T));
+}
+
+extern template void transpose_complex_2d<c32>(const c32*, c32*, usize, usize, bool) noexcept;
+extern template void transpose_complex_2d<c64>(const c64*, c64*, usize, usize, bool) noexcept;
+
 extern template void gemm<f32>(
     MatrixTranspose, MatrixTranspose, usize, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize
 ) noexcept;
@@ -1641,6 +1657,20 @@ template <AnyMatView MA, AnyMatView MB, AnyMutMatView MC>
         StridedMatRef<T>(a), MatrixTranspose::NoTrans, StridedMatRef<T>(b), MatrixTranspose::NoTrans, uplo, alpha, beta,
         MutStridedMatRef<T>(c)
     );
+}
+
+template <LinalgScalar T>
+[[nodiscard]] inline Error transpose(MatRef<T> src, MutMatRef<T> dst, bool conjugate = false) noexcept {
+    if (dst.rows() != src.cols() || dst.cols() != src.rows()) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if constexpr (ComplexScalar<T>) {
+        blas::transpose_complex_2d<T>(src.data(), dst.data(), src.rows(), src.cols(), conjugate);
+    } else {
+        (void)conjugate;
+        blas::transpose_2d<T>(src.data(), dst.data(), src.rows(), src.cols());
+    }
+    return Error::ok();
 }
 
 } // namespace keel::linalg

@@ -7140,6 +7140,66 @@ PostExitPoolRegressionGuard g_post_exit_pool_guard{};
 
 } // namespace
 
+namespace {
+void test_transpose_and_k_split_gemm() {
+    using namespace keel::linalg;
+    // 1. Transpose across 1B, 2B, 4B, 8B, and 16B (plain & conjugate)
+    {
+        const keel::usize rows = 71, cols = 83;
+        keel::Array<keel::u8> a8(rows * cols), b8(rows * cols);
+        keel::Array<keel::u16> a16(rows * cols), b16(rows * cols);
+        keel::Array<keel::f32> a32(rows * cols), b32(rows * cols);
+        keel::Array<keel::f64> a64(rows * cols), b64(rows * cols);
+        keel::Array<keel::c64> ac(rows * cols), bc_plain(rows * cols), bc_conj(rows * cols);
+        for (keel::usize j = 0; j < cols; ++j) {
+            for (keel::usize i = 0; i < rows; ++i) {
+                const keel::usize idx = i + j * rows;
+                a8[idx] = keel::as<keel::u8>((i * 7 + j * 13) & 255);
+                a16[idx] = keel::as<keel::u16>(i * 101 + j);
+                a32[idx] = keel::as<keel::f32>(det_val(i, j, 51));
+                a64[idx] = det_val(i, j, 52);
+                ac[idx] = det_cval(i, j, 53);
+            }
+        }
+        blas::transpose_bytes_2d(a8.data(), b8.data(), rows, cols, 1);
+        blas::transpose_bytes_2d(a16.data(), b16.data(), rows, cols, 2);
+        CHECK(transpose(keel::MatRef<keel::f32>(a32.as_ref(), rows, cols), keel::MutMatRef<keel::f32>(b32.as_mut_ref(), cols, rows)).is_ok());
+        CHECK(transpose(keel::MatRef<keel::f64>(a64.as_ref(), rows, cols), keel::MutMatRef<keel::f64>(b64.as_mut_ref(), cols, rows)).is_ok());
+        CHECK(transpose(keel::MatRef<keel::c64>(ac.as_ref(), rows, cols), keel::MutMatRef<keel::c64>(bc_plain.as_mut_ref(), cols, rows), false).is_ok());
+        CHECK(transpose(keel::MatRef<keel::c64>(ac.as_ref(), rows, cols), keel::MutMatRef<keel::c64>(bc_conj.as_mut_ref(), cols, rows), true).is_ok());
+
+        for (keel::usize j = 0; j < cols; ++j) {
+            for (keel::usize i = 0; i < rows; ++i) {
+                const keel::usize s = i + j * rows;
+                const keel::usize d = j + i * cols;
+                CHECK(b8[d] == a8[s]);
+                CHECK(b16[d] == a16[s]);
+                CHECK(b32[d] == a32[s]);
+                CHECK(b64[d] == a64[s]);
+                CHECK(bc_plain[d] == ac[s]);
+                CHECK(bc_conj[d] == keel::conj(ac[s]));
+            }
+        }
+    }
+
+    // 2. Tall-skinny inner-product GEMM K-split (m=16, n=16, k=8192)
+    {
+        const keel::u32 saved_nt = get_num_threads();
+        const keel::usize m = 16, n = 16, k = 8192;
+        keel::Array<keel::f64> A(m * k), B(k * n), C_1t(m * n, 2.0), C_mt(m * n, 2.0);
+        for (keel::usize i = 0; i < A.size(); ++i) A[i] = det_val(i, 1, 701);
+        for (keel::usize i = 0; i < B.size(); ++i) B[i] = det_val(i, 2, 702);
+
+        set_num_threads(1u);
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, k, 1.5, A.data(), m, B.data(), k, -0.5, C_1t.data(), m);
+        set_num_threads(4u);
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, m, n, k, 1.5, A.data(), m, B.data(), k, -0.5, C_mt.data(), m);
+        CHECK(max_diff(C_1t.data(), C_mt.data(), m * n) < 1e-10);
+        set_num_threads(saved_nt);
+    }
+}
+} // namespace
+
 int main(int argc, char** argv) {
     if (argc >= 3 && keel::StringRef(argv[1]) == "--dump-ref") {
         return dump_reference(keel::StringRef(argv[2]));
@@ -7173,6 +7233,7 @@ int main(int argc, char** argv) {
     test_api_v1_2_strided_and_new_wrappers();
     test_api_v1_3_strided_matfun_and_specialist();
     test_pkg7_concurrency_and_boundary_stress();
+    test_transpose_and_k_split_gemm();
 
     if (g_failures == 0) {
         keel::println("All keel::linalg::linalg tests passed.");

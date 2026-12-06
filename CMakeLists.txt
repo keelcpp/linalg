@@ -83,6 +83,7 @@ if(KEEL_LINALG_WITH_HIGHWAY)
         src/blas2_highway.cpp
         src/blas3_highway.cpp
         src/symm_syrk_highway.cpp
+        src/transpose_highway.cpp
         src/trsm_trmm_highway.cpp
     )
 else()
@@ -90,6 +91,7 @@ else()
         src/blas1_portable.cpp
         src/blas2_portable.cpp
         src/blas3_portable.cpp
+        src/transpose_portable.cpp
         src/trsm_syrk_portable.cpp
     )
 endif()

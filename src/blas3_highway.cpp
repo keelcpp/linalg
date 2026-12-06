@@ -1730,6 +1730,95 @@ static void gemm_vec_n1_blas1(MatrixTranspose transa, MatrixTranspose transb, ke
 }
 
 template <LinalgScalar T>
+static bool try_gemm_k_split(
+    MatrixTranspose trans_a,
+    MatrixTranspose trans_b,
+    usize m,
+    usize n,
+    usize k,
+    ScalarOf<T> alpha,
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    ScalarOf<T> beta,
+    T* c,
+    usize ldc
+) noexcept {
+    if (m == 0 || n == 0 || m > 64 || n > 64 || k < 1024) {
+        return false;
+    }
+    if (alpha == T(0)) {
+        return false;
+    }
+    const usize mnk = linalg_detail::saturating_mul(m, linalg_detail::saturating_mul(n, k));
+    if (mnk < usize{1048576}) {
+        return false;
+    }
+    const usize target_chunks = keel::min<usize>(usize{16}, (k + usize{511}) / usize{512});
+    if (target_chunks < 2) {
+        return false;
+    }
+    const usize work_units = linalg_detail::gemm_work_units<T>(m, n, k);
+    const u32 nt = linalg_detail::effective_threads(work_units, usize{262144}, as<u32>(target_chunks));
+    if (nt <= 1u) {
+        return false;
+    }
+    const usize mn = m * n;
+    const usize k_step = (k + target_chunks - 1) / target_chunks;
+    const usize n_chk = (k + k_step - 1) / k_step;
+    if (n_chk < 2) {
+        return false;
+    }
+    ArenaTemp scratch = get_scratch(nullptr);
+    MutArrayRef<T> partials = scratch.alloc_slice<T>(n_chk * mn, 64);
+    if (partials.size() != n_chk * mn) {
+        return false;
+    }
+    T* part_ptr = partials.data();
+    usize used_nt = 1;
+    linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier& /*bar*/) noexcept {
+        if (tid == 0u) {
+            used_nt = as<usize>(actual_nt);
+        }
+        usize c0 = 0;
+        usize c1 = 0;
+        linalg_detail::split_range(n_chk, tid, actual_nt, c0, c1);
+        for (usize ci = c0; ci < c1; ++ci) {
+            const usize k_beg = ci * k_step;
+            const usize k_len = keel::min<usize>(k_step, k - k_beg);
+            const T* sub_a = (trans_a == MatrixTranspose::NoTrans) ? (a + k_beg * lda) : (a + k_beg);
+            const T* sub_b = (trans_b == MatrixTranspose::NoTrans) ? (b + k_beg) : (b + k_beg * ldb);
+            gemm<T>(trans_a, trans_b, m, n, k_len, alpha, sub_a, lda, sub_b, ldb, T(0), part_ptr + ci * mn, m);
+        }
+    });
+
+    const bool beta_zero = (beta == T(0));
+    const bool beta_one = (beta == T(1));
+    for (usize j = 0; j < n; ++j) {
+        T* c_col = c + j * ldc;
+        const T* p0_col = part_ptr + j * m;
+        if (beta_zero) {
+            for (usize i = 0; i < m; ++i) c_col[i] = p0_col[i];
+        } else if (beta_one) {
+            for (usize i = 0; i < m; ++i) c_col[i] += p0_col[i];
+        } else {
+            for (usize i = 0; i < m; ++i) c_col[i] = beta * c_col[i] + p0_col[i];
+        }
+    }
+    for (usize ci = 1; ci < n_chk; ++ci) {
+        const T* pc_base = part_ptr + ci * mn;
+        for (usize j = 0; j < n; ++j) {
+            T* c_col = c + j * ldc;
+            const T* pc_col = pc_base + j * m;
+            for (usize i = 0; i < m; ++i) c_col[i] += pc_col[i];
+        }
+    }
+    keel::linalg::linalg_detail::g_last_gemm_threads_used.store(used_nt);
+    return true;
+}
+
+template <LinalgScalar T>
 void gemm(
     MatrixTranspose trans_a,
     MatrixTranspose trans_b,
@@ -1746,6 +1835,10 @@ void gemm(
     usize ldc
 ) noexcept {
     if (m == 0 || n == 0) {
+        return;
+    }
+
+    if (try_gemm_k_split<T>(trans_a, trans_b, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)) {
         return;
     }
 
