@@ -1295,4 +1295,371 @@ Error lu_unpack(MatRef<c64> lu, ArrayRef<i32> piv, MutMatRef<c64> l_out, MutMatR
     return lu_unpack_impl(lu, piv, l_out, u_out, p_out, alloc);
 }
 
+namespace {
+
+template <typename T>
+bool is_banded_impl(MatRef<T> a, i64 lower, i64 upper) noexcept {
+    const i64 rows = as<i64>(a.rows());
+    const i64 cols = as<i64>(a.cols());
+    if (rows == 0 || cols == 0) return true;
+    const usize rs = a.rows();
+    const T* p = a.data();
+    for (i64 j = 0; j < cols; ++j) {
+        for (i64 i = 0; i < rows; ++i) {
+            if (j - i > upper || i - j > lower) {
+                const T v = p[as<usize>(i) + as<usize>(j) * rs];
+                if constexpr (kIsComplex<T>) {
+                    if (v.real() != 0.0 || v.imag() != 0.0) return false;
+                } else {
+                    if (v != 0.0) return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+template <typename T>
+bool is_symmetric_exact_impl(MatRef<T> a, bool skew) noexcept {
+    const usize rows = a.rows();
+    const usize cols = a.cols();
+    if (rows != cols) return false;
+    const T* p = a.data();
+    for (usize j = 0u; j < cols; ++j) {
+        for (usize i = 0u; i <= j; ++i) {
+            const T aij = p[i + j * rows];
+            const T aji = p[j + i * rows];
+            const T want = skew ? -aji : aji;
+            if (aij != want) return false;
+        }
+    }
+    return true;
+}
+
+template <typename T>
+Pair<i64, i64> matrix_bandwidth_impl(MatRef<T> a) noexcept {
+    const i64 rows = as<i64>(a.rows());
+    const i64 cols = as<i64>(a.cols());
+    i64 lower = 0;
+    i64 upper = 0;
+    if (rows == 0 || cols == 0) return {0, 0};
+    const usize rs = a.rows();
+    const T* p = a.data();
+    for (i64 j = 0; j < cols; ++j) {
+        for (i64 i = 0; i < rows; ++i) {
+            const T v = p[as<usize>(i) + as<usize>(j) * rs];
+            bool zero_entry = false;
+            if constexpr (kIsComplex<T>) {
+                zero_entry = (v.real() == 0.0 && v.imag() == 0.0);
+            } else {
+                zero_entry = (v == 0.0);
+            }
+            if (zero_entry) continue;
+            const i64 d = i - j;
+            if (d > 0) {
+                if (d > lower) lower = d;
+            } else {
+                if (-d > upper) upper = -d;
+            }
+        }
+    }
+    return {lower, upper};
+}
+
+template <typename StrideFn>
+f64 stride_p_norm(StrideFn&& get_elem, usize n, f64 p) noexcept {
+    if (n == 0u) return 0.0;
+    if (keel::is_inf(p) && p > 0.0) {
+        f64 mx = 0.0;
+        for (usize k = 0u; k < n; ++k) {
+            const f64 v = get_elem(k);
+            if (keel::is_nan(v)) return Limits<f64>::quiet_nan();
+            if (v > mx) mx = v;
+        }
+        return mx;
+    }
+    if (keel::is_inf(p) && p < 0.0) {
+        f64 mn = Limits<f64>::infinity();
+        for (usize k = 0u; k < n; ++k) {
+            const f64 v = get_elem(k);
+            if (keel::is_nan(v)) return Limits<f64>::quiet_nan();
+            if (v < mn) mn = v;
+        }
+        return mn;
+    }
+    if (p == 2.0) {
+        f64 s = 0.0;
+        for (usize k = 0u; k < n; ++k) {
+            const f64 v = get_elem(k);
+            s += v * v;
+        }
+        return keel::sqrt(s);
+    }
+    if (p == 1.0) {
+        f64 s = 0.0;
+        for (usize k = 0u; k < n; ++k) s += get_elem(k);
+        return s;
+    }
+    f64 s = 0.0;
+    for (usize k = 0u; k < n; ++k) s += keel::pow(get_elem(k), p);
+    return keel::pow(s, 1.0 / p);
+}
+
+template <typename T>
+f64 matrix_norm_1_impl(MatRef<T> a) noexcept {
+    const usize m = a.rows();
+    const usize n = a.cols();
+    const T* p = a.data();
+    f64 mx = 0.0;
+    for (usize j = 0u; j < n; ++j) {
+        f64 s = 0.0;
+        for (usize i = 0u; i < m; ++i) s += keel::abs(p[i + j * m]);
+        if (keel::is_nan(s)) return s;
+        if (s > mx) mx = s;
+    }
+    return mx;
+}
+
+template <typename T>
+f64 matrix_norm_inf_impl(MatRef<T> a) noexcept {
+    const usize m = a.rows();
+    const usize n = a.cols();
+    const T* p = a.data();
+    f64 mx = 0.0;
+    for (usize i = 0u; i < m; ++i) {
+        f64 s = 0.0;
+        for (usize j = 0u; j < n; ++j) s += keel::abs(p[i + j * m]);
+        if (keel::is_nan(s)) return s;
+        if (s > mx) mx = s;
+    }
+    return mx;
+}
+
+template <typename T>
+f64 matrix_norm_fro_impl(MatRef<T> a) noexcept {
+    const usize total = a.rows() * a.cols();
+    const T* p = a.data();
+    f64 s = 0.0;
+    for (usize i = 0u; i < total; ++i) {
+        const f64 av = keel::abs(p[i]);
+        s += av * av;
+    }
+    return keel::sqrt(s);
+}
+
+template <typename T>
+void vecnorm_2d_impl(MatRef<T> a, f64 p, usize axis, MutArrayRef<f64> out) noexcept {
+    const usize rows = a.rows();
+    const usize cols = a.cols();
+    const T* d = a.data();
+    if (axis == 0u) {
+        for (usize j = 0u; j < cols; ++j) {
+            out[j] = stride_p_norm([&](usize k) { return keel::abs(d[k + j * rows]); }, rows, p);
+        }
+    } else {
+        for (usize i = 0u; i < rows; ++i) {
+            out[i] = stride_p_norm([&](usize k) { return keel::abs(d[i + k * rows]); }, cols, p);
+        }
+    }
+}
+
+bool cluster_select(c64 lambda, EigenClusterDomain domain) noexcept {
+    switch (domain) {
+    case EigenClusterDomain::LeftHalfPlane:    return lambda.real() < 0.0;
+    case EigenClusterDomain::RightHalfPlane:   return lambda.real() > 0.0;
+    case EigenClusterDomain::UnitDiskInterior: return keel::abs(lambda) < 1.0;
+    case EigenClusterDomain::UnitDiskExterior: return keel::abs(lambda) > 1.0;
+    }
+    return false;
+}
+
+template <typename T>
+void ldl_lower_to_upper_impl(MatRef<T> l_lower, MutMatRef<T> u_out) noexcept {
+    const usize n = l_lower.rows();
+    const T* src = l_lower.data();
+    T* dst = u_out.data();
+    keel::fill_n(dst, n * n, zero_val<T>());
+    for (usize j = 0u; j < n; ++j) {
+        for (usize i = 0u; i <= j; ++i) {
+            dst[i + j * n] = conj_val(src[j + i * n]);
+        }
+    }
+}
+
+template <typename T>
+f64 extract_sv_diag_impl(MatRef<T> s_mat, MutArrayRef<f64> sigma_out) noexcept {
+    const usize srows = s_mat.rows();
+    const usize k = linalg_detail::linalg_min(linalg_detail::linalg_min(srows, s_mat.cols()), sigma_out.size());
+    const T* sd = s_mat.data();
+    f64 mx = 0.0;
+    for (usize i = 0u; i < k; ++i) {
+        const f64 v = keel::abs(sd[i + i * srows]);
+        sigma_out[i] = v;
+        if (v > mx) mx = v;
+    }
+    return mx;
+}
+
+} // namespace
+
+bool is_banded(MatRef<f64> a, i64 lower, i64 upper) noexcept {
+    return is_banded_impl(a, lower, upper);
+}
+
+bool is_banded(MatRef<c64> a, i64 lower, i64 upper) noexcept {
+    return is_banded_impl(a, lower, upper);
+}
+
+bool is_symmetric_exact(MatRef<f64> a, bool skew) noexcept {
+    return is_symmetric_exact_impl(a, skew);
+}
+
+bool is_symmetric_exact(MatRef<c64> a, bool skew) noexcept {
+    return is_symmetric_exact_impl(a, skew);
+}
+
+bool is_hermitian_exact(MatRef<c64> a, bool skew) noexcept {
+    const usize rows = a.rows();
+    const usize cols = a.cols();
+    if (rows != cols) return false;
+    const c64* p = a.data();
+    for (usize j = 0u; j < cols; ++j) {
+        for (usize i = 0u; i <= j; ++i) {
+            const c64 aij = p[i + j * rows];
+            const c64 conj_aji = keel::conj(p[j + i * rows]);
+            const c64 want = skew ? -conj_aji : conj_aji;
+            if (aij != want) return false;
+        }
+    }
+    return true;
+}
+
+bool has_real_diagonal(MatRef<c64> a, f64 imag_tol) noexcept {
+    const usize k = linalg_detail::linalg_min(a.rows(), a.cols());
+    const usize rows = a.rows();
+    const c64* p = a.data();
+    for (usize j = 0u; j < k; ++j) {
+        if (keel::abs(p[j + j * rows].imag()) > imag_tol) return false;
+    }
+    return true;
+}
+
+Pair<i64, i64> matrix_bandwidth(MatRef<f64> a) noexcept {
+    return matrix_bandwidth_impl(a);
+}
+
+Pair<i64, i64> matrix_bandwidth(MatRef<c64> a) noexcept {
+    return matrix_bandwidth_impl(a);
+}
+
+f64 vector_p_norm(ArrayRef<f64> x, f64 p) noexcept {
+    const f64* d = x.data();
+    return stride_p_norm([&](usize k) { return keel::abs(d[k]); }, x.size(), p);
+}
+
+f64 vector_p_norm(ArrayRef<c64> x, f64 p) noexcept {
+    const c64* d = x.data();
+    return stride_p_norm([&](usize k) { return keel::abs(d[k]); }, x.size(), p);
+}
+
+f64 matrix_norm_1(MatRef<f64> a) noexcept {
+    return matrix_norm_1_impl(a);
+}
+
+f64 matrix_norm_1(MatRef<c64> a) noexcept {
+    return matrix_norm_1_impl(a);
+}
+
+f64 matrix_norm_inf(MatRef<f64> a) noexcept {
+    return matrix_norm_inf_impl(a);
+}
+
+f64 matrix_norm_inf(MatRef<c64> a) noexcept {
+    return matrix_norm_inf_impl(a);
+}
+
+f64 matrix_norm_fro(MatRef<f64> a) noexcept {
+    return matrix_norm_fro_impl(a);
+}
+
+f64 matrix_norm_fro(MatRef<c64> a) noexcept {
+    return matrix_norm_fro_impl(a);
+}
+
+void vecnorm_2d(MatRef<f64> a, f64 p, usize axis, MutArrayRef<f64> out) noexcept {
+    vecnorm_2d_impl(a, p, axis, out);
+}
+
+void vecnorm_2d(MatRef<c64> a, f64 p, usize axis, MutArrayRef<f64> out) noexcept {
+    vecnorm_2d_impl(a, p, axis, out);
+}
+
+bool parse_eigen_cluster_domain(StringRef domain, EigenClusterDomain& out) noexcept {
+    if (domain == "lhp") { out = EigenClusterDomain::LeftHalfPlane; return true; }
+    if (domain == "rhp") { out = EigenClusterDomain::RightHalfPlane; return true; }
+    if (domain == "uip") { out = EigenClusterDomain::UnitDiskInterior; return true; }
+    if (domain == "uop") { out = EigenClusterDomain::UnitDiskExterior; return true; }
+    return false;
+}
+
+void ordschur_domain_mask(MatRef<c64> t, EigenClusterDomain domain, MutArrayRef<u8> select_out) noexcept {
+    const usize n = t.rows();
+    const usize k = linalg_detail::linalg_min(linalg_detail::linalg_min(n, t.cols()), select_out.size());
+    const c64* td = t.data();
+    for (usize i = 0u; i < k; ++i) {
+        select_out[i] = cluster_select(td[i + i * n], domain) ? u8{1} : u8{0};
+    }
+}
+
+void ordqz_domain_mask(MatRef<c64> aa, MatRef<c64> bb, EigenClusterDomain domain, MutArrayRef<u8> select_out) noexcept {
+    const usize n = aa.rows();
+    const usize k = linalg_detail::linalg_min(linalg_detail::linalg_min(n, bb.rows()), select_out.size());
+    const c64* ad = aa.data();
+    const c64* bd = bb.data();
+    for (usize i = 0u; i < k; ++i) {
+        const c64 a = ad[i + i * n];
+        const c64 b = bd[i + i * bb.rows()];
+        const c64 lambda = (b != c64(0.0, 0.0)) ? (a / b) : c64(1e15, 0.0);
+        select_out[i] = cluster_select(lambda, domain) ? u8{1} : u8{0};
+    }
+}
+
+void ldl_lower_to_upper(MatRef<f64> l_lower, MutMatRef<f64> u_out) noexcept {
+    ldl_lower_to_upper_impl(l_lower, u_out);
+}
+
+void ldl_lower_to_upper(MatRef<c64> l_lower, MutMatRef<c64> u_out) noexcept {
+    ldl_lower_to_upper_impl(l_lower, u_out);
+}
+
+f64 extract_sv_diag(MatRef<f64> s_mat, MutArrayRef<f64> sigma_out) noexcept {
+    return extract_sv_diag_impl(s_mat, sigma_out);
+}
+
+f64 extract_sv_diag(MatRef<c64> s_mat, MutArrayRef<f64> sigma_out) noexcept {
+    return extract_sv_diag_impl(s_mat, sigma_out);
+}
+
+usize count_sv_above(MatRef<f64> s_mat, f64 cutoff) noexcept {
+    const usize srows = s_mat.rows();
+    const usize k = linalg_detail::linalg_min(srows, s_mat.cols());
+    const f64* sd = s_mat.data();
+    usize r = 0u;
+    for (usize i = 0u; i < k; ++i) {
+        if (sd[i + i * srows] > cutoff) ++r;
+    }
+    return r;
+}
+
+f64 clamped_min_sv(ArrayRef<f64> sigma) noexcept {
+    if (sigma.empty()) return 0.0;
+    f64 smin = sigma[0];
+    for (usize i = 1u; i < sigma.size(); ++i) {
+        if (sigma[i] < smin) smin = sigma[i];
+    }
+    if (smin > 1.0) smin = 1.0;
+    if (smin < 0.0) smin = 0.0;
+    return smin;
+}
+
 } // namespace keel::linalg

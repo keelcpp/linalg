@@ -2473,14 +2473,21 @@ template <LinalgScalar T>
     MutMatRef<ScalarOf<T>> r_out,
     Allocator* alloc = nullptr
 ) {
-    const usize m = r_in.rows();
-    const usize n = r_in.cols();
-    if (n == Limits<usize>::kMax) return Error{ErrorCode::Overflow};
-    if (col > n || q_in.rows() != m || q_in.cols() != m || x.size() != m || q_out.rows() != m ||
-        q_out.cols() != m || r_out.rows() != m || r_out.cols() != (n + 1)) {
+    const usize m = q_in.rows();
+    if (q_in.cols() != m || x.size() != m || q_out.rows() != m || q_out.cols() != m) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (m == 0) return Error::ok();
+    if (m == 0) {
+        if (col != 0 || !r_in.empty() || !r_out.empty()) {
+            return Error{ErrorCode::InvalidArgument};
+        }
+        return Error::ok();
+    }
+    const usize n = r_in.empty() ? usize{0} : r_in.cols();
+    if (n == Limits<usize>::kMax) return Error{ErrorCode::Overflow};
+    if ((!r_in.empty() && r_in.rows() != m) || col > n || r_out.rows() != m || r_out.cols() != (n + 1)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
     detail::qr_insert_col(q_in.data(), r_in.data(), m, n, col, x.data(), q_out.data(), r_out.data(), alloc);
     return Error::ok();
 }
@@ -2568,13 +2575,19 @@ template <LinalgScalar T>
     MutMatRef<ScalarOf<T>> q_out,
     MutMatRef<ScalarOf<T>> r_out
 ) noexcept {
-    const usize m = r_in.rows();
-    const usize n = r_in.cols();
-    if (n == 0 || col >= n || q_in.rows() != m || q_in.cols() != m || q_out.rows() != m || q_out.cols() != m ||
-        r_out.rows() != m || r_out.cols() != (n - 1)) {
+    if (r_in.empty()) {
         return Error{ErrorCode::InvalidArgument};
     }
-    if (m == 0) return Error::ok();
+    const usize m = r_in.rows();
+    const usize n = r_in.cols();
+    if (col >= n || q_in.rows() != m || q_in.cols() != m || q_out.rows() != m || q_out.cols() != m) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 1) {
+        if (!r_out.empty()) return Error{ErrorCode::InvalidArgument};
+    } else if (r_out.rows() != m || r_out.cols() != (n - 1)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
     detail::qr_delete_col(q_in.data(), r_in.data(), m, n, col, q_out.data(), r_out.data());
     return Error::ok();
 }
@@ -2650,11 +2663,20 @@ template <LinalgScalar T>
     MutMatRef<ScalarOf<T>> q_out,
     MutMatRef<ScalarOf<T>> r_out
 ) noexcept {
-    const usize m = r_in.rows();
-    const usize n = r_in.cols();
-    if (m == Limits<usize>::kMax) return Error{ErrorCode::Overflow};
-    if (row > m || q_in.rows() != m || q_in.cols() != m || x.size() != n || q_out.rows() != (m + 1) ||
-        q_out.cols() != (m + 1) || r_out.rows() != (m + 1) || r_out.cols() != n) {
+    const usize m1 = q_out.rows();
+    if (m1 == 0 || q_out.cols() != m1) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    const usize m = m1 - 1;
+    const usize n = x.size();
+    if (row > m) return Error{ErrorCode::InvalidArgument};
+    if (m == 0 ? !q_in.empty() : (q_in.rows() != m || q_in.cols() != m)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if ((m == 0 || n == 0) ? !r_in.empty() : (r_in.rows() != m || r_in.cols() != n)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if ((n == 0) ? !r_out.empty() : (r_out.rows() != m1 || r_out.cols() != n)) {
         return Error{ErrorCode::InvalidArgument};
     }
     detail::qr_insert_row(q_in.data(), r_in.data(), m, n, row, x.data(), q_out.data(), r_out.data());
@@ -2744,10 +2766,22 @@ template <LinalgScalar T>
     MutMatRef<ScalarOf<T>> r_out,
     Allocator* alloc = nullptr
 ) {
-    const usize m = r_in.rows();
-    const usize n = r_in.cols();
-    if (m == 0 || row >= m || q_in.rows() != m || q_in.cols() != m || q_out.rows() != (m - 1) ||
-        q_out.cols() != (m - 1) || r_out.rows() != (m - 1) || r_out.cols() != n) {
+    const usize m = q_in.rows();
+    if (m == 0 || row >= m || q_in.cols() != m) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    const usize n = r_in.empty() ? usize{0} : r_in.cols();
+    if (!r_in.empty() && r_in.rows() != m) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (m == 1) {
+        if (!q_out.empty() || !r_out.empty()) return Error{ErrorCode::InvalidArgument};
+        return Error::ok();
+    }
+    if (q_out.rows() != (m - 1) || q_out.cols() != (m - 1)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if ((n == 0) ? !r_out.empty() : (r_out.rows() != (m - 1) || r_out.cols() != n)) {
         return Error{ErrorCode::InvalidArgument};
     }
     detail::qr_delete_row(q_in.data(), r_in.data(), m, n, row, q_out.data(), r_out.data(), alloc);

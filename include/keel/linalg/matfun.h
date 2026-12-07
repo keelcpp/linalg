@@ -7,6 +7,7 @@
 #include "keel/md_ref.h"
 #include "keel/memory.h"
 #include "keel/ref.h"
+#include "keel/string.h"
 
 namespace keel::linalg::detail {
 
@@ -491,6 +492,274 @@ template <AnyMatView MA, AnyVecView VV, AnyMutVecView VOUT>
     MutMatRef<c64> l_out,
     MutMatRef<c64> u_out,
     MutMatRef<f64> p_out,
+    Allocator* alloc = nullptr
+);
+
+// ============================================================================
+// Matrix Structure Predicates, Norms & Decomposition Utilities
+// ============================================================================
+
+[[nodiscard]] bool is_banded(MatRef<f64> a, i64 lower, i64 upper) noexcept;
+[[nodiscard]] bool is_banded(MatRef<c64> a, i64 lower, i64 upper) noexcept;
+[[nodiscard]] bool is_symmetric_exact(MatRef<f64> a, bool skew = false) noexcept;
+[[nodiscard]] bool is_symmetric_exact(MatRef<c64> a, bool skew = false) noexcept;
+[[nodiscard]] bool is_hermitian_exact(MatRef<c64> a, bool skew = false) noexcept;
+[[nodiscard]] bool has_real_diagonal(MatRef<c64> a, f64 imag_tol = 0.0) noexcept;
+[[nodiscard]] Pair<i64, i64> matrix_bandwidth(MatRef<f64> a) noexcept;
+[[nodiscard]] Pair<i64, i64> matrix_bandwidth(MatRef<c64> a) noexcept;
+
+[[nodiscard]] f64 vector_p_norm(ArrayRef<f64> x, f64 p) noexcept;
+[[nodiscard]] f64 vector_p_norm(ArrayRef<c64> x, f64 p) noexcept;
+[[nodiscard]] f64 matrix_norm_1(MatRef<f64> a) noexcept;
+[[nodiscard]] f64 matrix_norm_1(MatRef<c64> a) noexcept;
+[[nodiscard]] f64 matrix_norm_inf(MatRef<f64> a) noexcept;
+[[nodiscard]] f64 matrix_norm_inf(MatRef<c64> a) noexcept;
+[[nodiscard]] f64 matrix_norm_fro(MatRef<f64> a) noexcept;
+[[nodiscard]] f64 matrix_norm_fro(MatRef<c64> a) noexcept;
+void vecnorm_2d(MatRef<f64> a, f64 p, usize axis, MutArrayRef<f64> out) noexcept;
+void vecnorm_2d(MatRef<c64> a, f64 p, usize axis, MutArrayRef<f64> out) noexcept;
+
+enum class EigenClusterDomain : u8 {
+    LeftHalfPlane = 0,
+    RightHalfPlane,
+    UnitDiskInterior,
+    UnitDiskExterior
+};
+
+[[nodiscard]] bool parse_eigen_cluster_domain(StringRef domain, EigenClusterDomain& out) noexcept;
+void ordschur_domain_mask(MatRef<c64> t, EigenClusterDomain domain, MutArrayRef<u8> select_out) noexcept;
+void ordqz_domain_mask(MatRef<c64> aa, MatRef<c64> bb, EigenClusterDomain domain, MutArrayRef<u8> select_out) noexcept;
+
+void ldl_lower_to_upper(MatRef<f64> l_lower, MutMatRef<f64> u_out) noexcept;
+void ldl_lower_to_upper(MatRef<c64> l_lower, MutMatRef<c64> u_out) noexcept;
+
+[[nodiscard]] f64 extract_sv_diag(MatRef<f64> s_mat, MutArrayRef<f64> sigma_out) noexcept;
+[[nodiscard]] f64 extract_sv_diag(MatRef<c64> s_mat, MutArrayRef<f64> sigma_out) noexcept;
+[[nodiscard]] usize count_sv_above(MatRef<f64> s_mat, f64 cutoff) noexcept;
+[[nodiscard]] f64 clamped_min_sv(ArrayRef<f64> sigma) noexcept;
+
+// ============================================================================
+// High-Level Eigen, Cross/Dot, Matrix Property & Batched Page Kernels
+// ============================================================================
+
+[[nodiscard]] bool sym_matfun_reconstruct(
+    MatRef<f64> v,
+    MatRef<f64> d_mat,
+    FunctionRef<f64(f64)> fn,
+    MutMatRef<f64> out,
+    f64& bad_eig_out,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] bool try_sqrtm_2x2_real(MatRef<f64> a, MutMatRef<f64> out) noexcept;
+[[nodiscard]] bool is_all_finite(ArrayRef<f64> a) noexcept;
+[[nodiscard]] bool is_all_finite(ArrayRef<c64> a) noexcept;
+
+[[nodiscard]] f64 matrix_trace(MatRef<f64> a) noexcept;
+[[nodiscard]] c64 matrix_trace(MatRef<c64> a) noexcept;
+[[nodiscard]] f64 det_from_lu(MatRef<f64> lu, ArrayRef<i32> piv) noexcept;
+[[nodiscard]] c64 det_from_lu(MatRef<c64> lu, ArrayRef<i32> piv) noexcept;
+[[nodiscard]] usize count_above(ArrayRef<f64> vals, f64 cutoff) noexcept;
+
+void conj_transpose_square(MatRef<f64> a, MutMatRef<f64> out) noexcept;
+void conj_transpose_square(MatRef<c64> a, MutMatRef<c64> out) noexcept;
+[[nodiscard]] usize cholesky_upper_checked(MatRef<f64> a, MutMatRef<f64> r_out) noexcept;
+[[nodiscard]] usize cholesky_upper_checked(MatRef<c64> a, MutMatRef<c64> r_out) noexcept;
+
+void cross_2d(MatRef<f64> a, MatRef<f64> b, usize axis, MutMatRef<f64> out) noexcept;
+void cross_2d(MatRef<c64> a, MatRef<c64> b, usize axis, MutMatRef<c64> out) noexcept;
+void cross_2d_saturating(MatRef<f64> a, MatRef<f64> b, usize axis, f64 lo, f64 hi, MutMatRef<f64> out) noexcept;
+void dot_2d(MatRef<f64> a, MatRef<f64> b, usize axis, MutArrayRef<f64> out) noexcept;
+void dot_2d(MatRef<c64> a, MatRef<c64> b, usize axis, MutArrayRef<c64> out) noexcept;
+
+[[nodiscard]] bool sylvester_diag_divide(MatRef<f64> da, MatRef<f64> db, MutMatRef<f64> y) noexcept;
+void polyeig_build_companion(
+    ArrayRef<f64> packed_coeffs,
+    usize n,
+    usize degree,
+    MatRef<f64> ak_inv,
+    MutMatRef<f64> companion_out
+) noexcept;
+void polyeig_build_companion(
+    ArrayRef<c64> packed_coeffs,
+    usize n,
+    usize degree,
+    MatRef<c64> ak_inv,
+    MutMatRef<c64> companion_out
+) noexcept;
+void polyeig_extract_ve(MatRef<f64> v_big, MatRef<f64> d_big, usize n, MutMatRef<f64> v_out, MutArrayRef<f64> e_out) noexcept;
+void polyeig_extract_ve(MatRef<c64> v_big, MatRef<c64> d_big, usize n, MutMatRef<c64> v_out, MutArrayRef<c64> e_out) noexcept;
+
+void sort_hermitian_schur_eigenpairs(
+    MatRef<c64> uc,
+    MatRef<c64> tc,
+    MutMatRef<c64> v_out,
+    MutMatRef<f64> d_out,
+    Allocator* alloc = nullptr
+);
+void match_and_normalize_left_eigvecs(
+    MatRef<f64> vl,
+    ArrayRef<f64> d_right,
+    ArrayRef<f64> d_left,
+    MutMatRef<f64> w_out,
+    Allocator* alloc = nullptr
+);
+
+enum class EigsSigmaMode : u8 {
+    LargestAbs = 0,
+    SmallestAbs,
+    LargestReal,
+    SmallestReal,
+    BothEndsReal,
+    Shift
+};
+
+[[nodiscard]] bool parse_eigs_sigma_mode(StringRef s, EigsSigmaMode& out) noexcept;
+void select_eigs_values(
+    ArrayRef<c64> evals,
+    usize k,
+    EigsSigmaMode mode,
+    c64 shift,
+    MutArrayRef<c64> out,
+    Allocator* alloc = nullptr
+);
+void select_eigs_pairs(
+    MatRef<c64> v,
+    ArrayRef<c64> d_diag,
+    usize k,
+    EigsSigmaMode mode,
+    c64 shift,
+    MutMatRef<c64> vk_out,
+    MutMatRef<c64> dk_out,
+    Allocator* alloc = nullptr
+);
+
+[[nodiscard]] bool batch_inv(
+    ArrayRef<f64> a_pages,
+    usize n,
+    usize page_begin,
+    usize page_end,
+    MutArrayRef<f64> out_pages,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error batch_eig_values(
+    ArrayRef<f64> a_pages,
+    usize n,
+    usize pages,
+    MutArrayRef<f64> out_pages,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error batch_eig_vd(
+    ArrayRef<f64> a_pages,
+    usize n,
+    usize pages,
+    MutArrayRef<f64> v_pages,
+    MutArrayRef<f64> d_pages,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error batch_svd_values(
+    ArrayRef<f64> a_pages,
+    usize m,
+    usize n,
+    usize pages,
+    MutArrayRef<f64> s_pages,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error batch_svd_full(
+    ArrayRef<f64> a_pages,
+    usize m,
+    usize n,
+    usize pages,
+    MutArrayRef<f64> u_pages,
+    MutArrayRef<f64> s_pages,
+    MutArrayRef<f64> v_pages,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error batch_pinv(
+    ArrayRef<f64> a_pages,
+    usize m,
+    usize n,
+    usize pages,
+    f64 tol,
+    bool want_single,
+    MutArrayRef<f64> out_pages,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error batch_pagenorm(
+    ArrayRef<f64> a_pages,
+    usize m,
+    usize n,
+    usize pages,
+    f64 p,
+    bool is_fro,
+    MutArrayRef<f64> out_pages,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error batch_pagenorm(
+    ArrayRef<c64> a_pages,
+    usize m,
+    usize n,
+    usize pages,
+    f64 p,
+    bool is_fro,
+    MutArrayRef<f64> out_pages,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error batch_mldivide(
+    ArrayRef<f64> a_pages,
+    usize m,
+    usize n,
+    usize pages_a,
+    ArrayRef<f64> b_pages,
+    usize nrhs,
+    usize pages_b,
+    MutArrayRef<f64> out_pages,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error batch_mldivide(
+    ArrayRef<c64> a_pages,
+    usize m,
+    usize n,
+    usize pages_a,
+    ArrayRef<c64> b_pages,
+    usize nrhs,
+    usize pages_b,
+    MutArrayRef<c64> out_pages,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error batch_mrdivide(
+    ArrayRef<f64> a_pages,
+    usize ma,
+    usize na,
+    usize pages_a,
+    ArrayRef<f64> b_pages,
+    usize mb,
+    usize pages_b,
+    MutArrayRef<f64> out_pages,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error batch_mrdivide(
+    ArrayRef<c64> a_pages,
+    usize ma,
+    usize na,
+    usize pages_a,
+    ArrayRef<c64> b_pages,
+    usize mb,
+    usize pages_b,
+    MutArrayRef<c64> out_pages,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error batch_lsqminnorm(
+    ArrayRef<f64> a_pages,
+    usize m,
+    usize n,
+    usize pages_a,
+    ArrayRef<f64> b_pages,
+    usize nrhs,
+    usize pages_b,
+    bool have_tol,
+    f64 tol_user,
+    bool want_single,
+    MutArrayRef<f64> out_pages,
     Allocator* alloc = nullptr
 );
 
