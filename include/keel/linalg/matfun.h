@@ -431,4 +431,67 @@ template <AnyMatView MA, AnyVecView VV, AnyMutVecView VOUT>
     return expmv<T>(StridedMatRef<T>(a), StridedVecRef<T>(v), t, MutStridedVecRef<T>(out), alloc);
 }
 
+// ============================================================================
+// High-Level Matrix Utilities (Predicates, Spectrum Cleaning, SVD/LU/Kron)
+// ============================================================================
+
+[[nodiscard]] bool is_symmetric_approx(MatRef<f64> a, f64 tol = 1e-10) noexcept;
+[[nodiscard]] bool is_hermitian_approx(MatRef<c64> a, f64 tol = 1e-10) noexcept;
+
+/// Phase-align and strip roundoff imaginary parts from real-spectrum eigenpairs `(v, d)`.
+[[nodiscard]] bool clean_real_spectrum(
+    MutMatRef<c64> v,
+    MutMatRef<c64> d,
+    f64 imag_tol,
+    bool allow_non_finite = false
+) noexcept;
+
+/// Extract `n` eigenvalues from a real quasi-triangular Schur factor `t` (`n x n`).
+/// Returns `true` if any conjugate pair has a nonzero imaginary part.
+[[nodiscard]] bool schur_quasi_tri_eigvals(MatRef<f64> t, MutArrayRef<c64> evals, f64 sub_tol = 0.0) noexcept;
+
+/// Moore-Penrose pseudoinverse reconstructed from full SVD `A = U * diag(sigma) * V^H` via BLAS GEMM.
+[[nodiscard]] Error pinv_from_svd(
+    MatRef<f64> u,
+    ArrayRef<f64> sigma,
+    MatRef<f64> v,
+    f64 cutoff,
+    MutMatRef<f64> out,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error pinv_from_svd(
+    MatRef<c64> u,
+    ArrayRef<f64> sigma,
+    MatRef<c64> v,
+    f64 cutoff,
+    MutMatRef<c64> out,
+    Allocator* alloc = nullptr
+);
+
+/// Eigenvalue condition numbers `s[i] = ||v_i||_2 * ||w_i||_2 / |w_i^T * v_i|` from right eigenvectors `v`.
+[[nodiscard]] Error condeig_from_eig(MatRef<f64> v, MutArrayRef<f64> s_out, Allocator* alloc = nullptr);
+[[nodiscard]] Error condeig_from_eig(MatRef<c64> v, MutArrayRef<f64> s_out, Allocator* alloc = nullptr);
+
+/// 2-D Kronecker tensor product `out = kron(a, b)` (`(rA*rB) x (cA*cB)`, column-major).
+[[nodiscard]] Error kron_2d(MatRef<f64> a, MatRef<f64> b, MutMatRef<f64> out) noexcept;
+[[nodiscard]] Error kron_2d(MatRef<c64> a, MatRef<c64> b, MutMatRef<c64> out) noexcept;
+
+/// Unpack in-place LU factors `(lu, piv)` into explicit `(L, U, P)` matrices (`m x k`, `k x n`, `m x m`).
+[[nodiscard]] Error lu_unpack(
+    MatRef<f64> lu,
+    ArrayRef<i32> piv,
+    MutMatRef<f64> l_out,
+    MutMatRef<f64> u_out,
+    MutMatRef<f64> p_out,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error lu_unpack(
+    MatRef<c64> lu,
+    ArrayRef<i32> piv,
+    MutMatRef<c64> l_out,
+    MutMatRef<c64> u_out,
+    MutMatRef<f64> p_out,
+    Allocator* alloc = nullptr
+);
+
 } // namespace keel::linalg
