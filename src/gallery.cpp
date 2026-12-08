@@ -1,6 +1,7 @@
 #include "keel/linalg/gallery.h"
 
 #include "keel/arena.h"
+#include "keel/array.h"
 #include "keel/complex.h"
 #include "keel/core.h"
 #include "keel/math.h"
@@ -454,6 +455,102 @@ void peaks_surface(MutMatRef<f64> out) noexcept {
             const f64 xp1 = x + 1.0;
             const f64 term3 = -keel::exp(-(xp1 * xp1) - (y * y)) / 3.0;
             out(i, j) = term1 + term2 + term3;
+        }
+    }
+}
+
+void sphere_grid(usize n, MutMatRef<f64> x_out, MutMatRef<f64> y_out, MutMatRef<f64> z_out) noexcept {
+    const usize m = n + 1u;
+    if (x_out.rows() != m || x_out.cols() != m ||
+        y_out.rows() != m || y_out.cols() != m ||
+        z_out.rows() != m || z_out.cols() != m) {
+        return;
+    }
+    if (n == 0u) {
+        x_out.fill(0.0);
+        y_out.fill(0.0);
+        z_out.fill(0.0);
+        return;
+    }
+
+    ArenaTemp scratch = get_scratch();
+    Array<f64> cos_phi(m, 0.0, scratch.allocator());
+    Array<f64> sin_phi(m, 0.0, scratch.allocator());
+    Array<f64> cos_th(m, 0.0, scratch.allocator());
+    Array<f64> sin_th(m, 0.0, scratch.allocator());
+
+    const f64 n_f = as<f64>(n);
+    for (usize i = 0u; i < m; ++i) {
+        const f64 phi = (2.0 * as<f64>(i) - n_f) / n_f * (kPi / 2.0);
+        cos_phi[i] = keel::cos(phi);
+        sin_phi[i] = keel::sin(phi);
+    }
+    cos_phi[0] = 0.0;
+    cos_phi[m - 1u] = 0.0;
+
+    for (usize j = 0u; j < m; ++j) {
+        const f64 theta = (2.0 * as<f64>(j) - n_f) / n_f * kPi;
+        cos_th[j] = keel::cos(theta);
+        sin_th[j] = keel::sin(theta);
+    }
+    sin_th[0] = 0.0;
+    sin_th[m - 1u] = 0.0;
+
+    for (usize j = 0u; j < m; ++j) {
+        for (usize i = 0u; i < m; ++i) {
+            x_out(i, j) = cos_phi[i] * cos_th[j] + 0.0;
+            y_out(i, j) = cos_phi[i] * sin_th[j] + 0.0;
+            z_out(i, j) = sin_phi[i] + 0.0;
+        }
+    }
+}
+
+void cylinder_grid(ArrayRef<f64> radii, usize n, MutMatRef<f64> x_out, MutMatRef<f64> y_out, MutMatRef<f64> z_out) noexcept {
+    const usize rows = radii.size();
+    const usize cols = n + 1u;
+    if (rows == 0u ||
+        x_out.rows() != rows || x_out.cols() != cols ||
+        y_out.rows() != rows || y_out.cols() != cols ||
+        z_out.rows() != rows || z_out.cols() != cols) {
+        return;
+    }
+
+    for (usize j = 0u; j < cols; ++j) {
+        const f64 theta = (n == 0u) ? 0.0 : (2.0 * kPi * as<f64>(j) / as<f64>(n));
+        const f64 ct = (n == 0u || j == 0u || j == n) ? 1.0 : keel::cos(theta);
+        const f64 st = (n == 0u || j == 0u || j == n) ? 0.0 : keel::sin(theta);
+        for (usize i = 0u; i < rows; ++i) {
+            x_out(i, j) = radii[i] * ct;
+            y_out(i, j) = radii[i] * st;
+            z_out(i, j) = (rows == 1u) ? 0.0 : (as<f64>(i) / as<f64>(rows - 1u));
+        }
+    }
+}
+
+void ellipsoid_grid(
+    f64 xc,
+    f64 yc,
+    f64 zc,
+    f64 xr,
+    f64 yr,
+    f64 zr,
+    usize n,
+    MutMatRef<f64> x_out,
+    MutMatRef<f64> y_out,
+    MutMatRef<f64> z_out
+) noexcept {
+    const usize m = n + 1u;
+    if (x_out.rows() != m || x_out.cols() != m ||
+        y_out.rows() != m || y_out.cols() != m ||
+        z_out.rows() != m || z_out.cols() != m) {
+        return;
+    }
+    sphere_grid(n, x_out, y_out, z_out);
+    for (usize j = 0u; j < m; ++j) {
+        for (usize i = 0u; i < m; ++i) {
+            x_out(i, j) = xc + xr * x_out(i, j);
+            y_out(i, j) = yc + yr * y_out(i, j);
+            z_out(i, j) = zc + zr * z_out(i, j);
         }
     }
 }

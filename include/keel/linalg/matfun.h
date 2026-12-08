@@ -763,4 +763,14 @@ void select_eigs_pairs(
     Allocator* alloc = nullptr
 );
 
+/// General fractional or complex matrix power `out = a^exp_c` for square matrix `a`.
+[[nodiscard]] Error matpow_general(
+    MatRef<c64> a,
+    c64 exp_c,
+    bool real_operands,
+    MutMatRef<c64> out,
+    bool& out_is_real,
+    Allocator* alloc = nullptr
+);
+
 } // namespace keel::linalg

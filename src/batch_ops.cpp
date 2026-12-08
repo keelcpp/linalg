@@ -1072,4 +1072,133 @@ Error batch_lsqminnorm(
     return Error::ok();
 }
 
+Error matpow_general(
+    MatRef<c64> a,
+    c64 exp_c,
+    bool real_operands,
+    MutMatRef<c64> out,
+    bool& out_is_real,
+    Allocator* alloc
+) {
+    const usize n = a.rows();
+    if (a.cols() != n || out.rows() != n || out.cols() != n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0u) {
+        out_is_real = real_operands;
+        return Error::ok();
+    }
+
+    const c64* ad = a.data();
+    c64* od = out.data();
+    const bool exp_is_real = real_operands && (exp_c.imag() == 0.0);
+    const f64 exp_re = exp_c.real();
+
+    bool is_diag = true;
+    for (usize j = 0u; j < n && is_diag; ++j) {
+        for (usize i = 0u; i < n; ++i) {
+            if (i == j) continue;
+            const c64 v = ad[i + j * n];
+            if (v.real() != 0.0 || v.imag() != 0.0) {
+                is_diag = false;
+                break;
+            }
+        }
+    }
+    if (is_diag) {
+        keel::fill_n(od, n * n, c64(0.0, 0.0));
+        bool any_imag = false;
+        for (usize i = 0u; i < n; ++i) {
+            const c64 d = ad[i + i * n];
+            const c64 dp = (exp_is_real && d.imag() == 0.0 && d.real() >= 0.0)
+                               ? c64(keel::pow(d.real(), exp_re), 0.0)
+                               : keel::pow(d, exp_c);
+            od[i + i * n] = dp;
+            if (dp.imag() != 0.0) any_imag = true;
+        }
+        out_is_real = exp_is_real && !any_imag;
+        return Error::ok();
+    }
+
+    const bool is_hermitian = is_hermitian_exact(a);
+    ArenaTemp scratch = get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+    Array<c64> uc(n * n, c64(0.0, 0.0), sa);
+    Array<c64> tc(n * n, c64(0.0, 0.0), sa);
+    const Error schur_err = schur_complex(
+        a,
+        MutMatRef<c64>({uc.data(), n * n}, n, n),
+        MutMatRef<c64>({tc.data(), n * n}, n, n),
+        alloc);
+    if (!schur_err.is_ok()) {
+        return Error{ErrorCode::NotConverged};
+    }
+
+    if (is_hermitian) {
+        Array<c64> vd(n * n, c64(0.0, 0.0), sa);
+        for (usize j = 0u; j < n; ++j) {
+            const f64 lam = tc[j + j * n].real();
+            const c64 dp = (exp_is_real && lam >= 0.0)
+                               ? c64(keel::pow(lam, exp_re), 0.0)
+                               : keel::pow(c64(lam, 0.0), exp_c);
+            for (usize i = 0u; i < n; ++i) {
+                vd[i + j * n] = uc[i + j * n] * dp;
+            }
+        }
+        blas::gemm(
+            MatrixTranspose::NoTrans,
+            MatrixTranspose::ConjTrans,
+            n, n, n, c64(1.0, 0.0),
+            vd.data(), n, uc.data(), n,
+            c64(0.0, 0.0), od, n);
+    } else {
+        Array<c64> v(n * n, c64(0.0, 0.0), sa);
+        Array<c64> vc(n * n, c64(0.0, 0.0), sa);
+        Array<c64> evals(n, c64(0.0, 0.0), sa);
+        const Error eig_err = schur_eigenvectors_complex(
+            MatRef<c64>(uc.as_ref(), n, n),
+            MatRef<c64>(tc.as_ref(), n, n),
+            MutArrayRef<c64>(evals.data(), n),
+            MutMatRef<c64>{},
+            MutMatRef<c64>({v.data(), n * n}, n, n),
+            alloc);
+        if (!eig_err.is_ok()) {
+            return eig_err;
+        }
+        for (usize j = 0u; j < n; ++j) {
+            const c64 dj = evals[j];
+            const c64 dp = (exp_is_real && dj.imag() == 0.0 && dj.real() >= 0.0)
+                               ? c64(keel::pow(dj.real(), exp_re), 0.0)
+                               : keel::pow(dj, exp_c);
+            for (usize i = 0u; i < n; ++i) {
+                vc[i + j * n] = v[i + j * n] * dp;
+            }
+        }
+        const Error solve_err = batch_mrdivide(
+            ArrayRef<c64>(vc.data(), n * n), n, n, 1u,
+            ArrayRef<c64>(v.data(), n * n), n, 1u,
+            MutArrayRef<c64>(od, n * n), alloc);
+        if (!solve_err.is_ok()) {
+            return solve_err;
+        }
+    }
+
+    out_is_real = false;
+    if (exp_is_real) {
+        f64 max_re = 0.0;
+        f64 max_im = 0.0;
+        for (usize k = 0u; k < n * n; ++k) {
+            max_re = keel::max(max_re, keel::abs(od[k].real()));
+            max_im = keel::max(max_im, keel::abs(od[k].imag()));
+        }
+        if (max_im <= 1e-12 * keel::max(1.0, max_re)) {
+            for (usize k = 0u; k < n * n; ++k) {
+                od[k] = c64(od[k].real(), 0.0);
+            }
+            out_is_real = true;
+        }
+    }
+    return Error::ok();
+}
+
 } // namespace keel::linalg

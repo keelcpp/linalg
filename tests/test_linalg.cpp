@@ -7525,6 +7525,126 @@ void test_gallery() {
         diag_extract(keel::MatRef<keel::f64>(rect_m_buf.as_ref(), 3, 4), -1, ext_sub.as_mut_ref());
         CHECK(ext_sub[0] == 11.0 && ext_sub[1] == 22.0);
     }
+
+    // 9. sphere_grid, cylinder_grid, ellipsoid_grid
+    {
+        keel::Array<keel::f64> sx(25), sy(25), sz(25);
+        sphere_grid(4u, keel::MutMatRef<keel::f64>(sx.as_mut_ref(), 5u, 5u),
+                    keel::MutMatRef<keel::f64>(sy.as_mut_ref(), 5u, 5u),
+                    keel::MutMatRef<keel::f64>(sz.as_mut_ref(), 5u, 5u));
+        for (keel::usize k = 0u; k < 25u; ++k) {
+            const keel::f64 r2 = sx[k] * sx[k] + sy[k] * sy[k] + sz[k] * sz[k];
+            CHECK(keel::abs(r2 - 1.0) < 1e-13);
+        }
+        CHECK(sz[0] == -1.0 && sz[4] == 1.0 && sx[0] == 0.0 && sy[0] == 0.0);
+
+        const keel::f64 rad[2] = {2.0, 4.0};
+        keel::Array<keel::f64> cx(10), cy(10), cz(10);
+        cylinder_grid(keel::ArrayRef<keel::f64>(rad, 2u), 4u,
+                      keel::MutMatRef<keel::f64>(cx.as_mut_ref(), 2u, 5u),
+                      keel::MutMatRef<keel::f64>(cy.as_mut_ref(), 2u, 5u),
+                      keel::MutMatRef<keel::f64>(cz.as_mut_ref(), 2u, 5u));
+        CHECK(keel::abs(cx[0] - 2.0) < 1e-14 && cy[0] == 0.0 && cz[0] == 0.0);
+        CHECK(keel::abs(cx[1] - 4.0) < 1e-14 && cy[1] == 0.0 && cz[1] == 1.0);
+        CHECK(keel::abs(cy[3] - 4.0) < 1e-14);
+
+        keel::Array<keel::f64> ex(25), ey(25), ez(25);
+        ellipsoid_grid(1.0, 2.0, 3.0, 2.0, 3.0, 4.0, 4u,
+                       keel::MutMatRef<keel::f64>(ex.as_mut_ref(), 5u, 5u),
+                       keel::MutMatRef<keel::f64>(ey.as_mut_ref(), 5u, 5u),
+                       keel::MutMatRef<keel::f64>(ez.as_mut_ref(), 5u, 5u));
+        CHECK(keel::abs(ez[0] - (-1.0)) < 1e-14 && keel::abs(ez[4] - 7.0) < 1e-14);
+        CHECK(keel::abs(ex[0] - 1.0) < 1e-14 && keel::abs(ey[0] - 2.0) < 1e-14);
+    }
+
+    // 10. tensor_manip kernels: permute_bytes_nd, flip_bytes_bno, tril/triu, rot90, circshift, repmat
+    {
+        // permute_bytes_nd on 2 x 3 x 2 f64 tensor with perm [3, 1, 2] -> 2 x 2 x 3
+        const keel::usize in_d[3] = {2u, 3u, 2u};
+        const keel::usize out_d[3] = {2u, 2u, 3u};
+        const keel::i32 perm[3] = {3, 1, 2};
+        keel::f64 src_t[12]{}, dst_t[12]{};
+        for (keel::usize i = 0u; i < 12u; ++i) src_t[i] = keel::as<keel::f64>(i + 1u);
+        permute_bytes_nd(src_t, dst_t,
+                         keel::ArrayRef<keel::usize>(in_d, 3u),
+                         keel::ArrayRef<keel::usize>(out_d, 3u),
+                         keel::ArrayRef<keel::i32>(perm, 3u),
+                         sizeof(keel::f64));
+        // out(p, r, c) = src(r, c, p)
+        CHECK(dst_t[0] == 1.0 && dst_t[1] == 7.0 && dst_t[2] == 2.0 && dst_t[3] == 8.0 && dst_t[11] == 12.0);
+
+        // flip_bytes_bno: b=2, n=3, o=1
+        const keel::i32 fl_src[6] = {1, 2, 3, 4, 5, 6};
+        keel::i32 fl_dst[6]{};
+        flip_bytes_bno(fl_src, fl_dst, 2u, 3u, 1u, sizeof(keel::i32));
+        CHECK(fl_dst[0] == 5 && fl_dst[1] == 6 && fl_dst[2] == 3 && fl_dst[3] == 4 && fl_dst[4] == 1 && fl_dst[5] == 2);
+
+        // tril_bytes_2d / triu_bytes_2d on 2x3 col-major
+        const keel::f64 tri_src[6] = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+        keel::f64 tri_dst[6]{};
+        tril_bytes_2d(tri_src, tri_dst, 2u, 3u, 0, sizeof(keel::f64));
+        CHECK(tri_dst[0] == 1.0 && tri_dst[1] == 2.0 && tri_dst[2] == 0.0 && tri_dst[3] == 4.0 && tri_dst[4] == 0.0 && tri_dst[5] == 0.0);
+        triu_bytes_2d(tri_src, tri_dst, 2u, 3u, 1, sizeof(keel::f64));
+        CHECK(tri_dst[0] == 0.0 && tri_dst[1] == 0.0 && tri_dst[2] == 3.0 && tri_dst[3] == 0.0 && tri_dst[4] == 5.0 && tri_dst[5] == 6.0);
+
+        // rot90_bytes_2d on 2x3 col-major: [[1,3,5];[2,4,6]] -> rot90(1): 3x2 [[5,6];[3,4];[1,2]]
+        keel::f64 rot_dst[6]{};
+        rot90_bytes_2d(tri_src, rot_dst, 2u, 3u, 1, sizeof(keel::f64));
+        CHECK(rot_dst[0] == 5.0 && rot_dst[1] == 3.0 && rot_dst[2] == 1.0 && rot_dst[3] == 6.0 && rot_dst[4] == 4.0 && rot_dst[5] == 2.0);
+
+        // circshift_2d_f64 on 2x3 by (1, -1)
+        keel::f64 cs_dst[6]{};
+        circshift_2d_f64(tri_src, cs_dst, 2u, 3u, 1, -1);
+        CHECK(cs_dst[0] == 4.0 && cs_dst[1] == 3.0 && cs_dst[2] == 6.0 && cs_dst[3] == 5.0 && cs_dst[4] == 2.0 && cs_dst[5] == 1.0);
+
+        // repmat_3d_f64: 1x2x1 tiled 2x1x2 -> 2x2x2
+        const keel::f64 rm_src[2] = {10.0, 20.0};
+        keel::f64 rm_dst[8]{};
+        repmat_3d_f64(rm_src, 1u, 2u, 1u, 2u, 1u, 2u, rm_dst);
+        CHECK(rm_dst[0] == 10.0 && rm_dst[1] == 10.0 && rm_dst[2] == 20.0 && rm_dst[3] == 20.0);
+        CHECK(rm_dst[4] == 10.0 && rm_dst[5] == 10.0 && rm_dst[6] == 20.0 && rm_dst[7] == 20.0);
+    }
+
+    // 11. matpow_general: diagonal, Hermitian SPD, general non-symmetric, complex exponent
+    {
+        // Diagonal
+        keel::Array<keel::c64> da(4, keel::c64(0.0, 0.0)), dout(4);
+        da[0] = keel::c64(4.0, 0.0);
+        da[3] = keel::c64(9.0, 0.0);
+        bool is_real = false;
+        CHECK(matpow_general(keel::MatRef<keel::c64>(da.as_ref(), 2u, 2u), keel::c64(0.5, 0.0), true,
+                             keel::MutMatRef<keel::c64>(dout.as_mut_ref(), 2u, 2u), is_real).is_ok());
+        CHECK(is_real && keel::abs(dout[0].real() - 2.0) < 1e-13 && keel::abs(dout[3].real() - 3.0) < 1e-13);
+
+        // Symmetric SPD: [[2, 1], [1, 2]]^0.5 -> P^2 == A
+        keel::Array<keel::c64> sym_a(4), sym_p(4), sym_sq(4, keel::c64(0.0, 0.0));
+        sym_a[0] = keel::c64(2.0, 0.0); sym_a[1] = keel::c64(1.0, 0.0);
+        sym_a[2] = keel::c64(1.0, 0.0); sym_a[3] = keel::c64(2.0, 0.0);
+        CHECK(matpow_general(keel::MatRef<keel::c64>(sym_a.as_ref(), 2u, 2u), keel::c64(0.5, 0.0), true,
+                             keel::MutMatRef<keel::c64>(sym_p.as_mut_ref(), 2u, 2u), is_real).is_ok());
+        CHECK(is_real);
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, 2u, 2u, 2u, keel::c64(1.0, 0.0),
+                   sym_p.data(), 2u, sym_p.data(), 2u, keel::c64(0.0, 0.0), sym_sq.data(), 2u);
+        CHECK(max_diff(sym_sq.data(), sym_a.data(), 4u) < 1e-12);
+
+        // General non-symmetric: [[5, 2], [0, 3]]^0.5 -> P^2 == A
+        keel::Array<keel::c64> gen_a(4), gen_p(4), gen_sq(4, keel::c64(0.0, 0.0));
+        gen_a[0] = keel::c64(5.0, 0.0); gen_a[1] = keel::c64(0.0, 0.0);
+        gen_a[2] = keel::c64(2.0, 0.0); gen_a[3] = keel::c64(3.0, 0.0);
+        CHECK(matpow_general(keel::MatRef<keel::c64>(gen_a.as_ref(), 2u, 2u), keel::c64(0.5, 0.0), true,
+                             keel::MutMatRef<keel::c64>(gen_p.as_mut_ref(), 2u, 2u), is_real).is_ok());
+        CHECK(is_real);
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, 2u, 2u, 2u, keel::c64(1.0, 0.0),
+                   gen_p.data(), 2u, gen_p.data(), 2u, keel::c64(0.0, 0.0), gen_sq.data(), 2u);
+        CHECK(max_diff(gen_sq.data(), gen_a.data(), 4u) < 1e-12);
+
+        // Complex exponent: (I)^i == I * 1^i = I
+        keel::Array<keel::c64> eye_a(4, keel::c64(0.0, 0.0)), eye_out(4);
+        eye_a[0] = keel::c64(1.0, 0.0); eye_a[3] = keel::c64(1.0, 0.0);
+        CHECK(matpow_general(keel::MatRef<keel::c64>(eye_a.as_ref(), 2u, 2u), keel::c64(0.0, 1.0), false,
+                             keel::MutMatRef<keel::c64>(eye_out.as_mut_ref(), 2u, 2u), is_real).is_ok());
+        CHECK(!is_real && keel::abs(eye_out[0] - keel::c64(1.0, 0.0)) < 1e-13);
+    }
 }
 } // namespace
 

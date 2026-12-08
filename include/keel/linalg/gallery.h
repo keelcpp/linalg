@@ -56,6 +56,26 @@ void hankel_complex(ArrayRef<c64> col, ArrayRef<c64> row, MutMatRef<c64> out) no
 /// Evaluate the 2-variable peaks surface on an `n x n` grid over `[-3, 3] x [-3, 3]` (no-op if empty or non-square).
 void peaks_surface(MutMatRef<f64> out) noexcept;
 
+/// Populate `(n+1) x (n+1)` coordinate matrices of the unit sphere.
+void sphere_grid(usize n, MutMatRef<f64> x_out, MutMatRef<f64> y_out, MutMatRef<f64> z_out) noexcept;
+
+/// Populate `radii.size() x (n+1)` coordinate matrices of a cylinder with profile `radii`.
+void cylinder_grid(ArrayRef<f64> radii, usize n, MutMatRef<f64> x_out, MutMatRef<f64> y_out, MutMatRef<f64> z_out) noexcept;
+
+/// Populate `(n+1) x (n+1)` coordinate matrices of an ellipsoid centered at `(xc, yc, zc)` with semi-axes `(xr, yr, zr)`.
+void ellipsoid_grid(
+    f64 xc,
+    f64 yc,
+    f64 zc,
+    f64 xr,
+    f64 yr,
+    f64 zr,
+    usize n,
+    MutMatRef<f64> x_out,
+    MutMatRef<f64> y_out,
+    MutMatRef<f64> z_out
+) noexcept;
+
 // ============================================================================
 // Diagonal Construction & Extraction Helpers
 // ============================================================================

@@ -15,3 +15,4 @@
 #include "keel/linalg/lapack_eigen.h"
 #include "keel/linalg/matfun.h"
 #include "keel/linalg/gallery.h"
+#include "keel/linalg/tensor_manip.h"
