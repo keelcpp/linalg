@@ -392,9 +392,9 @@ c64 matrix_trace(MatRef<c64> a) noexcept {
 f64 det_from_lu(MatRef<f64> lu, ArrayRef<i32> piv) noexcept {
     const usize n = lu.rows();
     const f64* d = lu.data();
-    long double prod = as<long double>(det_sign_from_piv(piv, n));
-    for (usize i = 0u; i < n; ++i) prod *= as<long double>(d[i + i * n]);
-    return as<f64>(prod);
+    f64 prod = det_sign_from_piv(piv, n);
+    for (usize i = 0u; i < n; ++i) prod *= d[i + i * n];
+    return prod;
 }
 
 c64 det_from_lu(MatRef<c64> lu, ArrayRef<i32> piv) noexcept {
