@@ -7198,6 +7198,334 @@ void test_transpose_and_k_split_gemm() {
         set_num_threads(saved_nt);
     }
 }
+
+void test_gallery() {
+    using namespace keel::linalg;
+
+    // 1. magic_square: N=0, non-square, N=1, N=2, odd (3,5), doubly-even (4,8), singly-even (6,10)
+    {
+        keel::Array<keel::f64> rect_buf(6, 7.0);
+        keel::MutMatRef<keel::f64> rect(rect_buf.as_mut_ref(), 2, 3);
+        magic_square(rect);
+        for (keel::usize i = 0; i < 6; ++i) {
+            CHECK(rect_buf[i] == 7.0);
+        }
+
+        keel::Array<keel::f64> m1_buf(1, 0.0);
+        magic_square(keel::MutMatRef<keel::f64>(m1_buf.as_mut_ref(), 1, 1));
+        CHECK(m1_buf[0] == 1.0);
+
+        keel::Array<keel::f64> m2_buf(4, 0.0);
+        keel::MutMatRef<keel::f64> m2(m2_buf.as_mut_ref(), 2, 2);
+        magic_square(m2);
+        CHECK(m2(0, 0) == 1.0 && m2(1, 0) == 4.0 && m2(0, 1) == 3.0 && m2(1, 1) == 2.0);
+
+        const keel::usize orders[6] = {3u, 4u, 5u, 6u, 8u, 10u};
+        for (keel::usize oi = 0; oi < 6; ++oi) {
+            const keel::usize n = orders[oi];
+            keel::Array<keel::f64> buf(n * n, -1.0);
+            keel::MutMatRef<keel::f64> m(buf.as_mut_ref(), n, n);
+            magic_square(m);
+            const keel::f64 expected_sum = keel::as<keel::f64>(n * (n * n + 1u)) / 2.0;
+
+            keel::Array<keel::u8> seen(n * n + 1u, keel::u8{0});
+            keel::f64 d1 = 0.0;
+            keel::f64 d2 = 0.0;
+            for (keel::usize i = 0; i < n; ++i) {
+                keel::f64 rsum = 0.0;
+                keel::f64 csum = 0.0;
+                for (keel::usize j = 0; j < n; ++j) {
+                    const keel::f64 v = m(i, j);
+                    const keel::usize iv = keel::as<keel::usize>(v);
+                    CHECK(v == keel::as<keel::f64>(iv) && iv >= 1u && iv <= n * n);
+                    if (iv >= 1u && iv <= n * n) {
+                        seen[iv] += keel::u8{1};
+                    }
+                    rsum += v;
+                    csum += m(j, i);
+                }
+                CHECK(keel::abs(rsum - expected_sum) < 1e-12);
+                CHECK(keel::abs(csum - expected_sum) < 1e-12);
+                d1 += m(i, i);
+                d2 += m(i, n - 1u - i);
+            }
+            CHECK(keel::abs(d1 - expected_sum) < 1e-12);
+            CHECK(keel::abs(d2 - expected_sum) < 1e-12);
+            for (keel::usize k = 1; k <= n * n; ++k) {
+                CHECK(seen[k] == keel::u8{1});
+            }
+        }
+
+        // Exact 3x3 check: [8 1 6; 3 5 7; 4 9 2]
+        keel::Array<keel::f64> m3_buf(9, 0.0);
+        keel::MutMatRef<keel::f64> m3(m3_buf.as_mut_ref(), 3, 3);
+        magic_square(m3);
+        CHECK(m3(0, 0) == 8.0 && m3(0, 1) == 1.0 && m3(0, 2) == 6.0);
+        CHECK(m3(1, 0) == 3.0 && m3(1, 1) == 5.0 && m3(1, 2) == 7.0);
+        CHECK(m3(2, 0) == 4.0 && m3(2, 1) == 9.0 && m3(2, 2) == 2.0);
+    }
+
+    // 2. hilbert & inv_hilbert (including n <= 14 exact u64 and n >= 15 f64 paths)
+    {
+        keel::Array<keel::f64> hrect_buf(6, 0.0);
+        keel::MutMatRef<keel::f64> hrect(hrect_buf.as_mut_ref(), 2, 3);
+        hilbert(hrect);
+        CHECK(keel::abs(hrect(0, 0) - 1.0) < 1e-15);
+        CHECK(keel::abs(hrect(1, 2) - 0.25) < 1e-15);
+
+        const keel::usize n = 5;
+        keel::Array<keel::f64> h_buf(n * n, 0.0);
+        keel::Array<keel::f64> ih_buf(n * n, 0.0);
+        keel::Array<keel::f64> prod(n * n, 0.0);
+        keel::MutMatRef<keel::f64> hm(h_buf.as_mut_ref(), n, n);
+        keel::MutMatRef<keel::f64> ihm(ih_buf.as_mut_ref(), n, n);
+        hilbert(hm);
+        inv_hilbert(ihm);
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, n, n, n, 1.0, h_buf.data(), n, ih_buf.data(), n, 0.0, prod.data(), n);
+        for (keel::usize j = 0; j < n; ++j) {
+            for (keel::usize i = 0; i < n; ++i) {
+                const keel::f64 want = (i == j) ? 1.0 : 0.0;
+                CHECK(keel::abs(prod[i + j * n] - want) < 1e-9);
+            }
+        }
+
+        // n = 14 (u64 branch) & n = 15 (f64 branch)
+        keel::Array<keel::f64> ih14_buf(14u * 14u, 0.0);
+        keel::MutMatRef<keel::f64> ih14(ih14_buf.as_mut_ref(), 14, 14);
+        inv_hilbert(ih14);
+        CHECK(ih14(0, 0) == 196.0);
+        CHECK(ih14(0, 1) == -19110.0);
+        CHECK(ih14(3, 7) == ih14(7, 3));
+
+        keel::Array<keel::f64> ih15_buf(15u * 15u, 0.0);
+        keel::MutMatRef<keel::f64> ih15(ih15_buf.as_mut_ref(), 15, 15);
+        inv_hilbert(ih15);
+        CHECK(ih15(0, 0) == 225.0);
+        CHECK(ih15(0, 1) == -25200.0);
+        CHECK(ih15(4, 11) == ih15(11, 4));
+    }
+
+    // 3. pascal_symmetric & wilkinson
+    {
+        const keel::usize n = 5;
+        keel::Array<keel::f64> p_buf(n * n, 0.0);
+        keel::MutMatRef<keel::f64> p(p_buf.as_mut_ref(), n, n);
+        pascal_symmetric(p);
+        CHECK(p(0, 4) == 1.0 && p(4, 0) == 1.0);
+        CHECK(p(2, 2) == 6.0 && p(4, 4) == 70.0 && p(3, 4) == 35.0);
+
+        keel::Array<keel::f64> w5_buf(25, 999.0);
+        keel::MutMatRef<keel::f64> w5(w5_buf.as_mut_ref(), 5, 5);
+        wilkinson(w5);
+        CHECK(w5(0, 0) == 2.0 && w5(1, 1) == 1.0 && w5(2, 2) == 0.0 && w5(3, 3) == 1.0 && w5(4, 4) == 2.0);
+        CHECK(w5(0, 1) == 1.0 && w5(1, 0) == 1.0 && w5(3, 4) == 1.0 && w5(4, 3) == 1.0);
+        CHECK(w5(0, 2) == 0.0 && w5(4, 0) == 0.0);
+
+        keel::Array<keel::f64> w4_buf(16, 999.0);
+        keel::MutMatRef<keel::f64> w4(w4_buf.as_mut_ref(), 4, 4);
+        wilkinson(w4);
+        CHECK(w4(0, 0) == 1.5 && w4(1, 1) == 0.5 && w4(2, 2) == 0.5 && w4(3, 3) == 1.5);
+    }
+
+    // 4. hadamard & is_valid_hadamard_order
+    {
+        CHECK(is_valid_hadamard_order(0u));
+        CHECK(is_valid_hadamard_order(1u));
+        CHECK(is_valid_hadamard_order(2u));
+        CHECK(is_valid_hadamard_order(12u));
+        CHECK(is_valid_hadamard_order(20u));
+        CHECK(is_valid_hadamard_order(24u));
+        CHECK(is_valid_hadamard_order(40u));
+        CHECK(!is_valid_hadamard_order(3u));
+        CHECK(!is_valid_hadamard_order(6u));
+        CHECK(!is_valid_hadamard_order(14u));
+        CHECK(!is_valid_hadamard_order(60u));
+
+        keel::Array<keel::f64> bad_rect(6, 0.0);
+        CHECK(hadamard(keel::MutMatRef<keel::f64>(bad_rect.as_mut_ref(), 2, 3)).code == keel::ErrorCode::InvalidArgument);
+        keel::Array<keel::f64> bad_ord(9, 0.0);
+        CHECK(hadamard(keel::MutMatRef<keel::f64>(bad_ord.as_mut_ref(), 3, 3)).code == keel::ErrorCode::InvalidArgument);
+
+        CHECK(hadamard(keel::MutMatRef<keel::f64>{}).is_ok());
+
+        const keel::usize had_orders[5] = {1u, 4u, 12u, 20u, 24u};
+        for (keel::usize hi = 0; hi < 5; ++hi) {
+            const keel::usize n = had_orders[hi];
+            keel::Array<keel::f64> h_buf(n * n, 0.0);
+            keel::Array<keel::f64> hth(n * n, 0.0);
+            keel::MutMatRef<keel::f64> h(h_buf.as_mut_ref(), n, n);
+            CHECK(hadamard(h).is_ok());
+            for (keel::usize k = 0; k < n * n; ++k) {
+                CHECK(h_buf[k] == 1.0 || h_buf[k] == -1.0);
+            }
+            blas::gemm(MatrixTranspose::Trans, MatrixTranspose::NoTrans, n, n, n, 1.0, h_buf.data(), n, h_buf.data(), n, 0.0, hth.data(), n);
+            for (keel::usize j = 0; j < n; ++j) {
+                for (keel::usize i = 0; i < n; ++i) {
+                    const keel::f64 want = (i == j) ? keel::as<keel::f64>(n) : 0.0;
+                    CHECK(keel::abs(hth[i + j * n] - want) < 1e-12);
+                }
+            }
+        }
+    }
+
+    // 5. rosser, vandermonde, companion
+    {
+        keel::Array<keel::f64> r_buf(64, 0.0);
+        keel::MutMatRef<keel::f64> r(r_buf.as_mut_ref(), 8, 8);
+        rosser(r);
+        CHECK(r(0, 0) == 611.0 && r(0, 3) == 407.0 && r(6, 7) == -911.0 && r(7, 6) == -911.0);
+        CHECK(is_symmetric_exact(keel::MatRef<keel::f64>(r_buf.as_ref(), 8, 8)));
+
+        const keel::f64 v_vals[3] = {1.0, 2.0, 3.0};
+        keel::Array<keel::f64> v_buf(9, 0.0);
+        keel::MutMatRef<keel::f64> vm(v_buf.as_mut_ref(), 3, 3);
+        vandermonde(keel::ArrayRef<keel::f64>(v_vals, 3), vm);
+        CHECK(vm(0, 0) == 1.0 && vm(0, 1) == 1.0 && vm(0, 2) == 1.0);
+        CHECK(vm(1, 0) == 4.0 && vm(1, 1) == 2.0 && vm(1, 2) == 1.0);
+        CHECK(vm(2, 0) == 9.0 && vm(2, 1) == 3.0 && vm(2, 2) == 1.0);
+
+        const keel::f64 single_p[1] = {5.0};
+        CHECK(companion(keel::ArrayRef<keel::f64>(single_p, 1), keel::MutMatRef<keel::f64>{}).is_ok());
+
+        const keel::f64 zero_p[3] = {0.0, 1.0, 2.0};
+        keel::Array<keel::f64> c_buf(4, 77.0);
+        keel::MutMatRef<keel::f64> cm(c_buf.as_mut_ref(), 2, 2);
+        CHECK(companion(keel::ArrayRef<keel::f64>(zero_p, 3), cm).code == keel::ErrorCode::InvalidArgument);
+
+        const keel::f64 poly[4] = {2.0, -6.0, 4.0, -8.0};
+        CHECK(companion(keel::ArrayRef<keel::f64>(poly, 4), cm).code == keel::ErrorCode::InvalidArgument);
+
+        keel::Array<keel::f64> c3_buf(9, 77.0);
+        keel::MutMatRef<keel::f64> c3(c3_buf.as_mut_ref(), 3, 3);
+        CHECK(companion(keel::ArrayRef<keel::f64>(poly, 4), c3).is_ok());
+        CHECK(c3(0, 0) == 3.0 && c3(0, 1) == -2.0 && c3(0, 2) == 4.0);
+        CHECK(c3(1, 0) == 1.0 && c3(1, 1) == 0.0 && c3(1, 2) == 0.0);
+        CHECK(c3(2, 0) == 0.0 && c3(2, 1) == 1.0 && c3(2, 2) == 0.0);
+    }
+
+    // 6. toeplitz & hankel (f64, f32, complex)
+    {
+        const keel::f64 col3[3] = {1.0, 2.0, 3.0};
+        const keel::f64 row4[4] = {99.0, 4.0, 5.0, 6.0};
+        keel::Array<keel::f64> ts_buf(9, 0.0);
+        keel::MutMatRef<keel::f64> ts(ts_buf.as_mut_ref(), 3, 3);
+        toeplitz(keel::ArrayRef<keel::f64>(col3, 3), keel::ArrayRef<keel::f64>{}, ts);
+        CHECK(ts(0, 0) == 1.0 && ts(0, 2) == 3.0 && ts(2, 0) == 3.0 && ts(1, 2) == 2.0);
+
+        keel::Array<keel::f64> tr_buf(12, 0.0);
+        keel::MutMatRef<keel::f64> tr(tr_buf.as_mut_ref(), 3, 4);
+        toeplitz(keel::ArrayRef<keel::f64>(col3, 3), keel::ArrayRef<keel::f64>(row4, 4), tr);
+        CHECK(tr(0, 0) == 1.0 && tr(0, 1) == 4.0 && tr(0, 3) == 6.0 && tr(2, 0) == 3.0 && tr(2, 1) == 2.0 && tr(1, 3) == 5.0);
+
+        keel::Array<keel::f32> tf_buf(12, 0.0f);
+        keel::MutMatRef<keel::f32> tf(tf_buf.as_mut_ref(), 3, 4);
+        toeplitz_f64_to_f32(keel::ArrayRef<keel::f64>(col3, 3), keel::ArrayRef<keel::f64>(row4, 4), tf);
+        CHECK(tf(0, 0) == 1.0f && tf(0, 3) == 6.0f && tf(2, 0) == 3.0f);
+
+        const keel::c64 ccol[3] = {{1.0, 2.0}, {3.0, 4.0}, {5.0, -6.0}};
+        const keel::c64 crow[2] = {{9.0, 9.0}, {7.0, -1.0}};
+        keel::Array<keel::c64> tch_buf(9);
+        keel::MutMatRef<keel::c64> tch(tch_buf.as_mut_ref(), 3, 3);
+        toeplitz_complex(keel::ArrayRef<keel::c64>(ccol, 3), keel::ArrayRef<keel::c64>{}, true, tch);
+        CHECK(tch(0, 0) == keel::c64(1.0, 2.0));
+        CHECK(tch(1, 0) == keel::c64(3.0, -4.0));
+        CHECK(tch(0, 1) == keel::c64(3.0, 4.0));
+        CHECK(tch(2, 0) == keel::c64(5.0, 6.0));
+        CHECK(tch(0, 2) == keel::c64(5.0, -6.0));
+
+        keel::Array<keel::c64> tcr_buf(6);
+        keel::MutMatRef<keel::c64> tcr(tcr_buf.as_mut_ref(), 3, 2);
+        toeplitz_complex(keel::ArrayRef<keel::c64>(ccol, 3), keel::ArrayRef<keel::c64>(crow, 2), false, tcr);
+        CHECK(tcr(0, 0) == keel::c64(1.0, 2.0));
+        CHECK(tcr(1, 0) == keel::c64(3.0, 4.0));
+        CHECK(tcr(0, 1) == keel::c64(7.0, -1.0));
+
+        keel::Array<keel::f64> hs_buf(9, 77.0);
+        keel::MutMatRef<keel::f64> hs(hs_buf.as_mut_ref(), 3, 3);
+        hankel(keel::ArrayRef<keel::f64>(col3, 3), keel::ArrayRef<keel::f64>{}, hs);
+        CHECK(hs(0, 0) == 1.0 && hs(0, 2) == 3.0 && hs(2, 0) == 3.0 && hs(1, 2) == 0.0 && hs(2, 2) == 0.0);
+
+        keel::Array<keel::f64> hr_buf(12, 0.0);
+        keel::MutMatRef<keel::f64> hr(hr_buf.as_mut_ref(), 3, 4);
+        hankel(keel::ArrayRef<keel::f64>(col3, 3), keel::ArrayRef<keel::f64>(row4, 4), hr);
+        CHECK(hr(0, 0) == 1.0 && hr(2, 0) == 3.0 && hr(2, 1) == 4.0 && hr(2, 2) == 5.0 && hr(2, 3) == 6.0);
+
+        keel::Array<keel::f32> hf_buf(12, 0.0f);
+        keel::MutMatRef<keel::f32> hf(hf_buf.as_mut_ref(), 3, 4);
+        hankel_f64_to_f32(keel::ArrayRef<keel::f64>(col3, 3), keel::ArrayRef<keel::f64>(row4, 4), hf);
+        CHECK(hf(0, 0) == 1.0f && hf(2, 1) == 4.0f && hf(2, 3) == 6.0f);
+
+        keel::Array<keel::c64> hcs_buf(9);
+        keel::MutMatRef<keel::c64> hcs(hcs_buf.as_mut_ref(), 3, 3);
+        hankel_complex(keel::ArrayRef<keel::c64>(ccol, 3), keel::ArrayRef<keel::c64>{}, hcs);
+        CHECK(hcs(0, 0) == keel::c64(1.0, 2.0) && hcs(2, 0) == keel::c64(5.0, -6.0) && hcs(2, 1) == keel::c64(0.0, 0.0));
+
+        keel::Array<keel::c64> hcr_buf(6);
+        keel::MutMatRef<keel::c64> hcr(hcr_buf.as_mut_ref(), 3, 2);
+        hankel_complex(keel::ArrayRef<keel::c64>(ccol, 3), keel::ArrayRef<keel::c64>(crow, 2), hcr);
+        CHECK(hcr(2, 0) == keel::c64(5.0, -6.0) && hcr(2, 1) == keel::c64(7.0, -1.0));
+    }
+
+    // 7. peaks_surface
+    {
+        keel::Array<keel::f64> p1_buf(1, 0.0);
+        peaks_surface(keel::MutMatRef<keel::f64>(p1_buf.as_mut_ref(), 1, 1));
+        const keel::f64 want_origin = (8.0 / 3.0) * keel::exp(-1.0);
+        CHECK(keel::abs(p1_buf[0] - want_origin) < 1e-14);
+
+        keel::Array<keel::f64> p3_buf(9, 0.0);
+        keel::MutMatRef<keel::f64> p3(p3_buf.as_mut_ref(), 3, 3);
+        peaks_surface(p3);
+        CHECK(keel::abs(p3(1, 1) - want_origin) < 1e-14);
+    }
+
+    // 8. diag_length, diag_from_vec, diag_extract
+    {
+        CHECK(diag_length(0, 4, 0) == 0u);
+        CHECK(diag_length(3, 4, 0) == 3u);
+        CHECK(diag_length(3, 4, 1) == 3u);
+        CHECK(diag_length(3, 4, 2) == 2u);
+        CHECK(diag_length(3, 4, 3) == 1u);
+        CHECK(diag_length(3, 4, 4) == 0u);
+        CHECK(diag_length(3, 4, -1) == 2u);
+        CHECK(diag_length(3, 4, -2) == 1u);
+        CHECK(diag_length(3, 4, -3) == 0u);
+        CHECK(diag_length(3, 4, keel::Limits<keel::i32>::kMin) == 0u);
+
+        const keel::f64 vec[3] = {10.0, 20.0, 30.0};
+        keel::Array<keel::f64> dmat_buf(16, 88.0);
+        keel::MutMatRef<keel::f64> dmat(dmat_buf.as_mut_ref(), 4, 4);
+        diag_from_vec(keel::ArrayRef<keel::f64>(vec, 3), 1, dmat);
+        CHECK(dmat(0, 1) == 10.0 && dmat(1, 2) == 20.0 && dmat(2, 3) == 30.0);
+        CHECK(dmat(0, 0) == 0.0 && dmat(3, 3) == 0.0);
+
+        diag_from_vec(keel::ArrayRef<keel::f64>(vec, 3), -1, dmat);
+        CHECK(dmat(1, 0) == 10.0 && dmat(2, 1) == 20.0 && dmat(3, 2) == 30.0);
+        CHECK(dmat(0, 0) == 0.0 && dmat(0, 1) == 0.0);
+
+        keel::Array<keel::f64> empty_d_buf(4, 99.0);
+        diag_from_vec(keel::ArrayRef<keel::f64>{}, 2, keel::MutMatRef<keel::f64>(empty_d_buf.as_mut_ref(), 2, 2));
+        for (keel::usize i = 0; i < 4; ++i) {
+            CHECK(empty_d_buf[i] == 0.0);
+        }
+
+        // Extract from rectangular 3x4 matrix
+        keel::Array<keel::f64> rect_m_buf(12);
+        keel::MutMatRef<keel::f64> rect_m(rect_m_buf.as_mut_ref(), 3, 4);
+        for (keel::usize j = 0; j < 4; ++j) {
+            for (keel::usize i = 0; i < 3; ++i) {
+                rect_m(i, j) = keel::as<keel::f64>(i * 10u + j + 1u);
+            }
+        }
+        keel::Array<keel::f64> ext(3, 0.0);
+        diag_extract(keel::MatRef<keel::f64>(rect_m_buf.as_ref(), 3, 4), 1, ext.as_mut_ref());
+        CHECK(ext[0] == 2.0 && ext[1] == 13.0 && ext[2] == 24.0);
+
+        keel::Array<keel::f64> ext_sub(2, 0.0);
+        diag_extract(keel::MatRef<keel::f64>(rect_m_buf.as_ref(), 3, 4), -1, ext_sub.as_mut_ref());
+        CHECK(ext_sub[0] == 11.0 && ext_sub[1] == 22.0);
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -7234,6 +7562,7 @@ int main(int argc, char** argv) {
     test_api_v1_3_strided_matfun_and_specialist();
     test_pkg7_concurrency_and_boundary_stress();
     test_transpose_and_k_split_gemm();
+    test_gallery();
 
     if (g_failures == 0) {
         keel::println("All keel::linalg::linalg tests passed.");

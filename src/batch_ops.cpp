@@ -447,8 +447,9 @@ usize cholesky_upper_checked(MatRef<c64> a, MutMatRef<c64> r_out) noexcept {
         if (s.real() <= 0.0 || keel::abs(s.imag()) > 1e-12 * (1.0 + keel::abs(s.real()))) {
             return j + 1u;
         }
-        r[j + j * n] = c64(keel::sqrt(s.real()), 0.0);
-        const c64 inv_diag = c64(1.0, 0.0) / r[j + j * n];
+        const f64 diag = keel::sqrt(s.real());
+        r[j + j * n] = c64(diag, 0.0);
+        const c64 inv_diag = c64(1.0 / diag, 0.0);
         for (usize i = j + 1u; i < n; ++i) {
             c64 t = ad[j + i * n];
             const c64 a_ji = ad[i + j * n];

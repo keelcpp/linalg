@@ -77,6 +77,7 @@ set(KEEL_LINALG_SOURCES
     src/batch_ops.cpp
     src/special_solvers.cpp
     src/svd_sketch.cpp
+    src/gallery.cpp
 )
 
 if(KEEL_LINALG_WITH_HIGHWAY)

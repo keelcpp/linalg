@@ -14,3 +14,4 @@
 #include "keel/linalg/lapack_decomp.h"
 #include "keel/linalg/lapack_eigen.h"
 #include "keel/linalg/matfun.h"
+#include "keel/linalg/gallery.h"

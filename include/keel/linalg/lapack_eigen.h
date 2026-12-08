@@ -2174,7 +2174,7 @@ template <LinalgScalar T>
     return Error::ok();
 }
 
-template <AnyMatView MA, AnyMutMatView MVL = MutStridedMatRef<ComplexOf<MatScalarOf<MA>>>, AnyMutMatView MVR = MutStridedMatRef<ComplexOf<MatScalarOf<MA>>>>
+template <AnyMatView MA, AnyMutMatView MVL = MutMatRef<ComplexOf<MatScalarOf<MA>>>, AnyMutMatView MVR = MutMatRef<ComplexOf<MatScalarOf<MA>>>>
     requires IsSame<ComplexOf<MatScalarOf<MA>>, MatScalarOf<MVL>> &&
              IsSame<ComplexOf<MatScalarOf<MA>>, MatScalarOf<MVR>> &&
              (!(IsSame<RemoveCvRef<MA>, MatRef<MatScalarOf<MA>>> &&
