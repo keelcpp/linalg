@@ -7197,6 +7197,159 @@ void test_transpose_and_k_split_gemm() {
         CHECK(max_diff(C_1t.data(), C_mt.data(), m * n) < 1e-10);
         set_num_threads(saved_nt);
     }
+
+    // 3. 3-D paged transpose (<c32>, <c64>, bytes) & gemm_batched_nd (<f32>, <f64>, <c32>, <c64>) with broadcasting
+    {
+        const keel::usize r = 5, c = 7, p = 3;
+        keel::Array<keel::c32> src32(r * c * p), dst32(r * c * p), dst32_c(r * c * p);
+        keel::Array<keel::c64> src64(r * c * p), dst64(r * c * p);
+        keel::Array<keel::u16> src16(r * c * p), dst16(r * c * p);
+        for (keel::usize k = 0; k < p; ++k) {
+            for (keel::usize j = 0; j < c; ++j) {
+                for (keel::usize i = 0; i < r; ++i) {
+                    const keel::usize idx = (k * c + j) * r + i;
+                    const keel::c64 cv = det_cval(i + k, j, 901);
+                    src32[idx] = keel::c32(keel::as<keel::f32>(cv.real()), keel::as<keel::f32>(cv.imag()));
+                    src64[idx] = cv;
+                    src16[idx] = keel::as<keel::u16>(idx + 11u);
+                }
+            }
+        }
+        blas::transpose_pages_complex_3d<keel::c32>(src32.data(), dst32.data(), r, c, p, false);
+        blas::transpose_pages_complex_3d<keel::c32>(src32.data(), dst32_c.data(), r, c, p, true);
+        blas::transpose_pages_complex_3d<keel::c64>(src64.data(), dst64.data(), r, c, p, true);
+        blas::transpose_pages_bytes_3d(src16.data(), dst16.data(), r, c, p, sizeof(keel::u16));
+        for (keel::usize k = 0; k < p; ++k) {
+            for (keel::usize j = 0; j < c; ++j) {
+                for (keel::usize i = 0; i < r; ++i) {
+                    const keel::usize s = (k * c + j) * r + i;
+                    const keel::usize d = (k * r + i) * c + j;
+                    CHECK(dst32[d] == src32[s]);
+                    CHECK(dst32_c[d] == keel::conj(src32[s]));
+                    CHECK(dst64[d] == keel::conj(src64[s]));
+                    CHECK(dst16[d] == src16[s]);
+                }
+            }
+        }
+
+        // Batched N-D GEMM with batch broadcasting: A(2x3x2x1), B(4x3x1x3) -> C(2x4x2x3)
+        const keel::usize bm = 2, bn = 4, bk = 3;
+        const keel::usize ab[2] = {2, 1}, bb[2] = {1, 3}, ob[2] = {2, 3};
+        keel::Array<keel::f32> ba32(bm * bk * 2u), bb32(bn * bk * 3u), bc32(bm * bn * 6u);
+        keel::Array<keel::c32> ca32(bm * bk * 2u), cb32(bn * bk * 3u), cc32(bm * bn * 6u);
+        keel::Array<keel::f64> ba64(bm * bk * 2u), bb64(bn * bk * 3u), bc64(bm * bn * 6u);
+        keel::Array<keel::c64> ca64(bm * bk * 2u), cb64(bn * bk * 3u), cc64(bm * bn * 6u);
+        for (keel::usize idx = 0; idx < ba32.size(); ++idx) {
+            const keel::c64 cv = det_cval(idx, 1u, 910);
+            ba64[idx] = cv.real();
+            ba32[idx] = keel::as<keel::f32>(cv.real());
+            ca64[idx] = cv;
+            ca32[idx] = keel::c32(keel::as<keel::f32>(cv.real()), keel::as<keel::f32>(cv.imag()));
+        }
+        for (keel::usize idx = 0; idx < bb32.size(); ++idx) {
+            const keel::c64 cv = det_cval(idx, 2u, 920);
+            bb64[idx] = cv.real();
+            bb32[idx] = keel::as<keel::f32>(cv.real());
+            cb64[idx] = cv;
+            cb32[idx] = keel::c32(keel::as<keel::f32>(cv.real()), keel::as<keel::f32>(cv.imag()));
+        }
+        const keel::ArrayRef<keel::usize> arb(ab, 2u), brb(bb, 2u), orb(ob, 2u);
+        blas::gemm_batched_nd<keel::f32>(MatrixTranspose::NoTrans, MatrixTranspose::Trans, bm, bn, bk,
+                                         ba32.data(), bm, arb, bb32.data(), bn, brb, bc32.data(), bm, orb);
+        blas::gemm_batched_nd<keel::f64>(MatrixTranspose::NoTrans, MatrixTranspose::Trans, bm, bn, bk,
+                                         ba64.data(), bm, arb, bb64.data(), bn, brb, bc64.data(), bm, orb);
+        blas::gemm_batched_nd<keel::c32>(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, bm, bn, bk,
+                                         ca32.data(), bm, arb, cb32.data(), bn, brb, cc32.data(), bm, orb);
+        blas::gemm_batched_nd<keel::c64>(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, bm, bn, bk,
+                                         ca64.data(), bm, arb, cb64.data(), bn, brb, cc64.data(), bm, orb);
+        for (keel::usize p1 = 0; p1 < 3u; ++p1) {
+            for (keel::usize p0 = 0; p0 < 2u; ++p0) {
+                const keel::usize page = p1 * 2u + p0;
+                keel::Array<keel::f64> ref64(bm * bn, 0.0);
+                keel::Array<keel::c64> cref64(bm * bn, keel::c64(0.0, 0.0));
+                naive_gemm(MatrixTranspose::NoTrans, MatrixTranspose::Trans, bm, bn, bk, 1.0,
+                           ba64.data() + p0 * (bm * bk), bm, bb64.data() + p1 * (bn * bk), bn, 0.0, ref64.data(), bm);
+                naive_gemm(MatrixTranspose::NoTrans, MatrixTranspose::ConjTrans, bm, bn, bk, keel::c64(1.0, 0.0),
+                           ca64.data() + p0 * (bm * bk), bm, cb64.data() + p1 * (bn * bk), bn, keel::c64(0.0, 0.0),
+                           cref64.data(), bm);
+                CHECK(max_diff(bc64.data() + page * (bm * bn), ref64.data(), bm * bn) < 1e-12);
+                CHECK(max_diff(cc64.data() + page * (bm * bn), cref64.data(), bm * bn) < 1e-12);
+                for (keel::usize q = 0; q < bm * bn; ++q) {
+                    CHECK(keel::abs(keel::as<keel::f64>(bc32[page * (bm * bn) + q]) - ref64[q]) < 1e-5);
+                    CHECK(keel::abs(keel::as<keel::f64>(cc32[page * (bm * bn) + q].real()) - cref64[q].real()) < 1e-5);
+                    CHECK(keel::abs(keel::as<keel::f64>(cc32[page * (bm * bn) + q].imag()) - cref64[q].imag()) < 1e-5);
+                }
+            }
+        }
+    }
+
+    // 4. matmul_mul_sum_dim across <f32, f64, c32, c64> for dim=1 and dim=2
+    {
+        const keel::usize mm = 5, kk = 4, nn = 6;
+        keel::Array<keel::f64> a64(mm * kk), b64(kk * nn), c64_w(mm * nn), ab64(mm * nn, 0.0);
+        keel::Array<keel::f32> a32(mm * kk), b32(kk * nn), c32_w(mm * nn);
+        keel::Array<keel::c64> ac64(mm * kk), bc64(kk * nn), cc64_w(mm * nn), abc64(mm * nn, keel::c64(0.0, 0.0));
+        keel::Array<keel::c32> ac32(mm * kk), bc32(kk * nn), cc32_w(mm * nn);
+        for (keel::usize i = 0; i < mm * kk; ++i) {
+            const keel::c64 v = det_cval(i, 1u, 931);
+            a64[i] = v.real(); a32[i] = keel::as<keel::f32>(v.real());
+            ac64[i] = v; ac32[i] = keel::c32(keel::as<keel::f32>(v.real()), keel::as<keel::f32>(v.imag()));
+        }
+        for (keel::usize i = 0; i < kk * nn; ++i) {
+            const keel::c64 v = det_cval(i, 2u, 932);
+            b64[i] = v.real(); b32[i] = keel::as<keel::f32>(v.real());
+            bc64[i] = v; bc32[i] = keel::c32(keel::as<keel::f32>(v.real()), keel::as<keel::f32>(v.imag()));
+        }
+        for (keel::usize i = 0; i < mm * nn; ++i) {
+            const keel::c64 v = det_cval(i, 3u, 933);
+            c64_w[i] = v.real(); c32_w[i] = keel::as<keel::f32>(v.real());
+            cc64_w[i] = v; cc32_w[i] = keel::c32(keel::as<keel::f32>(v.real()), keel::as<keel::f32>(v.imag()));
+        }
+        naive_gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, mm, nn, kk, 1.0,
+                   a64.data(), mm, b64.data(), kk, 0.0, ab64.data(), mm);
+        naive_gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, mm, nn, kk, keel::c64(1.0, 0.0),
+                   ac64.data(), mm, bc64.data(), kk, keel::c64(0.0, 0.0), abc64.data(), mm);
+
+        keel::Array<keel::f64> out1_64(nn), out2_64(mm);
+        keel::Array<keel::f32> out1_32(nn), out2_32(mm);
+        keel::Array<keel::c64> out1_c64(nn), out2_c64(mm);
+        keel::Array<keel::c32> out1_c32(nn), out2_c32(mm);
+        blas::matmul_mul_sum_dim<keel::f64>(a64.data(), b64.data(), c64_w.data(), out1_64.data(), mm, kk, nn, 1);
+        blas::matmul_mul_sum_dim<keel::f64>(a64.data(), b64.data(), c64_w.data(), out2_64.data(), mm, kk, nn, 2);
+        blas::matmul_mul_sum_dim<keel::f32>(a32.data(), b32.data(), c32_w.data(), out1_32.data(), mm, kk, nn, 1);
+        blas::matmul_mul_sum_dim<keel::f32>(a32.data(), b32.data(), c32_w.data(), out2_32.data(), mm, kk, nn, 2);
+        blas::matmul_mul_sum_dim<keel::c64>(ac64.data(), bc64.data(), cc64_w.data(), out1_c64.data(), mm, kk, nn, 1);
+        blas::matmul_mul_sum_dim<keel::c64>(ac64.data(), bc64.data(), cc64_w.data(), out2_c64.data(), mm, kk, nn, 2);
+        blas::matmul_mul_sum_dim<keel::c32>(ac32.data(), bc32.data(), cc32_w.data(), out1_c32.data(), mm, kk, nn, 1);
+        blas::matmul_mul_sum_dim<keel::c32>(ac32.data(), bc32.data(), cc32_w.data(), out2_c32.data(), mm, kk, nn, 2);
+
+        for (keel::usize j = 0; j < nn; ++j) {
+            keel::f64 ref = 0.0;
+            keel::c64 cref(0.0, 0.0);
+            for (keel::usize i = 0; i < mm; ++i) {
+                ref += ab64[i + j * mm] * c64_w[i + j * mm];
+                cref += abc64[i + j * mm] * cc64_w[i + j * mm];
+            }
+            CHECK(keel::abs(out1_64[j] - ref) < 1e-12);
+            CHECK(keel::abs(keel::as<keel::f64>(out1_32[j]) - ref) < 1e-5);
+            CHECK(keel::abs(out1_c64[j] - cref) < 1e-12);
+            CHECK(keel::abs(keel::as<keel::f64>(out1_c32[j].real()) - cref.real()) < 1e-5);
+            CHECK(keel::abs(keel::as<keel::f64>(out1_c32[j].imag()) - cref.imag()) < 1e-5);
+        }
+        for (keel::usize i = 0; i < mm; ++i) {
+            keel::f64 ref = 0.0;
+            keel::c64 cref(0.0, 0.0);
+            for (keel::usize j = 0; j < nn; ++j) {
+                ref += ab64[i + j * mm] * c64_w[i + j * mm];
+                cref += abc64[i + j * mm] * cc64_w[i + j * mm];
+            }
+            CHECK(keel::abs(out2_64[i] - ref) < 1e-12);
+            CHECK(keel::abs(keel::as<keel::f64>(out2_32[i]) - ref) < 1e-5);
+            CHECK(keel::abs(out2_c64[i] - cref) < 1e-12);
+            CHECK(keel::abs(keel::as<keel::f64>(out2_c32[i].real()) - cref.real()) < 1e-5);
+            CHECK(keel::abs(keel::as<keel::f64>(out2_c32[i].imag()) - cref.imag()) < 1e-5);
+        }
+    }
 }
 
 void test_gallery() {

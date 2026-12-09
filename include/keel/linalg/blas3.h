@@ -348,6 +348,93 @@ inline void transpose_2d(const T* src, T* dst, usize rows, usize cols) noexcept 
 extern template void transpose_complex_2d<c32>(const c32*, c32*, usize, usize, bool) noexcept;
 extern template void transpose_complex_2d<c64>(const c64*, c64*, usize, usize, bool) noexcept;
 
+/// Out-of-place multi-threaded 3-D paged column-major transpose (`[rows x cols x pages] -> [cols x rows x pages]`).
+void transpose_pages_bytes_3d(
+    const void* src,
+    void* dst,
+    usize rows,
+    usize cols,
+    usize pages,
+    usize elem_size
+) noexcept;
+
+/// Out-of-place multi-threaded 3-D paged complex transpose (`conjugate = false` for .' or `true` for ').
+template <ComplexScalar C>
+void transpose_pages_complex_3d(
+    const C* src,
+    C* dst,
+    usize rows,
+    usize cols,
+    usize pages,
+    bool conjugate = false
+) noexcept;
+
+extern template void transpose_pages_complex_3d<c32>(const c32*, c32*, usize, usize, usize, bool) noexcept;
+extern template void transpose_pages_complex_3d<c64>(const c64*, c64*, usize, usize, usize, bool) noexcept;
+
+/// Batched N-D column-major matrix multiply with numpy/array-style singleton batch broadcasting.
+/// Computes C[..., p] = op(A[..., p]) * op(B[..., p]) across all broadcast output pages.
+template <LinalgScalar T>
+void gemm_batched_nd(
+    MatrixTranspose trans_a,
+    MatrixTranspose trans_b,
+    usize m,
+    usize n,
+    usize k,
+    const T* a,
+    usize lda,
+    ArrayRef<usize> a_batch,
+    const T* b,
+    usize ldb,
+    ArrayRef<usize> b_batch,
+    T* c,
+    usize ldc,
+    ArrayRef<usize> out_batch
+) noexcept;
+
+extern template void gemm_batched_nd<f32>(
+    MatrixTranspose, MatrixTranspose, usize, usize, usize,
+    const f32*, usize, ArrayRef<usize>, const f32*, usize, ArrayRef<usize>, f32*, usize, ArrayRef<usize>
+) noexcept;
+extern template void gemm_batched_nd<f64>(
+    MatrixTranspose, MatrixTranspose, usize, usize, usize,
+    const f64*, usize, ArrayRef<usize>, const f64*, usize, ArrayRef<usize>, f64*, usize, ArrayRef<usize>
+) noexcept;
+extern template void gemm_batched_nd<c32>(
+    MatrixTranspose, MatrixTranspose, usize, usize, usize,
+    const c32*, usize, ArrayRef<usize>, const c32*, usize, ArrayRef<usize>, c32*, usize, ArrayRef<usize>
+) noexcept;
+extern template void gemm_batched_nd<c64>(
+    MatrixTranspose, MatrixTranspose, usize, usize, usize,
+    const c64*, usize, ArrayRef<usize>, const c64*, usize, ArrayRef<usize>, c64*, usize, ArrayRef<usize>
+) noexcept;
+
+/// Fused `(A * B) .* C` reduction along `dim` (`dim == 1` sums rows -> 1 x N; `dim == 2` sums cols -> M x 1).
+template <LinalgScalar T>
+void matmul_mul_sum_dim(
+    const T* a,
+    const T* b,
+    const T* c,
+    T* out,
+    usize m,
+    usize k,
+    usize n,
+    i32 dim
+) noexcept;
+
+extern template void matmul_mul_sum_dim<f32>(
+    const f32*, const f32*, const f32*, f32*, usize, usize, usize, i32
+) noexcept;
+extern template void matmul_mul_sum_dim<f64>(
+    const f64*, const f64*, const f64*, f64*, usize, usize, usize, i32
+) noexcept;
+extern template void matmul_mul_sum_dim<c32>(
+    const c32*, const c32*, const c32*, c32*, usize, usize, usize, i32
+) noexcept;
+extern template void matmul_mul_sum_dim<c64>(
+    const c64*, const c64*, const c64*, c64*, usize, usize, usize, i32
+) noexcept;
+
 extern template void gemm<f32>(
     MatrixTranspose, MatrixTranspose, usize, usize, usize, f32, const f32*, usize, const f32*, usize, f32, f32*, usize
 ) noexcept;
