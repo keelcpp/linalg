@@ -7799,6 +7799,353 @@ void test_gallery() {
         CHECK(!is_real && keel::abs(eye_out[0] - keel::c64(1.0, 0.0)) < 1e-13);
     }
 }
+
+void test_decomp_cache_and_helpers() {
+    using namespace keel::linalg;
+
+    // 1. Structure predicates, one_norm_mat, and all_imag_nearly_zero helpers
+    {
+        const keel::f64 upper[9] = {
+            1.0, 0.0, 0.0,
+            2.0, 3.0, 0.0,
+            4.0, 5.0, 6.0
+        };
+        const keel::f64 lower[9] = {
+            1.0, 2.0, 4.0,
+            0.0, 3.0, 5.0,
+            0.0, 0.0, 6.0
+        };
+        const keel::f64 diag[9] = {
+            2.0, 0.0, 0.0,
+            0.0, 5.0, 0.0,
+            0.0, 0.0, -3.0
+        };
+        const keel::f64 hess[9] = {
+            1.0, 2.0, 0.0,
+            3.0, 4.0, 5.0,
+            6.0, 7.0, 8.0
+        };
+        CHECK(is_upper_tri_buf(upper, 3u));
+        CHECK(!is_lower_tri_buf(upper, 3u));
+        CHECK(is_lower_tri_buf(lower, 3u));
+        CHECK(!is_upper_tri_buf(lower, 3u));
+        CHECK(is_diagonal_buf(diag, 3u));
+        CHECK(!is_diagonal_buf(upper, 3u));
+        CHECK(is_upper_hessenberg_buf(hess, 3u));
+        CHECK(!is_upper_hessenberg_buf(lower, 3u));
+
+        const keel::c64 herm[4] = {
+            keel::c64(2.0, 0.0), keel::c64(1.0, 3.0),
+            keel::c64(1.0, -3.0), keel::c64(4.0, 0.0)
+        };
+        const keel::c64 non_herm[4] = {
+            keel::c64(2.0, 1.0), keel::c64(1.0, 0.0),
+            keel::c64(1.0, 0.0), keel::c64(4.0, 0.0)
+        };
+        CHECK(is_hermitian_buf(herm, 2u));
+        CHECK(!is_hermitian_buf(non_herm, 2u));
+
+        bool has_nan = false;
+        const keel::f64 norm1 = one_norm_mat(upper, 3u, 3u, has_nan);
+        CHECK(!has_nan && keel::abs(norm1 - 15.0) < 1e-13);
+
+        const keel::f64 nan_mat[4] = {1.0, keel::kNaN, 2.0, 3.0};
+        (void)one_norm_mat(nan_mat, 2u, 2u, has_nan);
+        CHECK(has_nan);
+
+        const keel::c64 c64_near[2] = {keel::c64(2.0, 1e-16), keel::c64(-3.0, -1e-15)};
+        const keel::c64 c64_far[2] = {keel::c64(2.0, 1e-8), keel::c64(-3.0, 0.0)};
+        CHECK(all_imag_nearly_zero_f64(c64_near, 2u, 1e-14));
+        CHECK(!all_imag_nearly_zero_f64(c64_far, 2u, 1e-14));
+
+        const keel::c32 c32_near[2] = {keel::c32(2.0f, 1e-7f), keel::c32(-3.0f, 0.0f)};
+        const keel::c32 c32_far[2] = {keel::c32(2.0f, 1e-4f), keel::c32(-3.0f, 0.0f)};
+        CHECK(all_imag_nearly_zero_f32(c32_near, 2u, 1e-6f));
+        CHECK(!all_imag_nearly_zero_f32(c32_far, 2u, 1e-6f));
+    }
+
+    // 2. solve_singular_upper_tri (non-singular & singular IEEE-754 division)
+    {
+        const keel::f64 U[9] = {
+            2.0, 0.0, 0.0,
+            1.0, 0.0, 0.0,
+            3.0, 2.0, 4.0
+        };
+        keel::f64 X[6] = {
+            1.0, 2.0, 8.0,
+            2.0, 0.0, 4.0
+        };
+        solve_singular_upper_tri<keel::f64>(U, X, 3u, 2u);
+        // Col 0: x2 = 8/4 = 2; x1 = (2 - 2*2)/0 = -Inf; x0 = NaN due to -Inf
+        CHECK(keel::abs(X[2] - 2.0) < 1e-13);
+        CHECK(keel::is_inf(X[1]) && X[1] < 0.0);
+        // Col 1: x2 = 4/4 = 1; x1 = (0 - 2*1)/0 = -Inf
+        CHECK(keel::abs(X[5] - 1.0) < 1e-13);
+        CHECK(keel::is_inf(X[4]) && X[4] < 0.0);
+
+        const keel::f32 U32[4] = {2.0f, 0.0f, 1.0f, 4.0f};
+        keel::f32 X32[2] = {5.0f, 8.0f};
+        solve_singular_upper_tri<keel::f32>(U32, X32, 2u, 1u);
+        CHECK(keel::abs(X32[1] - 2.0f) < 1e-6f);
+        CHECK(keel::abs(X32[0] - 1.5f) < 1e-6f);
+
+        const keel::c64 UC[4] = {
+            keel::c64(2.0, 1.0), keel::c64(0.0, 0.0),
+            keel::c64(1.0, -1.0), keel::c64(0.0, 0.0)
+        };
+        keel::c64 XC[2] = {keel::c64(1.0, 0.0), keel::c64(1.0, 0.0)};
+        solve_singular_upper_tri<keel::c64>(UC, XC, 2u, 1u);
+        CHECK(keel::is_inf(XC[1].real()));
+    }
+
+    // 3. DecompFactors: LU, Banded, Hessenberg (f64, c64, f32, plus large n > 64 rcond)
+    {
+        const keel::f64 A[9] = {
+            4.0, 2.0, 0.0,
+            1.0, 5.0, 1.0,
+            0.0, 2.0, 6.0
+        };
+        const keel::f64 B[6] = {
+            5.0, 11.0, 15.0,
+            1.0, 2.0, 3.0
+        };
+        for (DecompKind k : {DecompKind::LU, DecompKind::Banded, DecompKind::Hessenberg}) {
+            DecompFactors f;
+            CHECK(build_decomp_factors(A, 3u, 3u, false, k, DecompTriFlag::None, false, 0.0, f) == DecompStatus::Ok);
+            CHECK(f.has_rcond && f.rcond_val > 0.0 && f.rcond_val <= 1.0);
+            CHECK(factor_rcond(f).is_ok());
+
+            keel::f64 X[6]{};
+            solve_decomp_factors(f, false, B, 2u, X);
+            keel::f64 AX[6]{};
+            blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, 3u, 2u, 3u, 1.0, A, 3u, X, 3u, 0.0, AX, 3u);
+            CHECK(max_diff(AX, B, 6u) < 1e-12);
+
+            solve_decomp_factors(f, true, B, 2u, X);
+            blas::gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, 3u, 2u, 3u, 1.0, A, 3u, X, 3u, 0.0, AX, 3u);
+            CHECK(max_diff(AX, B, 6u) < 1e-12);
+        }
+
+        // Non-Hessenberg rejection & non-square rejection
+        const keel::f64 non_hess[9] = {
+            1.0, 0.0, 2.0,
+            0.0, 1.0, 0.0,
+            0.0, 0.0, 1.0
+        };
+        DecompFactors bad_f;
+        CHECK(build_decomp_factors(non_hess, 3u, 3u, false, DecompKind::Hessenberg, DecompTriFlag::None, false, 0.0, bad_f) ==
+              DecompStatus::NotHessenberg);
+        CHECK(build_decomp_factors(A, 2u, 3u, false, DecompKind::LU, DecompTriFlag::None, false, 0.0, bad_f) ==
+              DecompStatus::NotSquare);
+
+        // Complex LU
+        const keel::c64 AC[4] = {
+            keel::c64(2.0, 1.0), keel::c64(1.0, -1.0),
+            keel::c64(0.5, 2.0), keel::c64(3.0, 0.5)
+        };
+        const keel::c64 BC[4] = {
+            keel::c64(1.0, 0.0), keel::c64(0.0, 1.0),
+            keel::c64(2.0, -1.0), keel::c64(-1.0, 2.0)
+        };
+        DecompFactors fc;
+        CHECK(build_decomp_factors(AC, 2u, 2u, false, DecompKind::LU, DecompTriFlag::None, false, 0.0, fc) == DecompStatus::Ok);
+        keel::c64 XC[4]{}, AXC[4]{};
+        solve_decomp_factors(fc, false, BC, 2u, XC);
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, 2u, 2u, 2u,
+                   keel::c64(1.0, 0.0), AC, 2u, XC, 2u, keel::c64(0.0, 0.0), AXC, 2u);
+        CHECK(max_diff(AXC, BC, 4u) < 1e-12);
+        solve_decomp_factors(fc, true, BC, 2u, XC);
+        blas::gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, 2u, 2u, 2u,
+                   keel::c64(1.0, 0.0), AC, 2u, XC, 2u, keel::c64(0.0, 0.0), AXC, 2u);
+        CHECK(max_diff(AXC, BC, 4u) < 1e-12);
+
+        // Large n = 70 LU to exercise Higham 1-norm rcond branch
+        constexpr keel::usize big_n = 70u;
+        keel::Array<keel::f64> big_a(big_n * big_n, 0.0);
+        for (keel::usize j = 0u; j < big_n; ++j) {
+            for (keel::usize i = 0u; i < big_n; ++i) {
+                big_a[i + j * big_n] = (i == j) ? 10.0 : (0.05 * det_val(i, j, 91u));
+            }
+        }
+        DecompFactors f_big;
+        CHECK(build_decomp_factors(big_a.data(), big_n, big_n, false, DecompKind::LU, DecompTriFlag::None, false, 0.0, f_big) ==
+              DecompStatus::Ok);
+        CHECK(f_big.has_rcond && f_big.rcond_val > 0.1 && f_big.rcond_val <= 1.0);
+    }
+
+    // 4. Chol & LDL (including complex HPD, LDL direct, LDL LU fallback on indefinite matrix)
+    {
+        const keel::f64 spd[9] = {
+            4.0, 1.0, 0.0,
+            1.0, 5.0, 2.0,
+            0.0, 2.0, 6.0
+        };
+        const keel::f64 b[3] = {1.0, 2.0, 3.0};
+        DecompFactors f_chol;
+        CHECK(build_decomp_factors(spd, 3u, 3u, false, DecompKind::Chol, DecompTriFlag::Upper, false, 0.0, f_chol) ==
+              DecompStatus::Ok);
+        keel::f64 x[3]{}, ax[3]{};
+        solve_decomp_factors(f_chol, false, b, 1u, x);
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, 3u, 1u, 3u, 1.0, spd, 3u, x, 3u, 0.0, ax, 3u);
+        CHECK(max_diff(ax, b, 3u) < 1e-12);
+
+        const keel::f64 non_spd[4] = {1.0, 2.0, 2.0, 1.0};
+        DecompFactors f_bad_chol;
+        CHECK(build_decomp_factors(non_spd, 2u, 2u, false, DecompKind::Chol, DecompTriFlag::None, false, 0.0, f_bad_chol) ==
+              DecompStatus::NotPositiveDefinite);
+
+        // Complex HPD Chol
+        const keel::c64 hpd[4] = {
+            keel::c64(5.0, 0.0), keel::c64(1.0, -2.0),
+            keel::c64(1.0, 2.0), keel::c64(4.0, 0.0)
+        };
+        const keel::c64 bc[2] = {keel::c64(1.0, 1.0), keel::c64(2.0, -1.0)};
+        DecompFactors fc_chol;
+        CHECK(build_decomp_factors(hpd, 2u, 2u, false, DecompKind::Chol, DecompTriFlag::Lower, false, 0.0, fc_chol) ==
+              DecompStatus::Ok);
+        keel::c64 xc[2]{}, axc[2]{};
+        solve_decomp_factors(fc_chol, true, bc, 1u, xc);
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, 2u, 1u, 2u,
+                   keel::c64(1.0, 0.0), hpd, 2u, xc, 2u, keel::c64(0.0, 0.0), axc, 2u);
+        CHECK(max_diff(axc, bc, 2u) < 1e-12);
+
+        // Direct LDL on SPD
+        DecompFactors f_ldl;
+        CHECK(build_decomp_factors(spd, 3u, 3u, false, DecompKind::LDL, DecompTriFlag::None, false, 0.0, f_ldl) ==
+              DecompStatus::Ok);
+        CHECK(!f_ldl.ldl_uses_lu_fallback);
+        solve_decomp_factors(f_ldl, false, b, 1u, x);
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, 3u, 1u, 3u, 1.0, spd, 3u, x, 3u, 0.0, ax, 3u);
+        CHECK(max_diff(ax, b, 3u) < 1e-12);
+
+        // Indefinite symmetric matrix with 0 diagonal -> LDL falls back to LU cleanly
+        const keel::f64 indef[4] = {0.0, 2.0, 2.0, 0.0};
+        const keel::f64 b2[2] = {4.0, 6.0};
+        DecompFactors f_ldl_fb;
+        CHECK(build_decomp_factors(indef, 2u, 2u, false, DecompKind::LDL, DecompTriFlag::None, false, 0.0, f_ldl_fb) ==
+              DecompStatus::Ok);
+        CHECK(f_ldl_fb.ldl_uses_lu_fallback);
+        keel::f64 x2[2]{};
+        solve_decomp_factors(f_ldl_fb, false, b2, 1u, x2);
+        CHECK(keel::abs(x2[0] - 3.0) < 1e-12 && keel::abs(x2[1] - 2.0) < 1e-12);
+
+        // Non-symmetric rejection for LDL when TriFlag::None
+        const keel::f64 nonsym[4] = {1.0, 2.0, 3.0, 4.0};
+        CHECK(build_decomp_factors(nonsym, 2u, 2u, false, DecompKind::LDL, DecompTriFlag::None, false, 0.0, f_ldl) ==
+              DecompStatus::NotHermitianOrSymmetric);
+    }
+
+    // 5. Triangular & PermutedTriangular & Diagonal
+    {
+        const keel::f64 tri_u[9] = {
+            2.0, 0.0, 0.0,
+            1.0, 4.0, 0.0,
+            3.0, -1.0, 5.0
+        };
+        const keel::f64 b[3] = {12.0, 5.0, 10.0};
+        DecompFactors f_tri;
+        CHECK(build_decomp_factors(tri_u, 3u, 3u, false, DecompKind::Triangular, DecompTriFlag::None, false, 0.0, f_tri) ==
+              DecompStatus::Ok);
+        CHECK(f_tri.is_upper);
+        keel::f64 x[3]{}, ax[3]{};
+        solve_decomp_factors(f_tri, false, b, 1u, x);
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, 3u, 1u, 3u, 1.0, tri_u, 3u, x, 3u, 0.0, ax, 3u);
+        CHECK(max_diff(ax, b, 3u) < 1e-12);
+
+        const keel::f64 full[4] = {1.0, 2.0, 3.0, 4.0};
+        CHECK(build_decomp_factors(full, 2u, 2u, false, DecompKind::Triangular, DecompTriFlag::None, false, 0.0, f_tri) ==
+              DecompStatus::NotTriangular);
+
+        // PermutedTriangular: swap rows/cols of an upper-triangular matrix
+        // Column-major:
+        // [0, 3, 0]
+        // [4, 2, 1]
+        // [0, 5, 0]
+        // Row perm [1, 2, 0] and col perm [0, 2, 1] or similar: col 2 has only row 1 nonzero!
+        const keel::f64 perm_tri[9] = {
+            0.0, 4.0, 0.0,
+            3.0, 2.0, 5.0,
+            0.0, 1.0, 0.0
+        };
+        DecompFactors f_pt;
+        CHECK(build_decomp_factors(perm_tri, 3u, 3u, false, DecompKind::PermutedTriangular, DecompTriFlag::None, false, 0.0, f_pt) ==
+              DecompStatus::Ok);
+        solve_decomp_factors(f_pt, false, b, 1u, x);
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, 3u, 1u, 3u, 1.0, perm_tri, 3u, x, 3u, 0.0, ax, 3u);
+        CHECK(max_diff(ax, b, 3u) < 1e-12);
+        solve_decomp_factors(f_pt, true, b, 1u, x);
+        blas::gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, 3u, 1u, 3u, 1.0, perm_tri, 3u, x, 3u, 0.0, ax, 3u);
+        CHECK(max_diff(ax, b, 3u) < 1e-12);
+
+        const keel::f64 dense[4] = {1.0, 2.0, 3.0, 4.0};
+        CHECK(build_decomp_factors(dense, 2u, 2u, false, DecompKind::PermutedTriangular, DecompTriFlag::None, false, 0.0, f_pt) ==
+              DecompStatus::NotPermutedTriangular);
+
+        // Diagonal
+        const keel::f64 diag_m[9] = {
+            2.0, 0.0, 0.0,
+            0.0, -4.0, 0.0,
+            0.0, 0.0, 8.0
+        };
+        DecompFactors f_diag;
+        CHECK(build_decomp_factors(diag_m, 3u, 3u, false, DecompKind::Diagonal, DecompTriFlag::None, false, 0.0, f_diag) ==
+              DecompStatus::Ok);
+        CHECK(keel::abs(f_diag.rcond_val - 0.25) < 1e-13);
+        solve_decomp_factors(f_diag, false, b, 1u, x);
+        CHECK(keel::abs(x[0] - 6.0) < 1e-13 && keel::abs(x[1] + 1.25) < 1e-13 && keel::abs(x[2] - 1.25) < 1e-13);
+        CHECK(build_decomp_factors(tri_u, 3u, 3u, false, DecompKind::Diagonal, DecompTriFlag::None, false, 0.0, f_diag) ==
+              DecompStatus::NotDiagonal);
+    }
+
+    // 6. QR & COD (overdetermined, rank-deficient, single-precision f32, custom rank_tol)
+    {
+        // Rank-2 matrix (4 x 3): col 2 = col 0 + col 1
+        const keel::f64 A_rd[12] = {
+            1.0, 0.0, 1.0, 2.0,
+            0.0, 1.0, 1.0, -1.0,
+            1.0, 1.0, 2.0, 1.0
+        };
+        const keel::f64 b_rd[4] = {2.0, 3.0, 5.0, 1.0};
+
+        DecompFactors f_qr;
+        CHECK(build_decomp_factors(A_rd, 4u, 3u, false, DecompKind::QR, DecompTriFlag::None, false, 0.0, f_qr) ==
+              DecompStatus::Ok);
+        CHECK(f_qr.has_rank);
+        CHECK(factor_rank(f_qr).value() == 2u);
+        CHECK(factor_rank(f_qr, 10.0).value() == 0u);
+        CHECK(factor_rcond(f_qr).is_err());
+
+        keel::f64 x_qr[3]{};
+        solve_decomp_factors(f_qr, false, b_rd, 1u, x_qr);
+        keel::f64 ax_qr[4]{};
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, 4u, 1u, 3u, 1.0, A_rd, 4u, x_qr, 3u, 0.0, ax_qr, 4u);
+        CHECK(max_diff(ax_qr, b_rd, 4u) < 1e-12);
+
+        // COD with f32 native storage
+        const keel::f32 A32[12] = {
+            1.0f, 0.0f, 1.0f, 2.0f,
+            0.0f, 1.0f, 1.0f, -1.0f,
+            1.0f, 1.0f, 2.0f, 1.0f
+        };
+        const keel::f32 b32[4] = {2.0f, 3.0f, 5.0f, 1.0f};
+        DecompFactors f_cod32;
+        CHECK(build_decomp_factors(A32, 4u, 3u, true, DecompKind::COD, DecompTriFlag::None, false, 0.0, f_cod32) ==
+              DecompStatus::Ok);
+        CHECK(f_cod32.is_single);
+        CHECK(factor_rank(f_cod32).value() == 2u);
+        keel::f32 x32[3]{}, ax32[4]{};
+        solve_decomp_factors(f_cod32, false, b32, 1u, x32);
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, 4u, 1u, 3u, 1.0f, A32, 4u, x32, 3u, 0.0f, ax32, 4u);
+        CHECK(max_diff(ax32, b32, 4u) < 1e-5);
+
+        // Transposed COD solve (A' * y = c)
+        const keel::f32 c32[3] = {1.0f, 1.0f, 2.0f};
+        keel::f32 y32[4]{}, aty32[3]{};
+        solve_decomp_factors(f_cod32, true, c32, 1u, y32);
+        blas::gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, 3u, 1u, 4u, 1.0f, A32, 4u, y32, 4u, 0.0f, aty32, 3u);
+        CHECK(max_diff(aty32, c32, 3u) < 1e-5);
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -7836,6 +8183,7 @@ int main(int argc, char** argv) {
     test_pkg7_concurrency_and_boundary_stress();
     test_transpose_and_k_split_gemm();
     test_gallery();
+    test_decomp_cache_and_helpers();
 
     if (g_failures == 0) {
         keel::println("All keel::linalg::linalg tests passed.");

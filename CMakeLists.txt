@@ -79,6 +79,7 @@ set(KEEL_LINALG_SOURCES
     src/svd_sketch.cpp
     src/gallery.cpp
     src/tensor_manip.cpp
+    src/decomp_cache.cpp
 )
 
 if(KEEL_LINALG_WITH_HIGHWAY)

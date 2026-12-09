@@ -2617,4 +2617,27 @@ template <LinalgScalar T>
     return band_cholesky_solve(ab, kd, MatrixUplo::Upper, b);
 }
 
+/// Backward substitution on an `n x n` upper-triangular matrix `u` (column-major)
+/// for `nrhs` right-hand side columns in `x` (`n x nrhs`), dividing by diagonal
+/// pivots under IEEE-754 arithmetic even when `u(j, j) == 0`.
+template <LinalgScalar T>
+inline void solve_singular_upper_tri(const T* u, T* x, usize n, usize nrhs) noexcept {
+    if (n == 0u || nrhs == 0u || u == nullptr || x == nullptr) return;
+    for (usize r = 0u; r < nrhs; ++r) {
+        T* x_col = x + r * n;
+        for (usize j = n; j-- > 0u;) {
+            x_col[j] /= u[j + j * n];
+            const T xj = x_col[j];
+            if (xj != T{}) {
+                for (usize i = 0u; i < j; ++i) {
+                    const T uij = u[i + j * n];
+                    if (uij != T{}) {
+                        x_col[i] -= uij * xj;
+                    }
+                }
+            }
+        }
+    }
+}
+
 } // namespace keel::linalg

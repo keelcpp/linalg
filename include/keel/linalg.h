@@ -16,3 +16,4 @@
 #include "keel/linalg/matfun.h"
 #include "keel/linalg/gallery.h"
 #include "keel/linalg/tensor_manip.h"
+#include "keel/linalg/decomp_cache.h"
