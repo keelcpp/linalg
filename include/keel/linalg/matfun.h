@@ -7,6 +7,7 @@
 #include "keel/md_ref.h"
 #include "keel/memory.h"
 #include "keel/ref.h"
+#include "keel/result.h"
 #include "keel/string.h"
 
 namespace keel::linalg::detail {
@@ -770,6 +771,102 @@ void select_eigs_pairs(
     bool real_operands,
     MutMatRef<c64> out,
     bool& out_is_real,
+    Allocator* alloc = nullptr
+);
+
+/// Build the `n x (n - r)` rational nullspace basis `z_out` from RREF matrix `r_mat` (`rm x n`)
+/// and 0-based pivot column indices `piv_cols` (`r` elements).
+[[nodiscard]] Error null_rational_from_rref(
+    MatRef<f64> r_mat,
+    ArrayRef<usize> piv_cols,
+    MutMatRef<f64> z_out,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error null_rational_from_rref(
+    MatRef<c64> r_mat,
+    ArrayRef<usize> piv_cols,
+    MutMatRef<c64> z_out,
+    Allocator* alloc = nullptr
+);
+
+/// Angle (in radians, `[0, pi/2]`) between subspaces spanned by orthonormal bases `qa` (`m x na`) and `qb` (`m x nb`).
+[[nodiscard]] Result<f64> subspace_angle(
+    MatRef<f64> qa,
+    MatRef<f64> qb,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Result<f64> subspace_angle(
+    MatRef<c64> qa,
+    MatRef<c64> qb,
+    Allocator* alloc = nullptr
+);
+
+/// Compute 2x2 real Givens rotation `g_out` (column-major `2x2`) and optional `y_out = g_out * x` (`2x1`) for `[x0, x1]`.
+[[nodiscard]] Error planerot(
+    ArrayRef<f64> x,
+    MutMatRef<f64> g_out,
+    MutArrayRef<f64> y_out = {}
+) noexcept;
+
+/// Relative 1-norm residual `||a - x^2||_1 / max(||a||_1, eps)` for square `a` and `x`.
+[[nodiscard]] Result<f64> sqrtm_rel_residual_1(
+    MatRef<f64> a,
+    MatRef<f64> x,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Result<f64> sqrtm_rel_residual_1(
+    MatRef<c64> a,
+    MatRef<c64> x,
+    Allocator* alloc = nullptr
+);
+
+/// 1-norm reciprocal condition number estimator (`1 / cond_1(a)` in `(0, inf]`, `0` on singular, `inf` on `0x0`).
+[[nodiscard]] Result<f64> rcond_1(
+    MatRef<f64> a,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Result<f64> rcond_1(
+    MatRef<c64> a,
+    Allocator* alloc = nullptr
+);
+
+/// 1-norm condition number estimator returning `cond_est` and optionally the unit-1-norm near-null vector `v_out`.
+[[nodiscard]] Result<f64> condest_1(
+    MatRef<f64> a,
+    MutArrayRef<f64> v_out = {},
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Result<f64> condest_1(
+    MatRef<c64> a,
+    MutArrayRef<c64> v_out = {},
+    Allocator* alloc = nullptr
+);
+
+/// Integer matrix power `out = a^exp` (`exp == 0` -> identity, `exp > 0` -> binary exponentiation, `exp < 0` -> inverse power).
+[[nodiscard]] Error matpow_int(
+    MatRef<f64> a,
+    i64 exp,
+    MutMatRef<f64> out,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error matpow_int(
+    MatRef<c64> a,
+    i64 exp,
+    MutMatRef<c64> out,
+    Allocator* alloc = nullptr
+);
+
+/// Scalar-to-matrix power `out = a^b = expm(ln(a) * b)` (`a > 0` for real `f64` overload; general complex for `c64`).
+[[nodiscard]] Error scalar_matpow(
+    f64 a,
+    MatRef<f64> b,
+    MutMatRef<f64> out,
+    Allocator* alloc = nullptr
+);
+[[nodiscard]] Error scalar_matpow(
+    c64 a,
+    MatRef<c64> b,
+    MutMatRef<c64> out,
     Allocator* alloc = nullptr
 );
 

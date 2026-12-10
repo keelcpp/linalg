@@ -1201,4 +1201,512 @@ Error matpow_general(
     return Error::ok();
 }
 
+namespace {
+
+template <typename T>
+Error null_rational_from_rref_impl(
+    MatRef<T> r_mat,
+    ArrayRef<usize> piv_cols,
+    MutMatRef<T> z_out,
+    Allocator* alloc
+) {
+    if (r_mat.empty()) {
+        if (!piv_cols.empty()) return Error{ErrorCode::InvalidArgument};
+        if (z_out.empty()) return Error::ok();
+        const usize n = z_out.rows();
+        if (z_out.cols() != n) return Error{ErrorCode::InvalidArgument};
+        T* zd = z_out.data();
+        keel::fill_n(zd, n * n, zero_val<T>());
+        for (usize i = 0u; i < n; ++i) {
+            zd[i + i * n] = one_val<T>();
+        }
+        return Error::ok();
+    }
+
+    const usize rm = r_mat.rows();
+    const usize n = r_mat.cols();
+    const usize r = piv_cols.size();
+    if (r > n || r > rm) return Error{ErrorCode::InvalidArgument};
+
+    ArenaTemp scratch = get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+    Array<u8> is_piv(n, u8{0}, sa);
+    for (usize i = 0u; i < r; ++i) {
+        const usize pc = piv_cols[i];
+        if (pc >= n || is_piv[pc] != 0u) return Error{ErrorCode::InvalidArgument};
+        is_piv[pc] = u8{1};
+    }
+
+    const usize n_free = n - r;
+    if (n_free == 0u) {
+        return z_out.empty() ? Error::ok() : Error{ErrorCode::InvalidArgument};
+    }
+    if (z_out.rows() != n || z_out.cols() != n_free) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+
+    Array<usize> free_cols(n_free, usize{0}, sa);
+    usize free_pos = 0u;
+    for (usize j = 0u; j < n; ++j) {
+        if (is_piv[j] == 0u) {
+            free_cols[free_pos++] = j;
+        }
+    }
+
+    const T* rd = r_mat.data();
+    T* zd = z_out.data();
+    keel::fill_n(zd, n * n_free, zero_val<T>());
+    for (usize k = 0u; k < n_free; ++k) {
+        const usize fc = free_cols[k];
+        zd[fc + k * n] = one_val<T>();
+        for (usize i = 0u; i < r; ++i) {
+            zd[piv_cols[i] + k * n] = -rd[i + fc * rm];
+        }
+    }
+    return Error::ok();
+}
+
+template <typename T>
+Result<f64> subspace_angle_impl(MatRef<T> qa, MatRef<T> qb, Allocator* alloc) {
+    if (qa.empty() || qb.empty()) return 0.0;
+    const usize m = qa.rows();
+    if (qb.rows() != m) return Error{ErrorCode::InvalidArgument};
+    const usize na = qa.cols();
+    const usize nb = qb.cols();
+
+    ArenaTemp scratch = get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+    Array<T> m_mat(na * nb, zero_val<T>(), sa);
+    const MatrixTranspose trans_a = kIsComplex<T> ? MatrixTranspose::ConjTrans : MatrixTranspose::Trans;
+    blas::gemm(trans_a, MatrixTranspose::NoTrans,
+               na, nb, m, one_val<T>(),
+               qa.data(), m,
+               qb.data(), m,
+               zero_val<T>(), m_mat.data(), na);
+
+    const usize k = linalg_detail::linalg_min(na, nb);
+    Array<f64> s(k, 0.0, sa);
+    const Error err = svd_values(MatRef<T>(m_mat.as_ref(), na, nb), s.as_mut_ref(), sa);
+    if (!err.is_ok()) return err;
+    const f64 smin = clamped_min_sv(s.as_ref());
+    return keel::acos(smin);
+}
+
+template <typename T>
+Result<f64> sqrtm_rel_residual_1_impl(MatRef<T> a, MatRef<T> x, Allocator* alloc) {
+    if (a.empty() && x.empty()) return 0.0;
+    const usize n = a.rows();
+    if (a.cols() != n || x.rows() != n || x.cols() != n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+
+    ArenaTemp scratch = get_scratch(alloc);
+    Array<T> diff(n * n, zero_val<T>(), scratch.allocator());
+    keel::copy_n(a.data(), n * n, diff.data());
+    blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans,
+               n, n, n, -one_val<T>(),
+               x.data(), n, x.data(), n,
+               one_val<T>(), diff.data(), n);
+
+    const f64 na = matrix_norm_1(a);
+    const f64 nr = matrix_norm_1(MatRef<T>(diff.as_ref(), n, n));
+    return nr / keel::max(na, Limits<f64>::kEpsilon);
+}
+
+template <typename T>
+Result<f64> rcond_1_impl(MatRef<T> a, Allocator* alloc) {
+    const usize n = a.rows();
+    if (a.cols() != n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0u) return Limits<f64>::infinity();
+
+    const f64 anorm = matrix_norm_1(a);
+    if (keel::is_nan(anorm)) return Limits<f64>::quiet_nan();
+    if (anorm == 0.0 || !keel::is_finite(anorm)) return 0.0;
+
+    ArenaTemp scratch = get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+    Array<T> lu(n * n, zero_val<T>(), sa);
+    Array<i32> piv(n, i32{0}, sa);
+    keel::copy_n(a.data(), n * n, lu.data());
+    if (!lapack::lu_factor(n, n, lu.data(), n, piv.data())) {
+        return 0.0;
+    }
+
+    if (n <= 64u) {
+        if (!lapack::lu_inv(n, lu.data(), n, piv.data(), sa)) {
+            return 0.0;
+        }
+        const f64 inv_norm = matrix_norm_1(MatRef<T>(lu.as_ref(), n, n));
+        if (keel::is_nan(inv_norm)) return Limits<f64>::quiet_nan();
+        if (!keel::is_finite(inv_norm) || inv_norm == 0.0) return 0.0;
+        const f64 rc = 1.0 / (anorm * inv_norm);
+        return keel::is_finite(rc) ? rc : 0.0;
+    }
+
+    f64 rc = 0.0;
+    if (!lapack::lu_rcond(MatrixNorm::One, n, lu.data(), n, anorm, &rc, sa)) {
+        return 0.0;
+    }
+    return rc;
+}
+
+template <typename T>
+Result<f64> condest_1_impl(MatRef<T> a, MutArrayRef<T> v_out, Allocator* alloc) {
+    const usize n = a.rows();
+    if (a.cols() != n) return Error{ErrorCode::InvalidArgument};
+    if (!v_out.empty() && v_out.size() != n) return Error{ErrorCode::InvalidArgument};
+    if (n == 0u) return 0.0;
+
+    const auto emit_e1 = [&](f64 val) noexcept -> f64 {
+        if (!v_out.empty()) {
+            keel::fill_n(v_out.data(), n, zero_val<T>());
+            v_out[0] = one_val<T>();
+        }
+        return val;
+    };
+
+    const f64 anorm = matrix_norm_1(a);
+    if (keel::is_nan(anorm)) return emit_e1(Limits<f64>::quiet_nan());
+    if (anorm == 0.0 || !keel::is_finite(anorm)) return emit_e1(Limits<f64>::infinity());
+
+    ArenaTemp scratch = get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+    Array<T> lu(n * n, zero_val<T>(), sa);
+    Array<i32> piv(n, i32{0}, sa);
+    keel::copy_n(a.data(), n * n, lu.data());
+    if (!lapack::lu_factor(n, n, lu.data(), n, piv.data())) {
+        return emit_e1(Limits<f64>::infinity());
+    }
+
+    if (n <= 64u) {
+        if (!lapack::lu_inv(n, lu.data(), n, piv.data(), sa)) {
+            return emit_e1(Limits<f64>::infinity());
+        }
+        f64 inv_norm = 0.0;
+        usize j_max = 0u;
+        for (usize j = 0u; j < n; ++j) {
+            f64 col_sum = 0.0;
+            for (usize i = 0u; i < n; ++i) {
+                col_sum += keel::abs(lu[i + j * n]);
+            }
+            if (keel::is_nan(col_sum)) {
+                inv_norm = col_sum;
+                break;
+            }
+            if (col_sum > inv_norm) {
+                inv_norm = col_sum;
+                j_max = j;
+            }
+        }
+        if (keel::is_nan(inv_norm)) return emit_e1(Limits<f64>::quiet_nan());
+        if (!keel::is_finite(inv_norm) || inv_norm == 0.0) return emit_e1(Limits<f64>::infinity());
+        if (!v_out.empty()) {
+            for (usize i = 0u; i < n; ++i) {
+                v_out[i] = lu[i + j_max * n] / inv_norm;
+            }
+        }
+        return anorm * inv_norm;
+    }
+
+    // Large n (> 64): Hager-Higham 1-norm estimator on LU factors tracking best column v.
+    Array<T> x(n, zero_val<T>(), sa);
+    Array<T> xi(n, zero_val<T>(), sa);
+    Array<T> best_v(n, zero_val<T>(), sa);
+
+    const f64 inv_n = 1.0 / as<f64>(n);
+    for (usize i = 0u; i < n; ++i) {
+        x[i] = one_val<T>() * inv_n;
+    }
+    if (!lapack::lu_solve(MatrixTranspose::NoTrans, n, 1u, lu.data(), n, piv.data(), x.data(), n)) {
+        return emit_e1(Limits<f64>::infinity());
+    }
+    f64 ainvnm = 0.0;
+    for (usize i = 0u; i < n; ++i) {
+        const f64 av = keel::abs(x[i]);
+        if (!keel::is_finite(av)) return emit_e1(Limits<f64>::infinity());
+        ainvnm += av;
+    }
+    if (!keel::is_finite(ainvnm) || ainvnm == 0.0) {
+        return emit_e1(Limits<f64>::infinity());
+    }
+    keel::copy_n(x.data(), n, best_v.data());
+
+    const MatrixTranspose adj_op = kIsComplex<T> ? MatrixTranspose::ConjTrans : MatrixTranspose::Trans;
+    Array<i32> isgn(n, i32{0}, sa);
+    usize last_j = n;
+    for (usize iter = 0u; iter < 5u; ++iter) {
+        bool all_same = (iter > 0u);
+        for (usize i = 0u; i < n; ++i) {
+            if constexpr (kIsComplex<T>) {
+                const f64 av = keel::abs(x[i]);
+                xi[i] = (av > 0.0) ? (x[i] / av) : one_val<T>();
+                all_same = false;
+            } else {
+                const i32 s_new = (x[i] >= 0.0) ? i32{1} : i32{-1};
+                if (s_new != isgn[i]) all_same = false;
+                isgn[i] = s_new;
+                xi[i] = as<f64>(s_new);
+            }
+        }
+        if (all_same) break;
+
+        if (!lapack::lu_solve(adj_op, n, 1u, lu.data(), n, piv.data(), xi.data(), n)) {
+            return emit_e1(Limits<f64>::infinity());
+        }
+        usize max_j = 0u;
+        f64 max_z = -1.0;
+        for (usize i = 0u; i < n; ++i) {
+            const f64 az = keel::abs(xi[i]);
+            if (!keel::is_finite(az)) return emit_e1(Limits<f64>::infinity());
+            if (az > max_z) {
+                max_z = az;
+                max_j = i;
+            }
+        }
+        if (iter > 0u && max_j == last_j) break;
+        last_j = max_j;
+
+        keel::fill_n(x.data(), n, zero_val<T>());
+        x[max_j] = one_val<T>();
+        if (!lapack::lu_solve(MatrixTranspose::NoTrans, n, 1u, lu.data(), n, piv.data(), x.data(), n)) {
+            return emit_e1(Limits<f64>::infinity());
+        }
+        f64 new_est = 0.0;
+        for (usize i = 0u; i < n; ++i) {
+            const f64 av = keel::abs(x[i]);
+            if (!keel::is_finite(av)) return emit_e1(Limits<f64>::infinity());
+            new_est += av;
+        }
+        if (!keel::is_finite(new_est)) return emit_e1(Limits<f64>::infinity());
+        if (new_est <= ainvnm) break;
+        ainvnm = new_est;
+        keel::copy_n(x.data(), n, best_v.data());
+    }
+
+    const f64 denom = as<f64>(n - 1u);
+    for (usize i = 0u; i < n; ++i) {
+        const f64 sgn = (i % 2u == 0u) ? 1.0 : -1.0;
+        x[i] = one_val<T>() * (sgn * (1.0 + as<f64>(i) / denom));
+    }
+    if (!lapack::lu_solve(MatrixTranspose::NoTrans, n, 1u, lu.data(), n, piv.data(), x.data(), n)) {
+        return emit_e1(Limits<f64>::infinity());
+    }
+    f64 alt_sum = 0.0;
+    for (usize i = 0u; i < n; ++i) {
+        const f64 av = keel::abs(x[i]);
+        if (!keel::is_finite(av)) return emit_e1(Limits<f64>::infinity());
+        alt_sum += av;
+    }
+    const f64 alt_est = (2.0 * alt_sum) / (3.0 * as<f64>(n));
+    if (alt_est > ainvnm) {
+        ainvnm = alt_est;
+        keel::copy_n(x.data(), n, best_v.data());
+    }
+
+    if (!v_out.empty()) {
+        f64 v_norm1 = 0.0;
+        for (usize i = 0u; i < n; ++i) {
+            v_norm1 += keel::abs(best_v[i]);
+        }
+        if (v_norm1 > 0.0 && keel::is_finite(v_norm1)) {
+            for (usize i = 0u; i < n; ++i) {
+                v_out[i] = best_v[i] / v_norm1;
+            }
+        } else {
+            keel::fill_n(v_out.data(), n, zero_val<T>());
+            v_out[0] = one_val<T>();
+        }
+    }
+    return anorm * ainvnm;
+}
+
+template <typename T>
+Error matpow_int_impl(MatRef<T> a, i64 exp, MutMatRef<T> out, Allocator* alloc) {
+    const usize n = a.rows();
+    if (a.cols() != n || out.rows() != n || out.cols() != n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0u) return Error::ok();
+
+    if (exp == 0) {
+        T* od = out.data();
+        keel::fill_n(od, n * n, zero_val<T>());
+        for (usize i = 0u; i < n; ++i) {
+            od[i + i * n] = one_val<T>();
+        }
+        return Error::ok();
+    }
+    if (exp == 1) {
+        if (a.data() != out.data()) {
+            keel::copy_n(a.data(), n * n, out.data());
+        }
+        return Error::ok();
+    }
+
+    const u64 exp_abs = (exp > 0) ? as<u64>(exp) : (as<u64>(-(exp + 1)) + 1ULL);
+    ArenaTemp scratch = get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+    Array<T> base(n * n, zero_val<T>(), sa);
+    Array<T> acc(n * n, zero_val<T>(), sa);
+    Array<T> tmp(n * n, zero_val<T>(), sa);
+    keel::copy_n(a.data(), n * n, base.data());
+    keel::copy_n(base.data(), n * n, acc.data());
+
+    u32 msb = 0u;
+    for (u32 b = 63u; b > 0u; --b) {
+        if (((exp_abs >> b) & 1ULL) != 0ULL) {
+            msb = b;
+            break;
+        }
+    }
+
+    T* cur = acc.data();
+    T* nxt = tmp.data();
+    for (i32 bit = as<i32>(msb) - 1; bit >= 0; --bit) {
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans,
+                   n, n, n, one_val<T>(), cur, n, cur, n, zero_val<T>(), nxt, n);
+        keel::swap(cur, nxt);
+        if (((exp_abs >> as<u64>(bit)) & 1ULL) != 0ULL) {
+            blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans,
+                       n, n, n, one_val<T>(), cur, n, base.data(), n, zero_val<T>(), nxt, n);
+            keel::swap(cur, nxt);
+        }
+    }
+
+    if (exp > 0) {
+        keel::copy_n(cur, n * n, out.data());
+        return Error::ok();
+    }
+    if (!detail::matrix_inv(cur, n, out.data(), sa)) {
+        return Error{ErrorCode::Singular};
+    }
+    return Error::ok();
+}
+
+} // namespace
+
+Error null_rational_from_rref(
+    MatRef<f64> r_mat,
+    ArrayRef<usize> piv_cols,
+    MutMatRef<f64> z_out,
+    Allocator* alloc
+) {
+    return null_rational_from_rref_impl(r_mat, piv_cols, z_out, alloc);
+}
+
+Error null_rational_from_rref(
+    MatRef<c64> r_mat,
+    ArrayRef<usize> piv_cols,
+    MutMatRef<c64> z_out,
+    Allocator* alloc
+) {
+    return null_rational_from_rref_impl(r_mat, piv_cols, z_out, alloc);
+}
+
+Result<f64> subspace_angle(MatRef<f64> qa, MatRef<f64> qb, Allocator* alloc) {
+    return subspace_angle_impl(qa, qb, alloc);
+}
+
+Result<f64> subspace_angle(MatRef<c64> qa, MatRef<c64> qb, Allocator* alloc) {
+    return subspace_angle_impl(qa, qb, alloc);
+}
+
+Error planerot(ArrayRef<f64> x, MutMatRef<f64> g_out, MutArrayRef<f64> y_out) noexcept {
+    if (x.size() != 2u || g_out.rows() != 2u || g_out.cols() != 2u || (!y_out.empty() && y_out.size() != 2u)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    const f64 x0 = x[0];
+    const f64 x1 = x[1];
+    f64* gd = g_out.data();
+    if (x0 == 0.0 && x1 == 0.0) {
+        gd[0] = 1.0;
+        gd[1] = 0.0;
+        gd[2] = 0.0;
+        gd[3] = 1.0;
+        if (!y_out.empty()) {
+            y_out[0] = 0.0;
+            y_out[1] = 0.0;
+        }
+    } else {
+        const f64 r = keel::hypot(x0, x1);
+        const f64 c = x0 / r;
+        const f64 s = x1 / r;
+        gd[0] = c;
+        gd[1] = -s;
+        gd[2] = s;
+        gd[3] = c;
+        if (!y_out.empty()) {
+            y_out[0] = r;
+            y_out[1] = 0.0;
+        }
+    }
+    return Error::ok();
+}
+
+Result<f64> sqrtm_rel_residual_1(MatRef<f64> a, MatRef<f64> x, Allocator* alloc) {
+    return sqrtm_rel_residual_1_impl(a, x, alloc);
+}
+
+Result<f64> sqrtm_rel_residual_1(MatRef<c64> a, MatRef<c64> x, Allocator* alloc) {
+    return sqrtm_rel_residual_1_impl(a, x, alloc);
+}
+
+Result<f64> rcond_1(MatRef<f64> a, Allocator* alloc) {
+    return rcond_1_impl(a, alloc);
+}
+
+Result<f64> rcond_1(MatRef<c64> a, Allocator* alloc) {
+    return rcond_1_impl(a, alloc);
+}
+
+Result<f64> condest_1(MatRef<f64> a, MutArrayRef<f64> v_out, Allocator* alloc) {
+    return condest_1_impl(a, v_out, alloc);
+}
+
+Result<f64> condest_1(MatRef<c64> a, MutArrayRef<c64> v_out, Allocator* alloc) {
+    return condest_1_impl(a, v_out, alloc);
+}
+
+Error matpow_int(MatRef<f64> a, i64 exp, MutMatRef<f64> out, Allocator* alloc) {
+    return matpow_int_impl(a, exp, out, alloc);
+}
+
+Error matpow_int(MatRef<c64> a, i64 exp, MutMatRef<c64> out, Allocator* alloc) {
+    return matpow_int_impl(a, exp, out, alloc);
+}
+
+Error scalar_matpow(f64 a, MatRef<f64> b, MutMatRef<f64> out, Allocator* alloc) {
+    const usize n = b.rows();
+    if (b.cols() != n || out.rows() != n || out.cols() != n || !(a > 0.0) || !keel::is_finite(a)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0u) return Error::ok();
+    const f64 lna = keel::log(a);
+    ArenaTemp scratch = get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+    Array<f64> scaled(n * n, 0.0, sa);
+    const f64* bd = b.data();
+    for (usize i = 0u; i < n * n; ++i) {
+        scaled[i] = lna * bd[i];
+    }
+    return expm(MatRef<f64>(scaled.as_ref(), n, n), out, sa);
+}
+
+Error scalar_matpow(c64 a, MatRef<c64> b, MutMatRef<c64> out, Allocator* alloc) {
+    const usize n = b.rows();
+    if (b.cols() != n || out.rows() != n || out.cols() != n || !is_finite_scalar(a)) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0u) return Error::ok();
+    const c64 lna = keel::log(a);
+    ArenaTemp scratch = get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+    Array<c64> scaled(n * n, c64(0.0, 0.0), sa);
+    const c64* bd = b.data();
+    for (usize i = 0u; i < n * n; ++i) {
+        scaled[i] = lna * bd[i];
+    }
+    return expm(MatRef<c64>(scaled.as_ref(), n, n), out, sa);
+}
+
 } // namespace keel::linalg

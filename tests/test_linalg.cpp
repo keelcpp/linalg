@@ -8146,6 +8146,300 @@ void test_decomp_cache_and_helpers() {
         CHECK(max_diff(aty32, c32, 3u) < 1e-5);
     }
 }
+
+void test_wave2_2_kernels() {
+    using namespace keel::linalg;
+
+    // 1. null_rational_from_rref (real, complex, full-rank nFree==0, empty R)
+    {
+        // R (3x4, rank 2): [[1, 0, 2, -1], [0, 1, -3, 4], [0, 0, 0, 0]], piv_cols = {0, 1}
+        const keel::f64 r_real[12] = {
+            1.0, 0.0, 0.0,
+            0.0, 1.0, 0.0,
+            2.0, -3.0, 0.0,
+            -1.0, 4.0, 0.0
+        };
+        const keel::usize piv[2] = {0u, 1u};
+        keel::Array<keel::f64> z_real(8u, 99.0);
+        CHECK(null_rational_from_rref(
+                  keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(r_real, 12u), 3u, 4u),
+                  keel::ArrayRef<keel::usize>(piv, 2u),
+                  keel::MutMatRef<keel::f64>(z_real.as_mut_ref(), 4u, 2u))
+                  .is_ok());
+        // Col 0 (free=2): [-2, 3, 1, 0]^T; Col 1 (free=3): [1, -4, 0, 1]^T
+        CHECK(z_real[0] == -2.0 && z_real[1] == 3.0 && z_real[2] == 1.0 && z_real[3] == 0.0);
+        CHECK(z_real[4] == 1.0 && z_real[5] == -4.0 && z_real[6] == 0.0 && z_real[7] == 1.0);
+        keel::f64 rz[6]{};
+        blas::gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, 3u, 2u, 4u, 1.0,
+                   r_real, 3u, z_real.data(), 4u, 0.0, rz, 3u);
+        for (keel::usize i = 0u; i < 6u; ++i) CHECK(keel::abs(rz[i]) < 1e-13);
+
+        // Complex R (2x3, rank 1): [[1, 1+2i, -3i], [0, 0, 0]], piv = {0}
+        const keel::c64 r_cplx[6] = {
+            keel::c64(1.0, 0.0), keel::c64(0.0, 0.0),
+            keel::c64(1.0, 2.0), keel::c64(0.0, 0.0),
+            keel::c64(0.0, -3.0), keel::c64(0.0, 0.0)
+        };
+        const keel::usize piv1[1] = {0u};
+        keel::Array<keel::c64> z_cplx(6u);
+        CHECK(null_rational_from_rref(
+                  keel::MatRef<keel::c64>(keel::ArrayRef<keel::c64>(r_cplx, 6u), 2u, 3u),
+                  keel::ArrayRef<keel::usize>(piv1, 1u),
+                  keel::MutMatRef<keel::c64>(z_cplx.as_mut_ref(), 3u, 2u))
+                  .is_ok());
+        CHECK(z_cplx[0] == keel::c64(-1.0, -2.0) && z_cplx[1] == keel::c64(1.0, 0.0) && z_cplx[2] == keel::c64(0.0, 0.0));
+        CHECK(z_cplx[3] == keel::c64(0.0, 3.0) && z_cplx[4] == keel::c64(0.0, 0.0) && z_cplx[5] == keel::c64(1.0, 0.0));
+
+        // Full column rank (nFree == 0)
+        const keel::f64 r_full[4] = {1.0, 0.0, 0.0, 1.0};
+        const keel::usize piv2[2] = {0u, 1u};
+        CHECK(null_rational_from_rref(
+                  keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(r_full, 4u), 2u, 2u),
+                  keel::ArrayRef<keel::usize>(piv2, 2u),
+                  keel::MutMatRef<keel::f64>{})
+                  .is_ok());
+        keel::Array<keel::f64> z_bad(2u, 0.0);
+        CHECK(null_rational_from_rref(
+                  keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(r_full, 4u), 2u, 2u),
+                  keel::ArrayRef<keel::usize>(piv2, 2u),
+                  keel::MutMatRef<keel::f64>(z_bad.as_mut_ref(), 2u, 1u))
+                  .code == keel::ErrorCode::InvalidArgument);
+
+        // Empty 0 x 3 -> 3 x 3 identity
+        keel::Array<keel::f64> z_id(9u, 0.0);
+        CHECK(null_rational_from_rref(
+                  keel::MatRef<keel::f64>{},
+                  keel::ArrayRef<keel::usize>{},
+                  keel::MutMatRef<keel::f64>(z_id.as_mut_ref(), 3u, 3u))
+                  .is_ok());
+        CHECK(z_id[0] == 1.0 && z_id[4] == 1.0 && z_id[8] == 1.0 && z_id[1] == 0.0);
+    }
+
+    // 2. subspace_angle (real & complex)
+    {
+        const keel::f64 qa_vec[3] = {1.0, 0.0, 0.0};
+        const keel::f64 inv_s2 = 1.0 / keel::sqrt(2.0);
+        const keel::f64 qb_vec[3] = {inv_s2, inv_s2, 0.0};
+        const keel::f64 qc_vec[3] = {0.0, 0.0, 1.0};
+
+        auto ang_45 = subspace_angle(
+            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(qa_vec, 3u), 3u, 1u),
+            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(qb_vec, 3u), 3u, 1u));
+        CHECK(ang_45.is_ok() && keel::abs(ang_45.value() - (keel::kPi * 0.25)) < 1e-13);
+
+        auto ang_90 = subspace_angle(
+            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(qa_vec, 3u), 3u, 1u),
+            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(qc_vec, 3u), 3u, 1u));
+        CHECK(ang_90.is_ok() && keel::abs(ang_90.value() - (keel::kPi * 0.5)) < 1e-13);
+
+        auto ang_0 = subspace_angle(
+            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(qa_vec, 3u), 3u, 1u),
+            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(qa_vec, 3u), 3u, 1u));
+        CHECK(ang_0.is_ok() && keel::abs(ang_0.value()) < 1e-13);
+
+        // Complex Hermitian orthogonal bases: [1/sqrt(2); i/sqrt(2)] and [1/sqrt(2); -i/sqrt(2)] -> pi/2
+        const keel::c64 cqa[2] = {keel::c64(inv_s2, 0.0), keel::c64(0.0, inv_s2)};
+        const keel::c64 cqb[2] = {keel::c64(inv_s2, 0.0), keel::c64(0.0, -inv_s2)};
+        auto ang_c90 = subspace_angle(
+            keel::MatRef<keel::c64>(keel::ArrayRef<keel::c64>(cqa, 2u), 2u, 1u),
+            keel::MatRef<keel::c64>(keel::ArrayRef<keel::c64>(cqb, 2u), 2u, 1u));
+        CHECK(ang_c90.is_ok() && keel::abs(ang_c90.value() - (keel::kPi * 0.5)) < 1e-13);
+
+        // Empty subspace and row mismatch
+        auto ang_empty = subspace_angle(
+            keel::MatRef<keel::f64>{},
+            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(qa_vec, 3u), 3u, 1u));
+        CHECK(ang_empty.is_ok() && ang_empty.value() == 0.0);
+
+        auto ang_mismatch = subspace_angle(
+            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(qa_vec, 3u), 3u, 1u),
+            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(qa_vec, 2u), 2u, 1u));
+        CHECK(ang_mismatch.is_err());
+    }
+
+    // 3. planerot
+    {
+        const keel::f64 x[2] = {3.0, 4.0};
+        keel::f64 g[4]{}, y[2]{};
+        CHECK(planerot(keel::ArrayRef<keel::f64>(x, 2u),
+                       keel::MutMatRef<keel::f64>(keel::MutArrayRef<keel::f64>(g, 4u), 2u, 2u),
+                       keel::MutArrayRef<keel::f64>(y, 2u))
+                  .is_ok());
+        CHECK(keel::abs(g[0] - 0.6) < 1e-14 && keel::abs(g[1] + 0.8) < 1e-14 &&
+              keel::abs(g[2] - 0.8) < 1e-14 && keel::abs(g[3] - 0.6) < 1e-14);
+        CHECK(keel::abs(y[0] - 5.0) < 1e-14 && keel::abs(y[1]) < 1e-14);
+
+        const keel::f64 xz[2] = {0.0, 0.0};
+        CHECK(planerot(keel::ArrayRef<keel::f64>(xz, 2u),
+                       keel::MutMatRef<keel::f64>(keel::MutArrayRef<keel::f64>(g, 4u), 2u, 2u))
+                  .is_ok());
+        CHECK(g[0] == 1.0 && g[1] == 0.0 && g[2] == 0.0 && g[3] == 1.0);
+        CHECK(planerot(keel::ArrayRef<keel::f64>(xz, 1u),
+                       keel::MutMatRef<keel::f64>(keel::MutArrayRef<keel::f64>(g, 4u), 2u, 2u))
+                  .code == keel::ErrorCode::InvalidArgument);
+    }
+
+    // 4. sqrtm_rel_residual_1 (real & complex)
+    {
+        const keel::f64 a[4] = {4.0, 0.0, 0.0, 9.0};
+        const keel::f64 x_exact[4] = {2.0, 0.0, 0.0, 3.0};
+        const keel::f64 x_pert[4] = {2.01, 0.0, 0.0, 3.0};
+        auto r0 = sqrtm_rel_residual_1(
+            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(a, 4u), 2u, 2u),
+            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(x_exact, 4u), 2u, 2u));
+        CHECK(r0.is_ok() && r0.value() == 0.0);
+
+        auto r1 = sqrtm_rel_residual_1(
+            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(a, 4u), 2u, 2u),
+            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(x_pert, 4u), 2u, 2u));
+        CHECK(r1.is_ok() && keel::abs(r1.value() - ((2.01 * 2.01 - 4.0) / 9.0)) < 1e-13);
+
+        const keel::c64 ac[4] = {keel::c64(-4.0, 0.0), keel::c64(0.0, 0.0), keel::c64(0.0, 0.0), keel::c64(0.0, 2.0)};
+        const keel::c64 xc[4] = {keel::c64(0.0, 2.0), keel::c64(0.0, 0.0), keel::c64(0.0, 0.0), keel::c64(1.0, 1.0)};
+        auto rc0 = sqrtm_rel_residual_1(
+            keel::MatRef<keel::c64>(keel::ArrayRef<keel::c64>(ac, 4u), 2u, 2u),
+            keel::MatRef<keel::c64>(keel::ArrayRef<keel::c64>(xc, 4u), 2u, 2u));
+        CHECK(rc0.is_ok() && rc0.value() < 1e-14);
+        CHECK(sqrtm_rel_residual_1(keel::MatRef<keel::f64>{}, keel::MatRef<keel::f64>{}).value() == 0.0);
+    }
+
+    // 5. rcond_1 & condest_1 (empty, small real/complex, singular, large n > 64)
+    {
+        CHECK(keel::is_inf(rcond_1(keel::MatRef<keel::f64>{}).value()));
+        CHECK(condest_1(keel::MatRef<keel::f64>{}).value() == 0.0);
+
+        // Diagonal [2, 0; 0, -8] -> ||A||_1 = 8, ||A^-1||_1 = 0.5, cond_1 = 4, rcond_1 = 0.25, v = [1, 0]
+        const keel::f64 ad[4] = {2.0, 0.0, 0.0, -8.0};
+        keel::f64 vd[2]{};
+        auto rc_d = rcond_1(keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(ad, 4u), 2u, 2u));
+        auto ce_d = condest_1(keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(ad, 4u), 2u, 2u),
+                              keel::MutArrayRef<keel::f64>(vd, 2u));
+        CHECK(rc_d.is_ok() && keel::abs(rc_d.value() - 0.25) < 1e-14);
+        CHECK(ce_d.is_ok() && keel::abs(ce_d.value() - 4.0) < 1e-14);
+        CHECK(keel::abs(vd[0] - 1.0) < 1e-14 && keel::abs(vd[1]) < 1e-14);
+
+        // Complex matrix [[1+i, 0], [0, 3+4i]] -> ||A||_1 = 5, ||A^-1||_1 = 1/sqrt(2)
+        const keel::c64 ac[4] = {
+            keel::c64(1.0, 1.0), keel::c64(0.0, 0.0),
+            keel::c64(0.0, 0.0), keel::c64(3.0, 4.0)
+        };
+        keel::c64 vc[2]{};
+        auto rc_c = rcond_1(keel::MatRef<keel::c64>(keel::ArrayRef<keel::c64>(ac, 4u), 2u, 2u));
+        auto ce_c = condest_1(keel::MatRef<keel::c64>(keel::ArrayRef<keel::c64>(ac, 4u), 2u, 2u),
+                              keel::MutArrayRef<keel::c64>(vc, 2u));
+        const keel::f64 want_cond_c = 5.0 / keel::sqrt(2.0);
+        CHECK(rc_c.is_ok() && keel::abs(rc_c.value() - (1.0 / want_cond_c)) < 1e-13);
+        CHECK(ce_c.is_ok() && keel::abs(ce_c.value() - want_cond_c) < 1e-13);
+        CHECK(keel::abs(keel::abs(vc[0]) + keel::abs(vc[1]) - 1.0) < 1e-14);
+
+        // Singular matrix -> rcond == 0, condest == inf, v == e_1
+        const keel::f64 asing[4] = {1.0, 2.0, 2.0, 4.0};
+        auto rc_s = rcond_1(keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(asing, 4u), 2u, 2u));
+        auto ce_s = condest_1(keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(asing, 4u), 2u, 2u),
+                              keel::MutArrayRef<keel::f64>(vd, 2u));
+        CHECK(rc_s.is_ok() && rc_s.value() == 0.0);
+        CHECK(ce_s.is_ok() && keel::is_inf(ce_s.value()) && vd[0] == 1.0 && vd[1] == 0.0);
+
+        // Large n = 70 (> 64) Hager-Higham branch for real and complex
+        constexpr keel::usize big_n = 70u;
+        keel::Array<keel::f64> big_a(big_n * big_n, 0.0);
+        keel::Array<keel::c64> big_ac(big_n * big_n, keel::c64(0.0, 0.0));
+        for (keel::usize j = 0u; j < big_n; ++j) {
+            for (keel::usize i = 0u; i < big_n; ++i) {
+                const keel::f64 v = (i == j) ? 10.0 : (0.04 * det_val(i, j, 305u));
+                big_a[i + j * big_n] = v;
+                big_ac[i + j * big_n] = (i == j) ? keel::c64(10.0, 2.0) : (0.04 * det_cval(i, j, 306u));
+            }
+        }
+        keel::Array<keel::f64> v_big(big_n, 0.0);
+        keel::Array<keel::c64> vc_big(big_n, keel::c64(0.0, 0.0));
+        auto rc_big = rcond_1(keel::MatRef<keel::f64>(big_a.as_ref(), big_n, big_n));
+        auto ce_big = condest_1(keel::MatRef<keel::f64>(big_a.as_ref(), big_n, big_n), v_big.as_mut_ref());
+        CHECK(rc_big.is_ok() && rc_big.value() > 0.1 && rc_big.value() <= 1.0);
+        CHECK(ce_big.is_ok() && ce_big.value() >= 1.0 && ce_big.value() < 10.0);
+        CHECK(keel::abs(rc_big.value() * ce_big.value() - 1.0) < 0.05);
+        keel::f64 v1norm = 0.0;
+        for (keel::usize i = 0u; i < big_n; ++i) v1norm += keel::abs(v_big[i]);
+        CHECK(keel::abs(v1norm - 1.0) < 1e-13);
+
+        auto rcc_big = rcond_1(keel::MatRef<keel::c64>(big_ac.as_ref(), big_n, big_n));
+        auto cec_big = condest_1(keel::MatRef<keel::c64>(big_ac.as_ref(), big_n, big_n), vc_big.as_mut_ref());
+        CHECK(rcc_big.is_ok() && rcc_big.value() > 0.1 && rcc_big.value() <= 1.0);
+        CHECK(cec_big.is_ok() && cec_big.value() >= 1.0 && cec_big.value() < 10.0);
+        keel::f64 vc1norm = 0.0;
+        for (keel::usize i = 0u; i < big_n; ++i) vc1norm += keel::abs(vc_big[i]);
+        CHECK(keel::abs(vc1norm - 1.0) < 1e-13);
+    }
+
+    // 6. matpow_int & scalar_matpow
+    {
+        // A = [[1, 1], [0, 1]] (Fibonacci/shear): A^k = [[1, k], [0, 1]]
+        const keel::f64 a[4] = {1.0, 0.0, 1.0, 1.0};
+        keel::f64 out[4]{};
+        CHECK(matpow_int(keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(a, 4u), 2u, 2u), 0,
+                         keel::MutMatRef<keel::f64>(keel::MutArrayRef<keel::f64>(out, 4u), 2u, 2u))
+                  .is_ok());
+        CHECK(out[0] == 1.0 && out[1] == 0.0 && out[2] == 0.0 && out[3] == 1.0);
+
+        CHECK(matpow_int(keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(a, 4u), 2u, 2u), 5,
+                         keel::MutMatRef<keel::f64>(keel::MutArrayRef<keel::f64>(out, 4u), 2u, 2u))
+                  .is_ok());
+        CHECK(keel::abs(out[0] - 1.0) < 1e-14 && keel::abs(out[1]) < 1e-14 &&
+              keel::abs(out[2] - 5.0) < 1e-14 && keel::abs(out[3] - 1.0) < 1e-14);
+
+        CHECK(matpow_int(keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(a, 4u), 2u, 2u), -3,
+                         keel::MutMatRef<keel::f64>(keel::MutArrayRef<keel::f64>(out, 4u), 2u, 2u))
+                  .is_ok());
+        CHECK(keel::abs(out[0] - 1.0) < 1e-14 && keel::abs(out[1]) < 1e-14 &&
+              keel::abs(out[2] + 3.0) < 1e-14 && keel::abs(out[3] - 1.0) < 1e-14);
+
+        // Complex matpow_int: [[0, -i], [i, 0]]^2 == I, ^3 == A
+        const keel::c64 ac[4] = {
+            keel::c64(0.0, 0.0), keel::c64(0.0, 1.0),
+            keel::c64(0.0, -1.0), keel::c64(0.0, 0.0)
+        };
+        keel::c64 outc[4]{};
+        CHECK(matpow_int(keel::MatRef<keel::c64>(keel::ArrayRef<keel::c64>(ac, 4u), 2u, 2u), 3,
+                         keel::MutMatRef<keel::c64>(keel::MutArrayRef<keel::c64>(outc, 4u), 2u, 2u))
+                  .is_ok());
+        CHECK(max_diff(outc, ac, 4u) < 1e-14);
+
+        // Singular negative power returns Singular
+        const keel::f64 asing[4] = {1.0, 0.0, 0.0, 0.0};
+        CHECK(matpow_int(keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(asing, 4u), 2u, 2u), -1,
+                         keel::MutMatRef<keel::f64>(keel::MutArrayRef<keel::f64>(out, 4u), 2u, 2u))
+                  .code == keel::ErrorCode::Singular);
+
+        // scalar_matpow real positive: 2 ^ [[1, 1], [0, 2]] == [[2, 2], [0, 4]]
+        const keel::f64 b[4] = {1.0, 0.0, 1.0, 2.0};
+        CHECK(scalar_matpow(2.0,
+                            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(b, 4u), 2u, 2u),
+                            keel::MutMatRef<keel::f64>(keel::MutArrayRef<keel::f64>(out, 4u), 2u, 2u))
+                  .is_ok());
+        CHECK(keel::abs(out[0] - 2.0) < 1e-13 && keel::abs(out[1]) < 1e-13 &&
+              keel::abs(out[2] - 2.0) < 1e-13 && keel::abs(out[3] - 4.0) < 1e-13);
+
+        // Non-positive real scalar_matpow returns InvalidArgument
+        CHECK(scalar_matpow(-2.0,
+                            keel::MatRef<keel::f64>(keel::ArrayRef<keel::f64>(b, 4u), 2u, 2u),
+                            keel::MutMatRef<keel::f64>(keel::MutArrayRef<keel::f64>(out, 4u), 2u, 2u))
+                  .code == keel::ErrorCode::InvalidArgument);
+
+        // Complex scalar_matpow: (-1) ^ [[1, 0], [0, 2]] == [[-1, 0], [0, 1]]
+        const keel::c64 bc[4] = {
+            keel::c64(1.0, 0.0), keel::c64(0.0, 0.0),
+            keel::c64(0.0, 0.0), keel::c64(2.0, 0.0)
+        };
+        CHECK(scalar_matpow(keel::c64(-1.0, 0.0),
+                            keel::MatRef<keel::c64>(keel::ArrayRef<keel::c64>(bc, 4u), 2u, 2u),
+                            keel::MutMatRef<keel::c64>(keel::MutArrayRef<keel::c64>(outc, 4u), 2u, 2u))
+                  .is_ok());
+        CHECK(keel::abs(outc[0] - keel::c64(-1.0, 0.0)) < 1e-12 &&
+              keel::abs(outc[1]) < 1e-12 &&
+              keel::abs(outc[2]) < 1e-12 &&
+              keel::abs(outc[3] - keel::c64(1.0, 0.0)) < 1e-12);
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -8184,6 +8478,7 @@ int main(int argc, char** argv) {
     test_transpose_and_k_split_gemm();
     test_gallery();
     test_decomp_cache_and_helpers();
+    test_wave2_2_kernels();
 
     if (g_failures == 0) {
         keel::println("All keel::linalg::linalg tests passed.");
