@@ -2283,7 +2283,7 @@ template <LinalgScalar T>
     const usize m = a.rows();
     const usize p = b.rows();
     const usize n = a.cols();
-    if (b.cols() != n || u_out.rows() != m || u_out.cols() != m || v_out.rows() != p || v_out.cols() != n ||
+    if (b.cols() != n || u_out.rows() != m || u_out.cols() != m || v_out.rows() != p || v_out.cols() != p ||
         x_out.rows() != n || x_out.cols() != n || c_out.rows() != m || c_out.cols() != n || s_out.rows() != p ||
         s_out.cols() != n) {
         return Error{ErrorCode::InvalidArgument};
@@ -2321,7 +2321,7 @@ template <LinalgScalar T>
     const usize m = a.rows();
     const usize p = b.rows();
     const usize n = a.cols();
-    if (b.cols() != n || u_out.rows() != m || u_out.cols() != m || v_out.rows() != p || v_out.cols() != n ||
+    if (b.cols() != n || u_out.rows() != m || u_out.cols() != m || v_out.rows() != p || v_out.cols() != p ||
         x_out.rows() != n || x_out.cols() != n || c_out.rows() != m || c_out.cols() != n || s_out.rows() != p ||
         s_out.cols() != n || !detail::is_valid_mut_strided_mat(u_out) || !detail::is_valid_mut_strided_mat(v_out) ||
         !detail::is_valid_mut_strided_mat(x_out) || !detail::is_valid_mut_strided_mat(c_out) ||
@@ -2349,7 +2349,7 @@ template <LinalgScalar T>
     MutArrayRef<R> c_tmp;
     MutArrayRef<R> s_tmp;
     if (!detail::try_scratch_mat(scratch, m, n, a_tmp) || !detail::try_scratch_mat(scratch, p, n, b_tmp) ||
-        !detail::try_scratch_mat(scratch, m, m, u_tmp) || !detail::try_scratch_mat(scratch, p, n, v_tmp) ||
+        !detail::try_scratch_mat(scratch, m, m, u_tmp) || !detail::try_scratch_mat(scratch, p, p, v_tmp) ||
         !detail::try_scratch_mat(scratch, n, n, x_tmp) || !detail::try_scratch_mat(scratch, m, n, c_tmp) ||
         !detail::try_scratch_mat(scratch, p, n, s_tmp)) {
         return Error{ErrorCode::Overflow};

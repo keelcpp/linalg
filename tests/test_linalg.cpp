@@ -5084,7 +5084,7 @@ void test_stage7_common_type(keel::f64 tol) {
 
         // gsvd_values & gsvd_full (12x8, 10x8)
         const keel::usize gm = 12, gp = 10, gn = 8;
-        keel::Array<T> GA(gm * gn), GB(gp * gn), GU(gm * gm), GV(gp * gn), GX(gn * gn);
+        keel::Array<T> GA(gm * gn), GB(gp * gn), GU(gm * gm), GV(gp * gp), GX(gn * gn);
         keel::Array<R> GC(gm * gn), GS(gp * gn), Gsig(gn);
         for (keel::usize i = 0; i < GA.size(); ++i) GA[i] = make_scalar_val<T>(i, 1, 7010);
         for (keel::usize i = 0; i < GB.size(); ++i) GB[i] = make_scalar_val<T>(i, 2, 7011);
@@ -5096,7 +5096,7 @@ void test_stage7_common_type(keel::f64 tol) {
                   keel::MatRef<T>(GA.as_ref(), gm, gn),
                   keel::MatRef<T>(GB.as_ref(), gp, gn),
                   keel::MutMatRef<T>(GU.as_mut_ref(), gm, gm),
-                  keel::MutMatRef<T>(GV.as_mut_ref(), gp, gn),
+                  keel::MutMatRef<T>(GV.as_mut_ref(), gp, gp),
                   keel::MutMatRef<T>(GX.as_mut_ref(), gn, gn),
                   keel::MutMatRef<R>(GC.as_mut_ref(), gm, gn),
                   keel::MutMatRef<R>(GS.as_mut_ref(), gp, gn)

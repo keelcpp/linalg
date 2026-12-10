@@ -502,8 +502,53 @@ bool la_solve_impl(
     usize ldx,
     Allocator* mr
 ) noexcept {
-    if (m < n || m == 0 || n == 0 || nrhs == 0) return false;
+    if (m == 0 || n == 0 || nrhs == 0) return false;
     if (lda < m || ldb < m || ldx < n) return false;
+
+    if (m < n) {
+        ArenaTemp arena = get_scratch(mr);
+        Allocator* salloc = arena.allocator();
+        Array<T> A_work(m * n, zero_val<T>(), salloc);
+        for (usize col = 0; col < n; ++col) {
+            keel::mem_copy(A_work.data() + col * m, A + col * lda, m * sizeof(T));
+        }
+        Array<T> Q(m * m, zero_val<T>(), salloc);
+        Array<T> R(m * n, zero_val<T>(), salloc);
+        Array<usize> perm(n, usize(0), salloc);
+        detail::qr_pivoted(A_work.data(), m, n, Q.data(), R.data(), perm.data(), salloc);
+
+        for (usize col = 0; col < nrhs; ++col) {
+            for (usize i = 0; i < n; ++i) {
+                X[i + col * ldx] = zero_val<T>();
+            }
+        }
+
+        const RealOf<T> r00 = abs_mod(R[0]);
+        const RealOf<T> tol = as<RealOf<T>>(n) * Limits<RealOf<T>>::kEpsilon * r00;
+        usize rank = 0;
+        while (rank < m && abs_mod(R[rank + rank * m]) > tol) {
+            ++rank;
+        }
+        if (rank == 0) return true;
+
+        Array<T> Qb(m * nrhs, zero_val<T>(), salloc);
+        gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans,
+             m, nrhs, m, one_val<T>(), Q.data(), m, B, ldb, zero_val<T>(), Qb.data(), m);
+
+        for (usize col = 0; col < nrhs; ++col) {
+            for (usize ii = rank; ii-- > 0;) {
+                T rhs = Qb[ii + col * m];
+                for (usize j = ii + 1; j < rank; ++j) {
+                    rhs -= R[ii + j * m] * Qb[j + col * m];
+                }
+                Qb[ii + col * m] = rhs / R[ii + ii * m];
+            }
+            for (usize i = 0; i < rank; ++i) {
+                X[perm[i] + col * ldx] = Qb[i + col * m];
+            }
+        }
+        return true;
+    }
 
     if (m == n) {
         if (n <= 8) return la_solve_tiny(A, lda, B, ldb, X, ldx, n, nrhs);

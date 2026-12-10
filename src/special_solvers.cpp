@@ -142,6 +142,15 @@ bool gsvd_values_impl(const T* A, usize m, const T* B, usize p, usize n, RealOf<
 }
 
 template <typename T>
+constexpr T gsvd_conj(T x) noexcept {
+    if constexpr (IsSame<T, f32> || IsSame<T, f64>) {
+        return x;
+    } else {
+        return keel::conj(x);
+    }
+}
+
+template <typename T>
 bool gsvd_full_impl(const T* A, usize m, const T* B, usize p, usize n, T* U, T* V, T* X, RealOf<T>* C, RealOf<T>* S,
                     Allocator* alloc) noexcept {
     using R = RealOf<T>;
@@ -160,8 +169,9 @@ bool gsvd_full_impl(const T* A, usize m, const T* B, usize p, usize n, T* U, T* 
     detail::qr_householder(K.data(), mp, n, Qk.data(), Rk_full.data(), scratch.allocator());
 
     Array<T> Rk(n * n, T(0), scratch.allocator());
+    const usize r_rows = linalg_detail::linalg_min(mp, n);
     for (usize j = 0; j < n; ++j) {
-        keel::mem_copy(Rk.data() + j * n, Rk_full.data() + j * mp, n * sizeof(T));
+        keel::mem_copy(Rk.data() + j * n, Rk_full.data() + j * mp, r_rows * sizeof(T));
     }
 
     Array<T> Q1(m * n, T(0), scratch.allocator());
@@ -185,16 +195,60 @@ bool gsvd_full_impl(const T* A, usize m, const T* B, usize p, usize n, T* U, T* 
     gemm(MatrixTranspose::NoTrans, MatrixTranspose::NoTrans, p, n, n, T(1), Q2.data(), p, W.data(), n, T(0),
          Q2_W.data(), p);
 
+    for (usize i = 0; i < p * p; ++i) V[i] = T(0);
     for (usize i = 0; i < p * n; ++i) S[i] = R(0);
-    const usize min_pn = linalg_detail::linalg_min(p, n);
+    Array<u8> v_filled(p, u8(0), scratch.allocator());
+    const usize s_col_offset = (p < n) ? (n - p) : 0;
     const R s_zero = R(16) * Limits<R>::kEpsilon;
     for (usize j = 0; j < n; ++j) {
         const R cj = (j < min_mn) ? keel::abs(c_diag[j]) : R(0);
         const R sj = keel::sqrt(linalg_detail::linalg_max(R(0), R(1) - cj * cj));
-        if (j < min_pn) S[j + j * p] = sj;
-        for (usize i = 0; i < p; ++i) {
-            V[i + j * p] = (sj > s_zero) ? (Q2_W[i + j * p] / sj) : T(0);
+        if (j >= s_col_offset) {
+            const usize v_col = j - s_col_offset;
+            S[v_col + j * p] = sj;
+            if (sj > s_zero) {
+                for (usize i = 0; i < p; ++i) {
+                    V[i + v_col * p] = Q2_W[i + j * p] / sj;
+                }
+                v_filled[v_col] = u8(1);
+            }
         }
+    }
+
+    // Complete remaining columns of V (p x p) to an orthonormal basis via two-pass MGS.
+    Array<T> cand(p, T(0), scratch.allocator());
+    Array<T> best_vec(p, T(0), scratch.allocator());
+    for (usize col = 0; col < p; ++col) {
+        if (v_filled[col] != 0) continue;
+        R best_norm2 = R(-1);
+        for (usize k = 0; k < p; ++k) {
+            for (usize i = 0; i < p; ++i) cand[i] = (i == k) ? T(1) : T(0);
+            for (i32 pass = 0; pass < 2; ++pass) {
+                for (usize q = 0; q < p; ++q) {
+                    if (v_filled[q] == 0) continue;
+                    T dot(0);
+                    for (usize i = 0; i < p; ++i) dot += gsvd_conj(V[i + q * p]) * cand[i];
+                    for (usize i = 0; i < p; ++i) cand[i] -= dot * V[i + q * p];
+                }
+            }
+            R nrm2(0);
+            for (usize i = 0; i < p; ++i) {
+                const R a_abs = keel::abs(cand[i]);
+                nrm2 += a_abs * a_abs;
+            }
+            if (nrm2 > best_norm2) {
+                best_norm2 = nrm2;
+                for (usize i = 0; i < p; ++i) best_vec[i] = cand[i];
+            }
+            if (nrm2 > R(0.25)) break;
+        }
+        const R nrm = keel::sqrt(linalg_detail::linalg_max(best_norm2, R(0)));
+        if (nrm > R(0)) {
+            for (usize i = 0; i < p; ++i) V[i + col * p] = best_vec[i] / nrm;
+        } else {
+            for (usize i = 0; i < p; ++i) V[i + col * p] = (i == col) ? T(1) : T(0);
+        }
+        v_filled[col] = u8(1);
     }
 
     gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, n, n, n, T(1), Rk.data(), n, W.data(), n, T(0), X, n);
