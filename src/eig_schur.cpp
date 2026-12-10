@@ -431,8 +431,8 @@ bool laexc_swap_real(usize n, R* T, usize ldt, R* U, usize ldu, usize j1, usize 
         R x_val = R(0), scale = R(1);
         lasy2_impl(false, false, -1, 1, 1, &t11, 1, &t22, 1, T + j1 + j2 * ldt, ldt, scale, &x_val, 1);
         const R r = keel::hypot(x_val, scale);
-        const R cs = (r > R(0)) ? (scale / r) : R(1);
-        const R sn = (r > R(0)) ? (-x_val / r) : R(0);
+        const R cs = (r > R(0)) ? (x_val / r) : R(1);
+        const R sn = (r > R(0)) ? (scale / r) : R(0);
         const R tnorm = linalg_detail::linalg_max(keel::abs(t11), linalg_detail::linalg_max(keel::abs(t12), keel::abs(t22)));
         const R thresh = linalg_detail::linalg_max(R(20) * Limits<R>::kEpsilon * tnorm,
                                                    Limits<R>::kMinPositive / Limits<R>::kEpsilon);

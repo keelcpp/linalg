@@ -1597,8 +1597,8 @@ void vecnorm_2d(MatRef<c64> a, f64 p, usize axis, MutArrayRef<f64> out) noexcept
 bool parse_eigen_cluster_domain(StringRef domain, EigenClusterDomain& out) noexcept {
     if (domain == "lhp") { out = EigenClusterDomain::LeftHalfPlane; return true; }
     if (domain == "rhp") { out = EigenClusterDomain::RightHalfPlane; return true; }
-    if (domain == "uip") { out = EigenClusterDomain::UnitDiskInterior; return true; }
-    if (domain == "uop") { out = EigenClusterDomain::UnitDiskExterior; return true; }
+    if (domain == "uip" || domain == "udi") { out = EigenClusterDomain::UnitDiskInterior; return true; }
+    if (domain == "uop" || domain == "udo") { out = EigenClusterDomain::UnitDiskExterior; return true; }
     return false;
 }
 

@@ -574,6 +574,60 @@ void qz_eigenvectors_c_impl(const C* AA, usize ldaa, const C* BB, usize ldbb, co
     }
 }
 
+template <typename C>
+void qz_left_eigenvectors_c_impl(const C* AA, usize ldaa, const C* BB, usize ldbb, const C* Q, usize ldq, usize n,
+                                 C* W, usize ldw, Allocator* alloc) noexcept {
+    using R = RealOf<C>;
+    if (n == 0) return;
+
+    R a_max = R(0), b_max = R(0);
+    for (usize j = 0; j < n; ++j) {
+        for (usize i = 0; i < n; ++i) {
+            a_max = linalg_detail::linalg_max(a_max, keel::abs(AA[i + j * ldaa]));
+            b_max = linalg_detail::linalg_max(b_max, keel::abs(BB[i + j * ldbb]));
+        }
+    }
+    const R eps = Limits<R>::kEpsilon;
+    const R ab_scale = linalg_detail::linalg_max(R(1), linalg_detail::linalg_max(a_max, b_max));
+    const R back_tol = R(64) * as<R>(n) * eps * ab_scale;
+    const R smin = linalg_detail::linalg_max(eps * ab_scale, Limits<R>::kMinPositive * (as<R>(n) / eps));
+
+    ArenaTemp scratch = get_scratch(alloc);
+    Array<C> U(n * n, zero_val<C>(), scratch.allocator());
+
+    for (usize k = 0; k < n; ++k) {
+        C alpha = AA[k + k * ldaa], beta = BB[k + k * ldbb];
+        const R ps = linalg_detail::linalg_max(keel::abs(alpha), keel::abs(beta));
+        if (ps > R(0)) {
+            alpha /= ps;
+            beta /= ps;
+        }
+        U[k + k * n] = one_val<C>();
+        R max_u = R(1);
+        for (usize j = k + 1; j < n; ++j) {
+            C sum = zero_val<C>();
+            for (usize i = k; i < j; ++i) {
+                sum += keel::conj(U[i + k * n]) * (beta * AA[i + j * ldaa] - alpha * BB[i + j * ldbb]);
+            }
+            C denom = beta * AA[j + j * ldaa] - alpha * BB[j + j * ldbb];
+            if (keel::abs(denom) <= back_tol && keel::abs(sum) <= back_tol * max_u) {
+                U[j + k * n] = zero_val<C>();
+            } else {
+                if (keel::abs(denom) < smin) denom = C(smin, R(0));
+                U[j + k * n] = keel::conj(-sum / denom);
+                max_u = linalg_detail::linalg_max(max_u, keel::abs(U[j + k * n]));
+            }
+        }
+    }
+
+    gemm(MatrixTranspose::ConjTrans, MatrixTranspose::NoTrans, n, n, n, one_val<C>(), Q, ldq, U.data(), n,
+         zero_val<C>(), W, ldw);
+    for (usize k = 0; k < n; ++k) {
+        const R nrm = nrm2(n, W + k * ldw);
+        if (nrm > R(0)) scal(n, R(1) / nrm, W + k * ldw);
+    }
+}
+
 // ============================================================================
 // 2. Real QZ (*gges / *hgeqz / *tgexc / *tgevc) across f32 / f64
 // ============================================================================
@@ -1517,6 +1571,22 @@ void qz_complex_eigenvectors(
     qz_eigenvectors_c_impl(aa, ldaa, bb, ldbb, z, ldz, n, v, ldv, evals, alloc);
 }
 
+template <ComplexScalar C>
+void qz_complex_left_eigenvectors(
+    usize n,
+    const C* aa,
+    usize ldaa,
+    const C* bb,
+    usize ldbb,
+    const C* q,
+    usize ldq,
+    C* w,
+    usize ldw,
+    Allocator* alloc
+) {
+    qz_left_eigenvectors_c_impl(aa, ldaa, bb, ldbb, q, ldq, n, w, ldw, alloc);
+}
+
 template bool qz_real<f32>(usize, const f32*, usize, const f32*, usize, f32*, usize, f32*, usize, f32*, usize, f32*, usize, Allocator*);
 template bool qz_real<f64>(usize, const f64*, usize, const f64*, usize, f64*, usize, f64*, usize, f64*, usize, f64*, usize, Allocator*);
 
@@ -1535,6 +1605,9 @@ template void ordqz_complex<c64>(usize, c64*, usize, c64*, usize, c64*, usize, c
 template void qz_complex_eigenvectors<c32>(usize, const c32*, usize, const c32*, usize, const c32*, usize, c32*, usize, c32*, Allocator*);
 template void qz_complex_eigenvectors<c64>(usize, const c64*, usize, const c64*, usize, const c64*, usize, c64*, usize, c64*, Allocator*);
 
+template void qz_complex_left_eigenvectors<c32>(usize, const c32*, usize, const c32*, usize, const c32*, usize, c32*, usize, Allocator*);
+template void qz_complex_left_eigenvectors<c64>(usize, const c64*, usize, const c64*, usize, const c64*, usize, c64*, usize, Allocator*);
+
 } // namespace lapack
 
 namespace detail {
@@ -1552,6 +1625,11 @@ void ordqz_complex(C* aa, C* bb, C* q, C* z, usize n, const u8* select, Allocato
 template <ComplexScalar C>
 void qz_complex_eigenvectors(const C* aa, const C* bb, const C* z, usize n, C* v, C* evals, Allocator* alloc) {
     qz_eigenvectors_c_impl(aa, n, bb, n, z, n, n, v, n, evals, alloc);
+}
+
+template <ComplexScalar C>
+void qz_complex_left_eigenvectors(const C* aa, const C* bb, const C* q, usize n, C* w, Allocator* alloc) {
+    qz_left_eigenvectors_c_impl(aa, n, bb, n, q, n, n, w, n, alloc);
 }
 
 template <RealScalar R>
@@ -1585,6 +1663,9 @@ template void ordqz_complex<c64>(c64*, c64*, c64*, c64*, usize, const u8*, Alloc
 
 template void qz_complex_eigenvectors<c32>(const c32*, const c32*, const c32*, usize, c32*, c32*, Allocator*);
 template void qz_complex_eigenvectors<c64>(const c64*, const c64*, const c64*, usize, c64*, c64*, Allocator*);
+
+template void qz_complex_left_eigenvectors<c32>(const c32*, const c32*, const c32*, usize, c32*, Allocator*);
+template void qz_complex_left_eigenvectors<c64>(const c64*, const c64*, const c64*, usize, c64*, Allocator*);
 
 template bool qz_real<f32>(const f32*, const f32*, usize, f32*, f32*, f32*, f32*, Allocator*);
 template bool qz_real<f64>(const f64*, const f64*, usize, f64*, f64*, f64*, f64*, Allocator*);

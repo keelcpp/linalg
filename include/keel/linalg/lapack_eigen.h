@@ -292,6 +292,20 @@ void qz_complex_eigenvectors(
     Allocator* alloc = nullptr
 );
 
+template <ComplexScalar C>
+void qz_complex_left_eigenvectors(
+    usize n,
+    const C* aa,
+    usize ldaa,
+    const C* bb,
+    usize ldbb,
+    const C* q,
+    usize ldq,
+    C* w,
+    usize ldw,
+    Allocator* alloc = nullptr
+);
+
 extern template void tridiag_factor<f32>(MatrixUplo, usize, f32*, usize, f32*, f32*, f32*, Allocator*);
 extern template void tridiag_factor<f64>(MatrixUplo, usize, f64*, usize, f64*, f64*, f64*, Allocator*);
 extern template void tridiag_factor<c32>(MatrixUplo, usize, c32*, usize, f32*, f32*, c32*, Allocator*);
@@ -375,6 +389,9 @@ extern template void ordqz_complex<c64>(usize, c64*, usize, c64*, usize, c64*, u
 
 extern template void qz_complex_eigenvectors<c32>(usize, const c32*, usize, const c32*, usize, const c32*, usize, c32*, usize, c32*, Allocator*);
 extern template void qz_complex_eigenvectors<c64>(usize, const c64*, usize, const c64*, usize, const c64*, usize, c64*, usize, c64*, Allocator*);
+
+extern template void qz_complex_left_eigenvectors<c32>(usize, const c32*, usize, const c32*, usize, const c32*, usize, c32*, usize, Allocator*);
+extern template void qz_complex_left_eigenvectors<c64>(usize, const c64*, usize, const c64*, usize, const c64*, usize, c64*, usize, Allocator*);
 
 } // namespace keel::linalg::lapack
 
@@ -504,6 +521,16 @@ void qz_complex_eigenvectors(
     Allocator* alloc = nullptr
 );
 
+template <ComplexScalar C>
+void qz_complex_left_eigenvectors(
+    const C* aa,
+    const C* bb,
+    const C* q,
+    usize n,
+    C* w,
+    Allocator* alloc = nullptr
+);
+
 extern template void balance_matrix<f32>(f32*, usize, bool, f32*, usize*, usize*, usize*) noexcept;
 extern template void balance_matrix<f64>(f64*, usize, bool, f64*, usize*, usize*, usize*) noexcept;
 extern template void balance_matrix<c32>(c32*, usize, bool, f32*, usize*, usize*, usize*) noexcept;
@@ -560,6 +587,9 @@ extern template void ordqz_complex<c64>(c64*, c64*, c64*, c64*, usize, const u8*
 
 extern template void qz_complex_eigenvectors<c32>(const c32*, const c32*, const c32*, usize, c32*, c32*, Allocator*);
 extern template void qz_complex_eigenvectors<c64>(const c64*, const c64*, const c64*, usize, c64*, c64*, Allocator*);
+
+extern template void qz_complex_left_eigenvectors<c32>(const c32*, const c32*, const c32*, usize, c32*, Allocator*);
+extern template void qz_complex_left_eigenvectors<c64>(const c64*, const c64*, const c64*, usize, c64*, Allocator*);
 
 } // namespace keel::linalg::detail
 
@@ -2633,6 +2663,24 @@ template <AnyMatView MAA, AnyMatView MBB, AnyMatView MZ, AnyMutMatView MV>
     return qz_complex_eigenvectors<C>(
         StridedMatRef<C>(aa), StridedMatRef<C>(bb), StridedMatRef<C>(z), MutStridedMatRef<C>(v_out), evals_out, alloc
     );
+}
+
+template <ComplexScalar C>
+[[nodiscard]] inline Error qz_complex_left_eigenvectors(
+    MatRef<C> aa,
+    MatRef<ScalarOf<C>> bb,
+    MatRef<ScalarOf<C>> q,
+    MutMatRef<ScalarOf<C>> w_out,
+    Allocator* alloc = nullptr
+) {
+    const usize n = aa.rows();
+    if (aa.cols() != n || bb.rows() != n || bb.cols() != n || q.rows() != n || q.cols() != n || w_out.rows() != n ||
+        w_out.cols() != n) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    if (n == 0) return Error::ok();
+    lapack::qz_complex_left_eigenvectors(n, aa.data(), n, bb.data(), n, q.data(), n, w_out.data(), n, alloc);
+    return Error::ok();
 }
 
 } // namespace keel::linalg
