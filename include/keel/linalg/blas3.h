@@ -1754,7 +1754,7 @@ template <LinalgScalar T>
     if constexpr (ComplexScalar<T>) {
         blas::transpose_complex_2d<T>(src.data(), dst.data(), src.rows(), src.cols(), conjugate);
     } else {
-        (void)conjugate;
+        keel::unused(conjugate);
         blas::transpose_2d<T>(src.data(), dst.data(), src.rows(), src.cols());
     }
     return Error::ok();

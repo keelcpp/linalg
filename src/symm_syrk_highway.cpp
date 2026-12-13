@@ -29,7 +29,7 @@ inline T ConjIf(T val, bool do_conj) noexcept {
     if constexpr (ComplexScalar<T>) {
         return do_conj ? keel::conj(val) : val;
     } else {
-        (void)do_conj;
+        keel::unused(do_conj);
         return val;
     }
 }
@@ -1639,7 +1639,7 @@ void SymmRealKernel(MatrixSide side, MatrixUplo uplo, keel::usize m, keel::usize
         return;
     }
 
-    (void)mc_block;
+    keel::unused(mc_block);
     constexpr keel::usize base_slab = (sizeof(R) == 4) ? 4096 : 2048;
     const keel::usize m_slab_max = RoundUpSize<R>(base_slab, mr);
     const keel::usize kc_alloc = keel::min(k, kc_block);
@@ -1945,7 +1945,7 @@ void SymmHermComplexKernel(MatrixSide side, MatrixUplo uplo, keel::usize m, keel
         linalg_detail::choose_2d_grid(req_threads, m_tiles, n_panel_tiles, m, keel::min(n, nc_step), tm, tn);
     }
     const keel::u32 actual_threads = tm * tn;
-    (void)mc_block;
+    keel::unused(mc_block);
 
     if (actual_threads <= 1u) {
         SymmHermComplexSingle<kMrRealVec, kNr, C, kIsHerm>(side, uplo, m, n, k, alpha, A, lda, B, ldb, beta, C_mat,
@@ -2112,7 +2112,7 @@ inline T conj_if_host(T val, bool do_conj) noexcept {
     if constexpr (ComplexScalar<T>) {
         return do_conj ? keel::conj(val) : val;
     } else {
-        (void)do_conj;
+        keel::unused(do_conj);
         return val;
     }
 }

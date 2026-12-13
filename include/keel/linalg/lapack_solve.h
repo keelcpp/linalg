@@ -1502,7 +1502,7 @@ template <LinalgScalar T>
     if (a.rows() != a.cols() || piv.size() < a.rows()) return Error{ErrorCode::InvalidArgument};
     if (a.empty()) return usize{0};
     usize rank = 0;
-    (void)lapack::cholesky_pivoted(uplo, a.rows(), a.data(), a.rows(), piv.data(), &rank, tol, alloc);
+    keel::discard(lapack::cholesky_pivoted(uplo, a.rows(), a.data(), a.rows(), piv.data(), &rank, tol, alloc));
     return rank;
 }
 
@@ -1528,7 +1528,7 @@ template <LinalgScalar T>
     usize lda = 1;
     if (!detail::extract_col_major_lda(a.as_ref(), lda)) return Error{ErrorCode::InvalidArgument};
     usize rank = 0;
-    (void)lapack::cholesky_pivoted(uplo, a.rows(), a.data(), lda, piv.data(), &rank, tol, alloc);
+    keel::discard(lapack::cholesky_pivoted(uplo, a.rows(), a.data(), lda, piv.data(), &rank, tol, alloc));
     return rank;
 }
 

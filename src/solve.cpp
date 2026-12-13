@@ -90,7 +90,7 @@ RealOf<T> sym_or_herm_norm_impl(MatrixNorm norm, MatrixUplo uplo, bool herm, usi
         if constexpr (kIsComplex<T>) {
             return herm ? keel::abs(d.real()) : abs_mod(d);
         } else {
-            (void)herm;
+            keel::unused(herm);
             return keel::abs(d);
         }
     };

@@ -2696,47 +2696,43 @@ void Spr2Hpr2Kernel(MatrixUplo uplo, bool is_herm, bool conj_xy, keel::usize n, 
 #define KEEL_BLAS2_HWY_REAL(NAME, R)                                                                                   \
     void Gemv##NAME(bool ta, bool ca, keel::usize m, keel::usize n, R alpha, const R* A, keel::usize lda, const R* x,  \
                     keel::isize incx, R beta, R* y, keel::isize incy) {                                                \
-        (void)ca;                                                                                                      \
+        keel::unused(ca);                                                                                              \
         if (ta) GemvTransRealKernel<R>(m, n, alpha, A, lda, x, incx, beta, y, incy);                                   \
         else GemvNoTransRealKernel<R>(m, n, alpha, A, lda, x, incx, beta, y, incy);                                    \
     }                                                                                                                  \
     void SymvHemv##NAME(MatrixUplo uplo, bool ih, bool cs, keel::usize n, R alpha, const R* A, keel::usize lda,        \
                         const R* x, keel::isize incx, R beta, R* y, keel::isize incy) {                                \
-        (void)ih;                                                                                                      \
-        (void)cs;                                                                                                      \
+        keel::unused(ih, cs);                                                                                          \
         SymvRealKernel<R>(uplo, n, alpha, A, lda, x, incx, beta, y, incy);                                             \
     }                                                                                                                  \
     void Trmv##NAME(MatrixUplo uplo, bool ta, bool ca, MatrixDiag diag, keel::usize n, const R* A, keel::usize lda,    \
                     R* x, keel::isize incx) {                                                                          \
-        (void)ca;                                                                                                      \
+        keel::unused(ca);                                                                                              \
         TrmvRealKernel<R>(uplo, ta, diag, n, A, lda, x, incx);                                                         \
     }                                                                                                                  \
     void Trsv##NAME(MatrixUplo uplo, bool ta, bool ca, MatrixDiag diag, keel::usize n, const R* A, keel::usize lda,    \
                     R* x, keel::isize incx) {                                                                          \
-        (void)ca;                                                                                                      \
+        keel::unused(ca);                                                                                              \
         TrsvRealKernel<R>(uplo, ta, diag, n, A, lda, x, incx);                                                         \
     }                                                                                                                  \
     void Ger##NAME(bool cx, bool cy, keel::usize m, keel::usize n, R alpha, const R* x, keel::isize incx, const R* y,  \
                    keel::isize incy, R* A, keel::usize lda) {                                                          \
-        (void)cx;                                                                                                      \
-        (void)cy;                                                                                                      \
+        keel::unused(cx, cy);                                                                                          \
         GerRealKernel<R>(m, n, alpha, x, incx, y, incy, A, lda);                                                       \
     }                                                                                                                  \
     void SyrHer##NAME(MatrixUplo uplo, bool ih, bool cx, keel::usize n, R alpha, const R* x, keel::isize incx, R* A,   \
                       keel::usize lda) {                                                                               \
-        (void)ih;                                                                                                      \
-        (void)cx;                                                                                                      \
+        keel::unused(ih, cx);                                                                                          \
         SyrRealKernel<R>(uplo, n, alpha, x, incx, A, lda);                                                             \
     }                                                                                                                  \
     void Syr2Her2##NAME(MatrixUplo uplo, bool ih, bool cxy, keel::usize n, R alpha, const R* x, keel::isize incx,      \
                         const R* y, keel::isize incy, R* A, keel::usize lda) {                                         \
-        (void)ih;                                                                                                      \
-        (void)cxy;                                                                                                     \
+        keel::unused(ih, cxy);                                                                                         \
         Syr2RealKernel<R>(uplo, n, alpha, x, incx, y, incy, A, lda);                                                   \
     }                                                                                                                  \
     void Syr2Her2Cols##NAME(MatrixUplo uplo, bool ih, keel::usize n, keel::usize j0, keel::usize j1, R alpha,          \
                             const R* xp, const R* yp, R* A, keel::usize lda) {                                         \
-        (void)ih;                                                                                                      \
+        keel::unused(ih);                                                                                              \
         Syr2RealColsKernel<R>(uplo, n, j0, j1, alpha, xp, yp, A, lda);                                                 \
     }                                                                                                                  \
     KEEL_BLAS2_HWY_COMMON(NAME, R)

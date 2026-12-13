@@ -297,7 +297,7 @@ bool tridiag_solve_impl(usize n, usize nrhs, T* dl, T* d, T* du, T* B, usize ldb
             }
         }
     }
-    (void)R(0);
+    keel::unused(R(0));
     return true;
 }
 

@@ -251,8 +251,7 @@ inline void lanv2_impl(R& a, R& b, R& c, R& d, R& rt1r, R& rt1i, R& rt2r, R& rt2
                     const R sab2 = keel::sqrt(keel::abs(b - c));
                     const R p1 = (sigma >= R(0)) ? (sab1 * sab2) : -(sab1 * sab2);
                     const R cs1 = R(1) / keel::sqrt(R(2) * keel::abs(b + c) * sab2);
-                    (void)p1;
-                    (void)cs1;
+                    keel::unused(p1, cs1);
                 }
             } else {
                 b = -c;

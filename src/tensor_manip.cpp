@@ -32,7 +32,7 @@ void permute_bytes_nd(
     usize elem_size,
     u32 max_workers
 ) noexcept {
-    (void)max_workers;
+    keel::unused(max_workers);
     const usize nd = in_dims.size();
     if (nd == 0u || nd > kMaxTensorRank || out_dims.size() != nd || perm_1based.size() != nd) {
         return;
@@ -57,7 +57,7 @@ void flip_bytes_bno(
     usize elem_size,
     u32 max_workers
 ) noexcept {
-    (void)max_workers;
+    keel::unused(max_workers);
     keel::flip_bytes_bno(src, dst, b_inner, n_flip, o_outer, elem_size);
 }
 

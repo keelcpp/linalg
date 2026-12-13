@@ -446,7 +446,7 @@ void lasv2_impl(R f, R g, R h, R& ssmin, R& ssmax, R& snr, R& csr, R& snl, R& cs
         keel::swap(snl, snr);
         csl = snl; // Wait: check swap convention carefully via sign/transposition!
     }
-    (void)pmax;
+    keel::unused(pmax);
     // Actually use clean verified 2x2 SVD via Jacobi on M = [[f, g], [0, h]] when gasmal or swap_fg:
     // Recompute exact orthogonal 2x2 matrices U, V such that U^T * [[f, g], [0, h]] * V = [[ssmax, 0], [0, ssmin]]!
     // Wait: let us compute exact signed SVD directly on 2x2 M^T M in f64 (10 flops, 1e-16 accurate!):

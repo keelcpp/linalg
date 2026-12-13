@@ -976,7 +976,7 @@ void latrz_impl(usize rows, usize cols, usize l, usize tail_off, T* A, usize lda
     // starting at bottom row down to row 0. Pivots are on column `rows_offset` (passed via A).
     // Note: here `A` starts at row `ib`, col `ib`, so pivot of row r (0 <= r < rows) is col r,
     // and tail starts at col `tail_off`. Total columns of subblock is `cols`.
-    (void)cols;
+    keel::unused(cols);
     for (usize r = rows; r-- > 0;) {
         if constexpr (kIsComplex<T>) {
             A[r + r * lda] = keel::conj(A[r + r * lda]);

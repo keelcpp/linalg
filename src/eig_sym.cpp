@@ -1284,13 +1284,12 @@ void hegst_unblocked(GenEigType itype, MatrixUplo uplo, usize n, T* A, usize lda
                     }
                     // Apply U22^{-H} from left on row k -> solve U22^T/H x = row^H
                     // Wait: row k stored as A[k, k+1:] needs A[k, k+1:] <- A[k, k+1:] * U22^{-1} !!
-                    (void)rem;
+                    keel::unused(rem);
                 }
             }
         }
     }
-    (void)A;
-    (void)B;
+    keel::unused(A, B);
 }
 
 template <typename T>

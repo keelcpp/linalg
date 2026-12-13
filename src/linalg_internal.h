@@ -27,7 +27,7 @@ inline void parallel_team(u32 num_threads, keel::FunctionRef<void(u32 tid, u32 n
 #if defined(KEEL_LINALG_WITH_THREADS)
     keel::parallel_team(num_threads, fn);
 #else
-    (void)num_threads;
+    keel::unused(num_threads);
     TeamBarrier single(1u);
     fn(0u, 1u, single);
 #endif
@@ -81,9 +81,7 @@ inline void split_aligned_range(usize total, u32 idx, u32 parts, usize align, us
     }
     return (avail > 1u) ? avail : 1u;
 #else
-    (void)work_units;
-    (void)min_units_per_thread;
-    (void)max_cap;
+    keel::unused(work_units, min_units_per_thread, max_cap);
     return 1u;
 #endif
 }
@@ -107,8 +105,7 @@ inline void parallel_for(usize n, usize threshold, F&& fn, u32 max_workers = 0u)
         }
     });
 #else
-    (void)threshold;
-    (void)max_workers;
+    keel::unused(threshold, max_workers);
     if (n > 0) {
         fn(as<usize>(0), n);
     }

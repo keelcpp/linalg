@@ -80,7 +80,7 @@ template <typename T>
     if constexpr (kIsComplex<T>) {
         return conj_x ? blas::dotc(n, x, y) : blas::dotu(n, x, y);
     } else {
-        (void)conj_x;
+        keel::unused(conj_x);
         return blas::dot(n, x, y);
     }
 }

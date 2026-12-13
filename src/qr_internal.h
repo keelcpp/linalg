@@ -48,7 +48,7 @@ template <typename T>
     if constexpr (kIsComplex<T>) {
         return x.imag();
     } else {
-        (void)x;
+        keel::unused(x);
         return RealOf<T>(0);
     }
 }
@@ -63,10 +63,7 @@ inline void conj_block_inplace(usize m, usize n, T* C, usize ldc) noexcept {
             }
         }
     } else {
-        (void)m;
-        (void)n;
-        (void)C;
-        (void)ldc;
+        keel::unused(m, n, C, ldc);
     }
 }
 

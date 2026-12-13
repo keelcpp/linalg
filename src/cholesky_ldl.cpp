@@ -24,7 +24,7 @@ template <typename T>
     if constexpr (kIsComplex<T>) {
         return herm_conj ? T(x.real(), RealOf<T>(0)) : x;
     } else {
-        (void)herm_conj;
+        keel::unused(herm_conj);
         return x;
     }
 }
@@ -34,7 +34,7 @@ template <typename T>
     if constexpr (kIsComplex<T>) {
         return herm_conj ? keel::conj(x) : x;
     } else {
-        (void)herm_conj;
+        keel::unused(herm_conj);
         return x;
     }
 }
@@ -319,7 +319,7 @@ void lauum_recursive(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
                             A[i + col * lda] = s;
                         }
                     }
-                    (void)rem;
+                    keel::unused(rem);
                 } else {
                     if (i > 0) {
                         for (usize col = 0; col < i; ++col) {
@@ -730,7 +730,7 @@ usize bunch_kaufman_panel_upper(bool herm_conj, usize n, usize nb, T* A, usize l
     // Factors columns descending from k_start (inclusive) down by at most `nb` steps.
     // `W` has shape (k_start + 1) x (nb + 1); column j (j <= k_start) maps to W col `nb - (k_start - j)`.
     using R = RealOf<T>;
-    (void)n;
+    keel::unused(n);
     const R alpha = (R(1) + keel::sqrt(R(17))) / R(8);
     const MatrixTranspose t_op = herm_conj ? MatrixTranspose::ConjTrans : MatrixTranspose::Trans;
     const auto cabs1_el = solve_detail::cabs1<T>;
@@ -982,7 +982,7 @@ usize bunch_kaufman_panel_lower(bool herm_conj, usize n, usize nb, usize k_start
     // Factors columns ascending from `k_start` by at most `nb` steps.
     // `W` has shape (n - k_start) x (nb + 1), indexed relative to row `k_start`: W[(i - k_start) + (j - k_start) * ldw].
     using R = RealOf<T>;
-    (void)n;
+    keel::unused(n);
     const R alpha = (R(1) + keel::sqrt(R(17))) / R(8);
     const MatrixTranspose t_op = herm_conj ? MatrixTranspose::ConjTrans : MatrixTranspose::Trans;
     const auto cabs1_el = solve_detail::cabs1<T>;
@@ -1195,7 +1195,7 @@ usize bunch_kaufman_panel_lower(bool herm_conj, usize n, usize nb, usize k_start
         }
     }
 
-    (void)rem_n;
+    keel::unused(rem_n);
     *kb_out = kb;
     return info;
 }
@@ -1514,7 +1514,7 @@ bool bunch_kaufman_inv_impl(MatrixUplo uplo, bool herm_conj, usize n, T* A, usiz
             }
         }
     }
-    (void)R(0);
+    keel::unused(R(0));
     return true;
 }
 

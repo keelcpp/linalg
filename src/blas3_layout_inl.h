@@ -96,9 +96,7 @@ inline void force_herm_diag_zero_imag(usize n, T* C, usize ldc) noexcept {
             C[i + i * ldc] = T(C[i + i * ldc].real(), R(0));
         }
     } else {
-        (void)n;
-        (void)C;
-        (void)ldc;
+        keel::unused(n, C, ldc);
     }
 }
 

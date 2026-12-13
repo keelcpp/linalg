@@ -584,8 +584,7 @@ bool laexc_swap_real(usize n, R* T, usize ldt, R* U, usize ldu, usize j1, usize 
     };
     std_block(j1, n2);
     std_block(j1 + n2, n1);
-    (void)j3;
-    (void)T_loc;
+    keel::unused(j3, T_loc);
     return true;
 }
 
@@ -607,7 +606,7 @@ void ordschur_real_impl(R* U, R* T, usize ldt, usize ldu, usize n, const u8* sel
             while (cur > here) {
                 const usize prev_len = (cur >= 2 && T[(cur - 1) + (cur - 2) * ldt] != R(0)) ? 2 : 1;
                 const usize prev = cur - prev_len;
-                (void)laexc_swap_real(n, T, ldt, U, ldu, prev, prev_len, nbf);
+                keel::discard(laexc_swap_real(n, T, ldt, U, ldu, prev, prev_len, nbf));
                 cur = prev;
             }
             here += nbf;
@@ -692,7 +691,7 @@ bool laqr0_real_impl(bool want_t, bool want_z, usize n, usize ilo, usize ihi, R*
                 Tw[i + j * nw] = H[(kwtop + i) + (kwtop + j) * ldh];
             }
         }
-        (void)lahqr_real_sub(true, true, nw, 0, nw - 1, Tw.data(), nw, Vw.data(), nw, 0, nw - 1);
+        keel::discard(lahqr_real_sub(true, true, nw, 0, nw - 1, Tw.data(), nw, Vw.data(), nw, 0, nw - 1));
 
         // Deflate + swap undeflatable blocks upward to expose all deflatable tail blocks
         usize ilast = nw;

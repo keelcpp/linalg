@@ -18,7 +18,7 @@ inline T conj_if_needed(T val, bool do_conj) noexcept {
     if constexpr (ComplexScalar<T>) {
         return do_conj ? keel::conj(val) : val;
     } else {
-        (void)do_conj;
+        keel::unused(do_conj);
         return val;
     }
 }

@@ -290,10 +290,10 @@ Error batch_pagenorm_impl(
         } else if (p == 1.0) {
             out_pages[pp] = matrix_norm_1(pg);
         } else if (p == 2.0) {
-            (void)svd_full(pg, MutMatRef<T>({u_tmp.data(), m * m}, m, m),
-                           MutArrayRef<f64>(sigma.data(), min_mn),
-                           MutMatRef<T>({v_tmp.data(), n * n}, n, n),
-                           scratch.allocator());
+            keel::discard(svd_full(pg, MutMatRef<T>({u_tmp.data(), m * m}, m, m),
+                                   MutArrayRef<f64>(sigma.data(), min_mn),
+                                   MutMatRef<T>({v_tmp.data(), n * n}, n, n),
+                                   scratch.allocator()));
             out_pages[pp] = sigma[0];
         } else {
             return Error{ErrorCode::InvalidArgument};
@@ -741,8 +741,8 @@ Error batch_eig_values(
         const MatRef<f64> pg({a_pages.data() + p * stride, stride}, n, n);
         f64* od = out_pages.data() + p * n;
         if (is_symmetric_approx(pg, 1e-10)) {
-            (void)eig_sym(pg, MutMatRef<f64>({v_tmp.data(), stride}, n, n), MutArrayRef<f64>(od, n),
-                          scratch.allocator());
+            keel::discard(eig_sym(pg, MutMatRef<f64>({v_tmp.data(), stride}, n, n), MutArrayRef<f64>(od, n),
+                                  scratch.allocator()));
         } else {
             const Error err = schur_real(pg, MutMatRef<f64>({u_tmp.data(), stride}, n, n),
                                          MutMatRef<f64>({t_tmp.data(), stride}, n, n),
@@ -783,8 +783,8 @@ Error batch_eig_vd(
         f64* Dd = d_pages.data() + p * stride;
         keel::fill_n(Dd, stride, 0.0);
         if (is_symmetric_approx(pg, 1e-10)) {
-            (void)eig_sym(pg, MutMatRef<f64>({Vd, stride}, n, n), MutArrayRef<f64>(evals_r.data(), n),
-                          scratch.allocator());
+            keel::discard(eig_sym(pg, MutMatRef<f64>({Vd, stride}, n, n), MutArrayRef<f64>(evals_r.data(), n),
+                                  scratch.allocator()));
             for (usize i = 0u; i < n; ++i) Dd[i + i * n] = evals_r[i];
         } else {
             const f64* src = pg.data();
@@ -801,13 +801,13 @@ Error batch_eig_vd(
                 scratch.allocator());
             if (!err.is_ok()) return err;
             keel::fill_n(dc.data(), stride, c64(0.0, 0.0));
-            (void)schur_eigenvectors_complex(
+            keel::discard(schur_eigenvectors_complex(
                 MatRef<c64>({uc.data(), stride}, n, n),
                 MatRef<c64>({tc.data(), stride}, n, n),
                 MutArrayRef<c64>(cevals.data(), n),
                 MutMatRef<c64>{},
                 MutMatRef<c64>({vc.data(), stride}, n, n),
-                scratch.allocator());
+                scratch.allocator()));
             for (usize i = 0u; i < n; ++i) dc[i + i * n] = cevals[i];
             const f64 tol = 64.0 * as<f64>(n) * Limits<f64>::kEpsilon * (1.0 + a_max);
             if (!clean_real_spectrum(MutMatRef<c64>({vc.data(), stride}, n, n),
@@ -839,12 +839,12 @@ Error batch_svd_values(
     Array<f64> u_tmp(m * m, 0.0, scratch.allocator());
     Array<f64> v_tmp(n * n, 0.0, scratch.allocator());
     for (usize p = 0u; p < pages; ++p) {
-        (void)svd_full(
+        keel::discard(svd_full(
             MatRef<f64>({a_pages.data() + p * stride, stride}, m, n),
             MutMatRef<f64>({u_tmp.data(), m * m}, m, m),
             MutArrayRef<f64>(s_pages.data() + p * k, k),
             MutMatRef<f64>({v_tmp.data(), n * n}, n, n),
-            scratch.allocator());
+            scratch.allocator()));
     }
     return Error::ok();
 }
@@ -879,12 +879,12 @@ Error batch_svd_full(
     ArenaTemp scratch = get_scratch(alloc);
     Array<f64> sigma(k, 0.0, scratch.allocator());
     for (usize p = 0u; p < pages; ++p) {
-        (void)svd_full(
+        keel::discard(svd_full(
             MatRef<f64>({a_pages.data() + p * a_stride, a_stride}, m, n),
             MutMatRef<f64>({u_pages.data() + p * u_stride, u_stride}, m, m),
             MutArrayRef<f64>(sigma.data(), k),
             MutMatRef<f64>({v_pages.data() + p * v_stride, v_stride}, n, n),
-            scratch.allocator());
+            scratch.allocator()));
         f64* sp = s_pages.data() + p * a_stride;
         for (usize i = 0u; i < k; ++i) sp[i + i * m] = sigma[i];
     }
@@ -915,12 +915,12 @@ Error batch_pinv(
     Array<f64> sigma(k, 0.0, scratch.allocator());
 
     for (usize p = 0u; p < pages; ++p) {
-        (void)svd_full(
+        keel::discard(svd_full(
             MatRef<f64>({a_pages.data() + p * a_stride, a_stride}, m, n),
             MutMatRef<f64>({u_tmp.data(), m * m}, m, m),
             MutArrayRef<f64>(sigma.data(), k),
             MutMatRef<f64>({v_tmp.data(), n * n}, n, n),
-            scratch.allocator());
+            scratch.allocator()));
         const f64 cutoff = (tol < 0.0) ? default_rank_tol_val(m, n, sigma[0], want_single) : tol;
         const Error err = pinv_from_svd(
             MatRef<f64>({u_tmp.data(), m * m}, m, m),
@@ -1050,12 +1050,12 @@ Error batch_lsqminnorm(
     for (usize p = 0u; p < pages; ++p) {
         const f64* a_src = a_pages.data() + ((pages_a == 1u) ? 0u : p) * a_stride;
         const f64* b_src = b_pages.data() + ((pages_b == 1u) ? 0u : p) * b_stride;
-        (void)svd_full(
+        keel::discard(svd_full(
             MatRef<f64>({a_src, a_stride}, m, n),
             MutMatRef<f64>({u_tmp.data(), m * m}, m, m),
             MutArrayRef<f64>(sigma.data(), k),
             MutMatRef<f64>({v_tmp.data(), n * n}, n, n),
-            scratch.allocator());
+            scratch.allocator()));
         const f64 cutoff = have_tol ? tol_user : default_rank_tol_val(m, n, sigma[0], want_single);
         const Error err = pinv_from_svd(
             MatRef<f64>({u_tmp.data(), m * m}, m, m),

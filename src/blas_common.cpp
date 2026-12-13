@@ -377,8 +377,7 @@ inline T dot_batched_scalar(
         if (!conj_x && conj_y) return blas::dotc<T>(k, yp, incy, xp, incx);
         return keel::conj(blas::dotu<T>(k, xp, incx, yp, incy));
     } else {
-        (void)trans_a;
-        (void)trans_b;
+        keel::unused(trans_a, trans_b);
         return blas::dot<T>(k, xp, incx, yp, incy);
     }
 }

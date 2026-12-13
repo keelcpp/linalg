@@ -2550,7 +2550,7 @@ keel::i32 dump_reference(keel::StringRef dir) {
         keel::Array<keel::f64> NC(nm * nn), nd(nm), nx(nn);
         for (keel::usize i = 0; i < NC.size(); ++i) NC[i] = det_val(i, 7, 942);
         for (keel::usize i = 0; i < nm; ++i) nd[i] = det_val(i, 8, 943);
-        (void)keel::linalg::lsqnonneg(keel::MatRef<keel::f64>(NC.as_ref(), nm, nn), nd.as_ref(), nx.as_mut_ref());
+        keel::discard(keel::linalg::lsqnonneg(keel::MatRef<keel::f64>(NC.as_ref(), nm, nn), nd.as_ref(), nx.as_mut_ref()));
         if (!write_bin(dir, "nnls_C.bin", NC.data(), NC.size())) return 2;
         if (!write_bin(dir, "nnls_d.bin", nd.data(), nd.size())) return 2;
         if (!write_bin(dir, "nnls_x.bin", nx.data(), nx.size())) return 2;
@@ -3132,7 +3132,7 @@ void test_blas3_stage3_type(keel::f64 tol) {
                     C_ref2[i] = v;
                 }
                 syrk(lay, uplo, tr, n, k, alpha_gen, A.data(), ldab, beta_gen, C_syrk.data(), ldc);
-                const MatrixTranspose tr_opp_syrk =
+                [[maybe_unused]] const MatrixTranspose tr_opp_syrk =
                     (tr == MatrixTranspose::NoTrans)
                         ? MatrixTranspose::Trans
                         : ((ComplexScalar<T> && tr == MatrixTranspose::ConjTrans) ? MatrixTranspose::ConjTrans
@@ -3170,7 +3170,6 @@ void test_blas3_stage3_type(keel::f64 tol) {
                     }
                 }() && (lay == MatrixLayout::RowMajor && tr == MatrixTranspose::ConjTrans);
                 if (!skip_row_conj_syrk) {
-                    (void)tr_opp_syrk;
                     for (keel::usize r = 0; r < n; ++r) {
                         for (keel::usize c = 0; c < n; ++c) {
                             const bool active = (uplo == MatrixUplo::Upper) ? (r <= c) : (r >= c);
@@ -6988,10 +6987,10 @@ void test_pkg7_concurrency_and_boundary_stress() {
         // Must terminate promptly without hanging on NaN/Inf inputs
         const auto chol_nan = keel::linalg::cholesky_upper(MatRef<f64>(nan_m, 2, 2), MutMatRef<f64>(w1, 2, 2));
         CHECK(!chol_nan.is_ok());
-        (void)keel::linalg::expm(MatRef<f64>(nan_m, 2, 2), MutMatRef<f64>(w1, 2, 2));
-        (void)keel::linalg::expm(MatRef<f64>(inf_m, 2, 2), MutMatRef<f64>(w1, 2, 2));
-        (void)keel::linalg::eig_general(MatRef<f64>(nan_m, 2, 2), MutArrayRef<c64>(ew2, 2));
-        (void)keel::linalg::svd_values(MatRef<f64>(nan_m, 2, 2), MutArrayRef<f64>(s2, 2));
+        keel::discard(keel::linalg::expm(MatRef<f64>(nan_m, 2, 2), MutMatRef<f64>(w1, 2, 2)));
+        keel::discard(keel::linalg::expm(MatRef<f64>(inf_m, 2, 2), MutMatRef<f64>(w1, 2, 2)));
+        keel::discard(keel::linalg::eig_general(MatRef<f64>(nan_m, 2, 2), MutArrayRef<c64>(ew2, 2)));
+        keel::discard(keel::linalg::svd_values(MatRef<f64>(nan_m, 2, 2), MutArrayRef<f64>(s2, 2)));
     }
 
     // 2. Multi-caller concurrency stress: 4 independent caller threads concurrently invoking MT BLAS-3 & LAPACK
@@ -7850,7 +7849,7 @@ void test_decomp_cache_and_helpers() {
         CHECK(!has_nan && keel::abs(norm1 - 15.0) < 1e-13);
 
         const keel::f64 nan_mat[4] = {1.0, keel::kNaN, 2.0, 3.0};
-        (void)one_norm_mat(nan_mat, 2u, 2u, has_nan);
+        keel::discard(one_norm_mat(nan_mat, 2u, 2u, has_nan));
         CHECK(has_nan);
 
         const keel::c64 c64_near[2] = {keel::c64(2.0, 1e-16), keel::c64(-3.0, -1e-15)};

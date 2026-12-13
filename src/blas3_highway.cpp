@@ -448,7 +448,7 @@ void GemmRealKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize 
         linalg_detail::choose_2d_grid(req_threads, m_tiles, n_panel_tiles, m, keel::min(n, nc_step), tm, tn);
     }
     const keel::u32 actual_threads = tm * tn;
-    (void)n_tiles;
+    keel::unused(n_tiles);
 
     if (actual_threads <= 1u) {
         if (transa == MatrixTranspose::NoTrans && transb == MatrixTranspose::NoTrans &&
@@ -462,7 +462,7 @@ void GemmRealKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize 
         return;
     }
 
-    (void)mc_block;
+    keel::unused(mc_block);
     constexpr keel::usize base_slab = (sizeof(R) == 4) ? 4096 : 2048;
     const keel::usize m_slab_max = RoundUpSize<R>(base_slab, mr);
     const keel::usize kc_alloc = keel::min(k, kc_block);
@@ -1005,8 +1005,7 @@ void GemmComplexKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usi
         linalg_detail::choose_2d_grid(req_threads, m_tiles, n_panel_tiles, m, keel::min(n, nc_step), tm, tn);
     }
     const keel::u32 actual_threads = tm * tn;
-    (void)n_tiles;
-    (void)mc_block;
+    keel::unused(n_tiles, mc_block);
 
     if (actual_threads <= 1u) {
         if (transa == MatrixTranspose::NoTrans && transb == MatrixTranspose::NoTrans &&

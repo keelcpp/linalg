@@ -887,12 +887,12 @@ DecompStatus build_decomp_factors(
             out.rank_tol = has_user_rank_tol ? user_rank_tol : 0.0;
             return DecompStatus::Ok;
         }
-        (void)keel::linalg::qr_pivoted(
+        keel::discard(keel::linalg::qr_pivoted(
             MatRef<T>(ArrayRef<T>(a, m * n), m, n),
             MutMatRef<T>(d1.as_mut_ref(), m, m),
             MutMatRef<T>(d2.as_mut_ref(), m, n),
             out.perm1.as_mut_ref(),
-            scratch.allocator());
+            scratch.allocator()));
         const f64 r00 = as<f64>(keel::abs(d2[0]));
         const f64 tol = has_user_rank_tol ? user_rank_tol : (as<f64>(keel::max(m, n)) * eps * r00);
         out.rank_tol = tol;
@@ -912,12 +912,12 @@ DecompStatus build_decomp_factors(
             out.rank_tol = has_user_rank_tol ? user_rank_tol : 0.0;
             return DecompStatus::Ok;
         }
-        (void)keel::linalg::svd_full(
+        keel::discard(keel::linalg::svd_full(
             MatRef<T>(ArrayRef<T>(a, m * n), m, n),
             MutMatRef<T>(d1.as_mut_ref(), m, m),
             s_vec.as_mut_ref(),
             MutMatRef<T>(d2.as_mut_ref(), n, n),
-            scratch.allocator());
+            scratch.allocator()));
         const f64 s0 = as<f64>(s_vec[0]);
         const f64 tol = has_user_rank_tol ? user_rank_tol : (as<f64>(keel::max(m, n)) * eps * s0);
         out.rank_tol = tol;

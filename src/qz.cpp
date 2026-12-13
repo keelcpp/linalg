@@ -23,12 +23,12 @@ using eig_detail::zero_val;
 
 template <typename C>
 inline void make_givens_left_c(C x, C y, RealOf<C>& c, C& s) noexcept {
-    (void)eig_detail::make_givens_c(x, y, c, s);
+    keel::discard(eig_detail::make_givens_c(x, y, c, s));
 }
 
 template <typename C>
 inline void make_givens_right_c(C x, C y, RealOf<C>& c, C& s) noexcept {
-    (void)eig_detail::make_givens_c(y, -x, c, s);
+    keel::discard(eig_detail::make_givens_c(y, -x, c, s));
 }
 
 template <typename C>
