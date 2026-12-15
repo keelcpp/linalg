@@ -2927,6 +2927,142 @@ void TrmmComplexDouble(MatrixSide side, MatrixUplo uplo, MatrixTranspose transa,
     TrmmComplexKernel<keel::c64>(side, uplo, transa, diag, m, n, alpha, A, lda, B, ldb);
 }
 
+template <RealScalar R>
+HWY_NOINLINE void TrsmLeftPrepackedMtKernel(MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, keel::usize m,
+                                            keel::usize n, R alpha, const R* A, keel::usize lda, R* B, keel::usize ldb,
+                                            keel::u32 nt) noexcept {
+    if (m == 0 || n == 0) return;
+
+    const hn::ScalableTag<R> d;
+    const keel::usize N = hn::Lanes(d);
+    constexpr keel::usize kMrVec = Blas3TileConfig::kRealMrVec;
+    constexpr keel::usize kNr = Blas3TileConfig::kRealNr;
+    const keel::usize mr = kMrVec * N;
+    constexpr keel::usize nr = kNr;
+    constexpr keel::usize kPanelCols = 2 * kNr;
+
+    const bool no_trans = (trans == MatrixTranspose::NoTrans);
+    const bool op_upper = (uplo == MatrixUplo::Upper) == no_trans;
+    const bool need_alpha = (alpha != R(1));
+    const bool is_unit = (diag == MatrixDiag::Unit);
+
+    const keel::usize diag_step = (mr <= 64) ? mr : 64;
+    const keel::usize num_diag = (m + diag_step - 1) / diag_step;
+
+    keel::ArenaTemp scratch = keel::get_scratch(nullptr);
+    auto inv_d_all = scratch.alloc_slice<R>(num_diag * diag_step, 64);
+    auto ap_all = scratch.alloc_slice<R>(num_diag * diag_step * diag_step, 64);
+    auto a_off_offsets = scratch.alloc_slice<keel::usize>(num_diag, 64);
+
+    keel::usize total_a_off = 0;
+    for (keel::usize step = 0; step < num_diag; ++step) {
+        a_off_offsets[step] = total_a_off;
+        const keel::usize ib = step * diag_step;
+        const keel::usize cur_diag = keel::min(diag_step, m - ib);
+        const keel::usize cur_diag_pad = RoundUpSize<R>(cur_diag, mr);
+        const keel::usize k_panel = !op_upper ? ib : (m - (ib + cur_diag));
+        total_a_off += cur_diag_pad * k_panel;
+    }
+    auto a_off_all = scratch.alloc_slice<R>(keel::max<keel::usize>(total_a_off, 1), 64);
+
+    for (keel::usize step = 0; step < num_diag; ++step) {
+        const keel::usize ib = step * diag_step;
+        const keel::usize cur_diag = keel::min(diag_step, m - ib);
+        TrsmPrepareDiagLeftReal(op_upper, no_trans, is_unit, cur_diag, A + ib + ib * lda, lda,
+                                inv_d_all.data() + step * diag_step, ap_all.data() + step * diag_step * diag_step);
+        if (!op_upper) {
+            if (ib > 0) {
+                const R* a_sub = no_trans ? (A + ib) : (A + ib * lda);
+                PackAReal<kMrVec>(cur_diag, ib, trans, a_sub, lda, a_off_all.data() + a_off_offsets[step]);
+            }
+        } else {
+            const keel::usize k_rem = m - (ib + cur_diag);
+            if (k_rem > 0) {
+                const R* a_sub = no_trans ? (A + ib + (ib + cur_diag) * lda) : (A + (ib + cur_diag) + ib * lda);
+                PackAReal<kMrVec>(cur_diag, k_rem, trans, a_sub, lda, a_off_all.data() + a_off_offsets[step]);
+            }
+        }
+    }
+
+    keel::Atomic<keel::usize> next_col{0};
+    linalg_detail::parallel_team(nt, [&](keel::u32 tid, keel::u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
+        keel::unused(tid, actual_nt);
+        alignas(64) R b_pack[192 * kPanelCols];
+        for (;;) {
+            const keel::usize jc = next_col.fetch_add(kPanelCols, keel::MemoryOrder::Relaxed);
+            if (jc >= n) break;
+            const keel::usize nc = keel::min(kPanelCols, n - jc);
+            if (need_alpha) {
+                const auto va = hn::Set(d, alpha);
+                for (keel::usize j = 0; j < nc; ++j) {
+                    R* bcol = B + (jc + j) * ldb;
+                    keel::usize i = 0;
+                    for (; i + N <= m; i += N) hn::StoreU(hn::Mul(hn::LoadU(d, bcol + i), va), d, bcol + i);
+                    for (; i < m; ++i) bcol[i] *= alpha;
+                }
+            }
+
+            if (!op_upper) {
+                for (keel::usize step = 0; step < num_diag; ++step) {
+                    const keel::usize ib = step * diag_step;
+                    const keel::usize cur_diag = keel::min(diag_step, m - ib);
+                    if (ib > 0) {
+                        const R* a_pack = a_off_all.data() + a_off_offsets[step];
+                        for (keel::usize jr = 0; jr < nc; jr += nr) {
+                            const keel::usize cur_nr = keel::min(nr, nc - jr);
+                            const R* b_tile = b_pack + jr * m;
+                            for (keel::usize ir = 0; ir < cur_diag; ir += mr) {
+                                const keel::usize cur_mr = keel::min(mr, cur_diag - ir);
+                                MicrokernelRealIsolated<kMrVec, kNr>(ib, cur_mr, cur_nr, R(-1), a_pack + ir * ib,
+                                                                     b_tile, R(1), B + (ib + ir) + (jc + jr) * ldb, ldb);
+                            }
+                        }
+                    }
+                    TrsmSmallLeftPrepackedReal(op_upper, is_unit, cur_diag, nc, inv_d_all.data() + step * diag_step,
+                                               ap_all.data() + step * diag_step * diag_step, B + ib + jc * ldb, ldb);
+                    if (ib + cur_diag < m) {
+                        PackBSubRowsReal<kNr>(cur_diag, nc, m, ib, B + ib + jc * ldb, ldb, b_pack);
+                    }
+                }
+            } else {
+                for (keel::usize step = num_diag; step-- > 0;) {
+                    const keel::usize ib = step * diag_step;
+                    const keel::usize cur_diag = keel::min(diag_step, m - ib);
+                    const keel::usize k_rem = m - (ib + cur_diag);
+                    if (k_rem > 0) {
+                        const R* a_pack = a_off_all.data() + a_off_offsets[step];
+                        for (keel::usize jr = 0; jr < nc; jr += nr) {
+                            const keel::usize cur_nr = keel::min(nr, nc - jr);
+                            const R* b_tile = b_pack + jr * m + (ib + cur_diag) * nr;
+                            for (keel::usize ir = 0; ir < cur_diag; ir += mr) {
+                                const keel::usize cur_mr = keel::min(mr, cur_diag - ir);
+                                MicrokernelRealIsolated<kMrVec, kNr>(k_rem, cur_mr, cur_nr, R(-1), a_pack + ir * k_rem,
+                                                                     b_tile, R(1), B + (ib + ir) + (jc + jr) * ldb, ldb);
+                            }
+                        }
+                    }
+                    TrsmSmallLeftPrepackedReal(op_upper, is_unit, cur_diag, nc, inv_d_all.data() + step * diag_step,
+                                               ap_all.data() + step * diag_step * diag_step, B + ib + jc * ldb, ldb);
+                    if (ib > 0) {
+                        PackBSubRowsReal<kNr>(cur_diag, nc, m, ib, B + ib + jc * ldb, ldb, b_pack);
+                    }
+                }
+            }
+        }
+    });
+}
+
+void TrsmLeftPrepackedMtFloat(MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, keel::usize m, keel::usize n,
+                              keel::f32 alpha, const keel::f32* A, keel::usize lda, keel::f32* B, keel::usize ldb,
+                              keel::u32 nt) {
+    TrsmLeftPrepackedMtKernel<keel::f32>(uplo, trans, diag, m, n, alpha, A, lda, B, ldb, nt);
+}
+void TrsmLeftPrepackedMtDouble(MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, keel::usize m, keel::usize n,
+                               keel::f64 alpha, const keel::f64* A, keel::usize lda, keel::f64* B, keel::usize ldb,
+                               keel::u32 nt) {
+    TrsmLeftPrepackedMtKernel<keel::f64>(uplo, trans, diag, m, n, alpha, A, lda, B, ldb, nt);
+}
+
 void TrsmFloat(MatrixSide side, MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, keel::usize m, keel::usize n,
                keel::f32 alpha, const keel::f32* A, keel::usize lda, keel::f32* B, keel::usize ldb) {
     TrsmRealKernel<keel::f32>(side, uplo, trans, diag, m, n, alpha, A, lda, B, ldb);
@@ -2951,6 +3087,208 @@ keel::usize Potf2Float(MatrixUplo uplo, keel::usize n, keel::f32* A, keel::usize
 }
 keel::usize Potf2Double(MatrixUplo uplo, keel::usize n, keel::f64* A, keel::usize lda) {
     return Potf2RealKernel<keel::f64>(uplo, n, A, lda);
+}
+
+template <RealScalar R>
+HWY_NOINLINE keel::usize PotrfUpperMtKernel(keel::usize n, R* A, keel::usize lda) noexcept {
+    const hn::ScalableTag<R> d;
+    const keel::usize N = hn::Lanes(d);
+    constexpr keel::usize kMrVec = Blas3TileConfig::kRealMrVec;
+    constexpr keel::usize kNr = Blas3TileConfig::kRealNr;
+    const keel::usize mr = kMrVec * N;
+    constexpr keel::usize nr = kNr;
+    constexpr keel::usize kNb = 64;
+    constexpr keel::usize kPanelCols = 2 * kNr;
+
+    keel::usize ga = mr;
+    keel::usize gb = nr;
+    while (gb != 0) {
+        const keel::usize t = ga % gb;
+        ga = gb;
+        gb = t;
+    }
+    const keel::usize lcm_mn = (mr / ga) * nr;
+    const keel::usize blk = ((keel::usize{24} + lcm_mn - 1) / lcm_mn) * lcm_mn;
+
+    const keel::usize diag_step = (mr <= kNb) ? mr : kNb;
+    const keel::usize num_diag_max = (kNb + diag_step - 1) / diag_step;
+    const keel::usize n_pad = RoundUpSize<R>(n, blk);
+
+    keel::ArenaTemp scratch = keel::get_scratch(nullptr);
+    auto inv_d_all = scratch.alloc_slice<R>(num_diag_max * diag_step, 64);
+    auto ap_all = scratch.alloc_slice<R>(num_diag_max * diag_step * diag_step, 64);
+    auto a_off_offsets = scratch.alloc_slice<keel::usize>(num_diag_max, 64);
+    auto a_off_all = scratch.alloc_slice<R>(kNb * kNb, 64);
+    auto syrk_pack_a = scratch.alloc_slice<R>(n_pad * kNb, 64);
+    auto syrk_pack_b = scratch.alloc_slice<R>(n_pad * kNb, 64);
+
+    const keel::u32 avail_t = get_num_threads();
+    const keel::usize max_blks = (n + blk - 1) / blk;
+    const keel::u32 nt_req =
+        (max_blks < as<keel::usize>(avail_t)) ? as<keel::u32>(keel::max<keel::usize>(1, max_blks)) : avail_t;
+
+    keel::Atomic<keel::usize> trsm_ctr[2]{{0}, {0}};
+    keel::Atomic<keel::usize> syrk_ctr[2]{{0}, {0}};
+    keel::Atomic<keel::usize> shared_fail{0};
+
+    linalg_detail::parallel_team(nt_req, [&](keel::u32 tid, keel::u32 actual_nt, linalg_detail::TeamBarrier& bar) noexcept {
+        keel::unused(actual_nt);
+        keel::u32 sense = 0u;
+        keel::usize epoch = 0;
+        alignas(64) R b_pack[kNb * kPanelCols];
+        alignas(64) R tmp_c[kNb * kNr];
+
+        for (keel::usize j = 0; j < n; j += kNb) {
+            const keel::usize jb = keel::min(kNb, n - j);
+            const keel::usize rem = n - (j + jb);
+
+            if (tid == 0u) {
+                R* A_jj = A + j + j * lda;
+                const keel::usize f = Potf2RealKernel<R>(MatrixUplo::Upper, jb, A_jj, lda);
+                if (f != 0) {
+                    shared_fail.store(j + f, keel::MemoryOrder::Release);
+                } else if (rem > 0) {
+                    const keel::usize num_diag = (jb + diag_step - 1) / diag_step;
+                    keel::usize off_acc = 0;
+                    for (keel::usize step = 0; step < num_diag; ++step) {
+                        a_off_offsets[step] = off_acc;
+                        const keel::usize ib = step * diag_step;
+                        const keel::usize cur_diag = keel::min(diag_step, jb - ib);
+                        const keel::usize cur_diag_pad = RoundUpSize<R>(cur_diag, mr);
+                        TrsmPrepareDiagLeftReal(false, false, false, cur_diag, A_jj + ib + ib * lda, lda,
+                                                inv_d_all.data() + step * diag_step,
+                                                ap_all.data() + step * diag_step * diag_step);
+                        if (ib > 0) {
+                            PackAReal<kMrVec>(cur_diag, ib, MatrixTranspose::Trans, A_jj + ib * lda, lda,
+                                              a_off_all.data() + off_acc);
+                            off_acc += cur_diag_pad * ib;
+                        }
+                    }
+                    const keel::usize next_slot = (epoch + 1u) & 1u;
+                    trsm_ctr[next_slot].store(0, keel::MemoryOrder::Relaxed);
+                    syrk_ctr[next_slot].store(0, keel::MemoryOrder::Relaxed);
+                }
+            }
+            bar.wait(sense);
+
+            if (shared_fail.load(keel::MemoryOrder::Acquire) != 0 || rem == 0) {
+                break;
+            }
+
+            const keel::usize num_diag = (jb + diag_step - 1) / diag_step;
+            const keel::usize num_blk = (rem + blk - 1) / blk;
+            R* A_12 = A + j + (j + jb) * lda;
+            const keel::usize cur_slot = epoch & 1u;
+
+            {
+                keel::Atomic<keel::usize>& t_ctr = trsm_ctr[cur_slot];
+                for (;;) {
+                    const keel::usize p_idx = t_ctr.fetch_add(1, keel::MemoryOrder::Relaxed);
+                    if (p_idx >= num_blk) break;
+                    const keel::usize c0 = p_idx * blk;
+                    const keel::usize panel_w = keel::min(blk, rem - c0);
+                    R* B_panel = A_12 + c0 * lda;
+
+                    for (keel::usize jsub = 0; jsub < panel_w; jsub += kPanelCols) {
+                        const keel::usize nc = keel::min(kPanelCols, panel_w - jsub);
+                        R* B_sub = B_panel + jsub * lda;
+                        for (keel::usize step = 0; step < num_diag; ++step) {
+                            const keel::usize ib = step * diag_step;
+                            const keel::usize cur_diag = keel::min(diag_step, jb - ib);
+                            if (ib > 0) {
+                                const R* a_pack = a_off_all.data() + a_off_offsets[step];
+                                for (keel::usize jr = 0; jr < nc; jr += nr) {
+                                    const keel::usize cur_nr = keel::min(nr, nc - jr);
+                                    const R* b_tile = b_pack + jr * jb;
+                                    for (keel::usize ir = 0; ir < cur_diag; ir += mr) {
+                                        const keel::usize cur_mr = keel::min(mr, cur_diag - ir);
+                                        MicrokernelRealIsolated<kMrVec, kNr>(ib, cur_mr, cur_nr, R(-1),
+                                                                             a_pack + ir * ib, b_tile, R(1),
+                                                                             B_sub + (ib + ir) + jr * lda, lda);
+                                    }
+                                }
+                            }
+                            TrsmSmallLeftPrepackedReal(false, false, cur_diag, nc,
+                                                       inv_d_all.data() + step * diag_step,
+                                                       ap_all.data() + step * diag_step * diag_step,
+                                                       B_sub + ib, lda);
+                            if (ib + cur_diag < jb) {
+                                PackBSubRowsReal<kNr>(cur_diag, nc, jb, ib, B_sub + ib, lda, b_pack);
+                            }
+                        }
+                    }
+
+                    PackAReal<kMrVec>(panel_w, jb, MatrixTranspose::Trans, B_panel, lda,
+                                      syrk_pack_a.data() + c0 * jb);
+                    PackBReal(jb, panel_w, nr, MatrixTranspose::NoTrans, B_panel, lda,
+                              syrk_pack_b.data() + c0 * jb);
+                }
+            }
+            bar.wait(sense);
+
+            R* A_22 = A + (j + jb) + (j + jb) * lda;
+            const keel::usize num_tri = (num_blk * (num_blk + 1)) / 2;
+            {
+                keel::Atomic<keel::usize>& s_ctr = syrk_ctr[cur_slot];
+                for (;;) {
+                    const keel::usize t_idx = s_ctr.fetch_add(1, keel::MemoryOrder::Relaxed);
+                    if (t_idx >= num_tri) break;
+                    keel::usize nb_idx =
+                        as<keel::usize>((keel::sqrt(as<keel::f64>(8 * t_idx + 1)) - keel::f64(1.0)) * keel::f64(0.5));
+                    while (((nb_idx + 1) * (nb_idx + 2)) / 2 <= t_idx) ++nb_idx;
+                    while ((nb_idx * (nb_idx + 1)) / 2 > t_idx) --nb_idx;
+                    const keel::usize mb_idx = t_idx - (nb_idx * (nb_idx + 1)) / 2;
+
+                    const keel::usize row_beg = mb_idx * blk;
+                    const keel::usize col_beg = nb_idx * blk;
+                    const keel::usize mc = keel::min(blk, rem - row_beg);
+                    const keel::usize nc = keel::min(blk, rem - col_beg);
+                    const R* a_blk = syrk_pack_a.data() + row_beg * jb;
+                    const R* b_blk = syrk_pack_b.data() + col_beg * jb;
+
+                    for (keel::usize jr = 0; jr < nc; jr += nr) {
+                        const keel::usize cur_nr = keel::min(nr, nc - jr);
+                        const keel::usize gj = col_beg + jr;
+                        const R* b_tile = b_blk + jr * jb;
+                        for (keel::usize ir = 0; ir < mc; ir += mr) {
+                            const keel::usize cur_mr = keel::min(mr, mc - ir);
+                            const keel::usize gi = row_beg + ir;
+                            if (mb_idx < nb_idx || gi + cur_mr <= gj) {
+                                MicrokernelReal<kMrVec, kNr>(jb, cur_mr, cur_nr, R(-1), a_blk + ir * jb, b_tile,
+                                                             R(1), A_22 + gi + gj * lda, lda);
+                            } else if (gi >= gj + cur_nr) {
+                                break;
+                            } else {
+                                MicrokernelReal<kMrVec, kNr>(jb, cur_mr, cur_nr, R(-1), a_blk + ir * jb, b_tile,
+                                                             R(0), tmp_c, cur_mr);
+                                for (keel::usize c = 0; c < cur_nr; ++c) {
+                                    const keel::usize gc = gj + c;
+                                    R* dst_col = A_22 + gi + gc * lda;
+                                    const R* src_col = tmp_c + c * cur_mr;
+                                    const keel::usize max_r =
+                                        (gc >= gi) ? keel::min(cur_mr, gc - gi + 1) : 0;
+                                    for (keel::usize r = 0; r < max_r; ++r) {
+                                        dst_col[r] += src_col[r];
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ++epoch;
+            bar.wait(sense);
+        }
+    });
+
+    return shared_fail.load(keel::MemoryOrder::Acquire);
+}
+
+keel::usize PotrfUpperMtFloat(keel::usize n, keel::f32* A, keel::usize lda) {
+    return PotrfUpperMtKernel<keel::f32>(n, A, lda);
+}
+keel::usize PotrfUpperMtDouble(keel::usize n, keel::f64* A, keel::usize lda) {
+    return PotrfUpperMtKernel<keel::f64>(n, A, lda);
 }
 
 } // namespace HWY_NAMESPACE
@@ -2978,9 +3316,13 @@ HWY_EXPORT(TrsmFloat);
 HWY_EXPORT(TrsmDouble);
 HWY_EXPORT(TrsmComplexFloat);
 HWY_EXPORT(TrsmComplexDouble);
+HWY_EXPORT(TrsmLeftPrepackedMtFloat);
+HWY_EXPORT(TrsmLeftPrepackedMtDouble);
 
 HWY_EXPORT(Potf2Float);
 HWY_EXPORT(Potf2Double);
+HWY_EXPORT(PotrfUpperMtFloat);
+HWY_EXPORT(PotrfUpperMtDouble);
 
 namespace linalg_detail {
 
@@ -2990,6 +3332,14 @@ usize potf2_highway_f32(MatrixUplo uplo, usize n, f32* A, usize lda) noexcept {
 
 usize potf2_highway_f64(MatrixUplo uplo, usize n, f64* A, usize lda) noexcept {
     return HWY_DYNAMIC_DISPATCH(Potf2Double)(uplo, n, A, lda);
+}
+
+usize potrf_upper_mt_highway_f32(usize n, f32* A, usize lda) noexcept {
+    return HWY_DYNAMIC_DISPATCH(PotrfUpperMtFloat)(n, A, lda);
+}
+
+usize potrf_upper_mt_highway_f64(usize n, f64* A, usize lda) noexcept {
+    return HWY_DYNAMIC_DISPATCH(PotrfUpperMtDouble)(n, A, lda);
 }
 
 } // namespace linalg_detail
@@ -3063,6 +3413,22 @@ inline void dispatch_trsm<c64>(MatrixSide side, MatrixUplo uplo, MatrixTranspose
     HWY_DYNAMIC_DISPATCH(TrsmComplexDouble)(side, uplo, trans, diag, m, n, alpha, A, lda, B, ldb);
 }
 
+template <typename T>
+inline void dispatch_trsm_left_prepacked_mt(MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize m, usize n,
+                                            T alpha, const T* A, usize lda, T* B, usize ldb, u32 nt) noexcept;
+template <>
+inline void dispatch_trsm_left_prepacked_mt<f32>(MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize m,
+                                                 usize n, f32 alpha, const f32* A, usize lda, f32* B, usize ldb,
+                                                 u32 nt) noexcept {
+    HWY_DYNAMIC_DISPATCH(TrsmLeftPrepackedMtFloat)(uplo, trans, diag, m, n, alpha, A, lda, B, ldb, nt);
+}
+template <>
+inline void dispatch_trsm_left_prepacked_mt<f64>(MatrixUplo uplo, MatrixTranspose trans, MatrixDiag diag, usize m,
+                                                 usize n, f64 alpha, const f64* A, usize lda, f64* B, usize ldb,
+                                                 u32 nt) noexcept {
+    HWY_DYNAMIC_DISPATCH(TrsmLeftPrepackedMtDouble)(uplo, trans, diag, m, n, alpha, A, lda, B, ldb, nt);
+}
+
 } // namespace
 
 namespace blas {
@@ -3093,25 +3459,39 @@ void trsm(
     const usize odim = (side == MatrixSide::Left) ? n : m;
     const usize work = linalg_detail::gemm_work_units<T>(tdim, tdim, odim) / 2;
     const u32 max_t = (odim >= 24) ? as<u32>(odim / 12) : 1u;
-    const usize min_trsm_work = (odim >= 192) ? 1600000 : 3200000;
-    const usize trsm_per_thread = (odim >= 192) ? 450000 : 750000;
+    const usize min_trsm_work = (odim >= 128) ? 700000 : 1800000;
+    const usize trsm_per_thread = (odim >= 128) ? 180000 : 450000;
     const u32 nt = ((tdim > 64 || odim > 64) && odim >= 24 && work >= min_trsm_work)
                        ? linalg_detail::effective_threads(work, trsm_per_thread, max_t)
                        : 1u;
     if (nt > 1u) {
+        if constexpr (SameAs<T, f32> || SameAs<T, f64>) {
+            if (side == MatrixSide::Left && m <= 192) {
+                dispatch_trsm_left_prepacked_mt<T>(uplo, trans, diag, m, n, alpha, a, lda, b, ldb, nt);
+                return;
+            }
+        }
         const usize calign = (side == MatrixSide::Left)
                                  ? (RealScalar<T> ? 6 : 12)
                                  : ((odim >= as<usize>(nt) * 48) ? 48 : ((odim >= as<usize>(nt) * 24) ? 24 : 16));
+        const usize total_units = (odim + calign - 1) / calign;
+        const usize unit_step = (total_units >= as<usize>(nt) * 4) ? 2 : 1;
+        keel::Atomic<usize> next_unit{0};
         linalg_detail::parallel_team(nt, [&](u32 tid, u32 actual_nt, linalg_detail::TeamBarrier&) noexcept {
-            usize beg = 0;
-            usize end = 0;
-            linalg_detail::split_aligned_range(odim, tid, actual_nt, calign, beg, end);
-            if (beg < end) {
-                const usize cnt = end - beg;
-                if (side == MatrixSide::Left) {
-                    dispatch_trsm(side, uplo, trans, diag, m, cnt, alpha, a, lda, b + beg * ldb, ldb);
-                } else {
-                    dispatch_trsm(side, uplo, trans, diag, cnt, n, alpha, a, lda, b + beg, ldb);
+            keel::unused(tid);
+            keel::unused(actual_nt);
+            for (;;) {
+                const usize u0 = next_unit.fetch_add(unit_step, keel::MemoryOrder::Relaxed);
+                if (u0 >= total_units) break;
+                const usize beg = u0 * calign;
+                const usize end = keel::min(odim, (u0 + unit_step) * calign);
+                if (beg < end) {
+                    const usize cnt = end - beg;
+                    if (side == MatrixSide::Left) {
+                        dispatch_trsm(side, uplo, trans, diag, m, cnt, alpha, a, lda, b + beg * ldb, ldb);
+                    } else {
+                        dispatch_trsm(side, uplo, trans, diag, cnt, n, alpha, a, lda, b + beg, ldb);
+                    }
                 }
             }
         });

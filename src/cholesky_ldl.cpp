@@ -104,7 +104,12 @@ template <typename T>
 usize cholesky_factor_rec(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
     using R = RealOf<T>;
     if (n == 0) return 0;
-    if (n <= 32) {
+#if defined(KEEL_LINALG_WITH_HIGHWAY)
+    constexpr usize kUnblockedMax = (SameAs<T, f32> || SameAs<T, f64>) ? usize{64} : usize{32};
+#else
+    constexpr usize kUnblockedMax = usize{32};
+#endif
+    if (n <= kUnblockedMax) {
         return cholesky_unblocked(uplo, n, A, lda);
     }
 
@@ -151,7 +156,17 @@ usize cholesky_factor_impl(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
         return cholesky_factor_rec(uplo, n, A, lda);
     }
 
-    const usize nb = (n <= 512) ? usize{64} : ((n <= 1024) ? usize{128} : usize{160});
+#if defined(KEEL_LINALG_WITH_HIGHWAY)
+    if (uplo == MatrixUplo::Upper && n >= usize{384}) {
+        if constexpr (SameAs<T, f32>) {
+            return linalg_detail::potrf_upper_mt_highway_f32(n, A, lda);
+        } else if constexpr (SameAs<T, f64>) {
+            return linalg_detail::potrf_upper_mt_highway_f64(n, A, lda);
+        }
+    }
+#endif
+
+    const usize nb = (n <= 512) ? usize{64} : ((n <= 1024) ? usize{96} : usize{160});
     for (usize j = 0; j < n; j += nb) {
         const usize jb = linalg_detail::linalg_min(nb, n - j);
         T* A_jj = A + j + j * lda;

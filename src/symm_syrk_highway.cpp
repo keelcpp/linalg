@@ -214,6 +214,8 @@ struct GemmtRealMtParams {
     R* a_pack_slab;
     R* b_pack_slab;
     keel::Atomic<keel::usize>* next_tile;
+    keel::Atomic<keel::usize>* next_pack_a;
+    keel::Atomic<keel::usize>* next_pack_b;
 };
 
 template <keel::usize kMrVec, keel::usize kNr, RealScalar R>
@@ -225,6 +227,9 @@ HWY_NOINLINE void GemmtRealMtWorker(const GemmtRealMtParams<R>& p, keel::u32 tid
 
     alignas(64) R tmp_c[64 * kNr];
     keel::u32 sense = 0u;
+    keel::usize a_epoch = 0;
+    keel::usize b_epoch = 0;
+    const keel::usize a_chunk = 2;
 
     for (keel::usize pc = 0; pc < p.k; pc += kc_block) {
         const keel::usize kc = keel::min(kc_block, p.k - pc);
@@ -234,16 +239,23 @@ HWY_NOINLINE void GemmtRealMtWorker(const GemmtRealMtParams<R>& p, keel::u32 tid
             const keel::usize m_cur = keel::min(p.n_slab_max, p.n - m0);
             const keel::usize m_cur_tiles = (m_cur + p.mr - 1) / p.mr;
 
-            keel::usize ir_t0 = 0;
-            keel::usize ir_t1 = 0;
-            linalg_detail::split_range(m_cur_tiles, tid, nt, ir_t0, ir_t1);
-            if (ir_t0 < ir_t1) {
-                const keel::usize ir_off = ir_t0 * p.mr;
-                const keel::usize mc_pack = keel::min((ir_t1 - ir_t0) * p.mr, m_cur - ir_off);
-                const R* a_sub = (p.transa == MatrixTranspose::NoTrans) ? (p.A + (m0 + ir_off) + pc * p.lda)
-                                                                      : (p.A + pc + (m0 + ir_off) * p.lda);
-                PackAReal<kMrVec>(mc_pack, kc, p.transa, a_sub, p.lda, p.a_pack_slab + ir_off * kc);
+            {
+                keel::Atomic<keel::usize>& a_ctr = p.next_pack_a[a_epoch & 1u];
+                for (;;) {
+                    const keel::usize ir_t0 = a_ctr.fetch_add(a_chunk, keel::MemoryOrder::Relaxed);
+                    if (ir_t0 >= m_cur_tiles) break;
+                    const keel::usize ir_t1 = keel::min(ir_t0 + a_chunk, m_cur_tiles);
+                    const keel::usize ir_off = ir_t0 * p.mr;
+                    const keel::usize mc_pack = keel::min((ir_t1 - ir_t0) * p.mr, m_cur - ir_off);
+                    const R* a_sub = (p.transa == MatrixTranspose::NoTrans) ? (p.A + (m0 + ir_off) + pc * p.lda)
+                                                                          : (p.A + pc + (m0 + ir_off) * p.lda);
+                    PackAReal<kMrVec>(mc_pack, kc, p.transa, a_sub, p.lda, p.a_pack_slab + ir_off * kc);
+                }
             }
+            if (tid == 0u) {
+                p.next_pack_a[(a_epoch + 1u) & 1u].store(0, keel::MemoryOrder::Relaxed);
+            }
+            ++a_epoch;
 
             for (keel::usize jc = 0; jc < p.n; jc += p.nc_step) {
                 const keel::usize nc = keel::min(p.nc_step, p.n - jc);
@@ -251,25 +263,32 @@ HWY_NOINLINE void GemmtRealMtWorker(const GemmtRealMtParams<R>& p, keel::u32 tid
                 if (!p.is_upper && m0 + m_cur <= jc) continue;
 
                 const keel::usize n_cur_tiles = (nc + nr - 1) / nr;
-                keel::usize jr_t0 = 0;
-                keel::usize jr_t1 = 0;
-                linalg_detail::split_range(n_cur_tiles, tid, nt, jr_t0, jr_t1);
-                if (jr_t0 < jr_t1) {
-                    const keel::usize jr_off = jr_t0 * nr;
-                    const keel::usize nc_pack = keel::min((jr_t1 - jr_t0) * nr, nc - jr_off);
-                    const R* b_sub = (p.transb == MatrixTranspose::NoTrans) ? (p.B + pc + (jc + jr_off) * p.ldb)
-                                                                          : (p.B + (jc + jr_off) + pc * p.ldb);
-                    PackBReal(kc, nc_pack, nr, p.transb, b_sub, p.ldb, p.b_pack_slab + jr_off * kc);
+                const keel::usize b_chunk =
+                    keel::max<keel::usize>(4, n_cur_tiles / (nt_sz * 4));
+                {
+                    keel::Atomic<keel::usize>& b_ctr = p.next_pack_b[b_epoch & 1u];
+                    for (;;) {
+                        const keel::usize jr_t0 = b_ctr.fetch_add(b_chunk, keel::MemoryOrder::Relaxed);
+                        if (jr_t0 >= n_cur_tiles) break;
+                        const keel::usize jr_t1 = keel::min(jr_t0 + b_chunk, n_cur_tiles);
+                        const keel::usize jr_off = jr_t0 * nr;
+                        const keel::usize nc_pack = keel::min((jr_t1 - jr_t0) * nr, nc - jr_off);
+                        const R* b_sub = (p.transb == MatrixTranspose::NoTrans) ? (p.B + pc + (jc + jr_off) * p.ldb)
+                                                                              : (p.B + (jc + jr_off) + pc * p.ldb);
+                        PackBReal(kc, nc_pack, nr, p.transb, b_sub, p.ldb, p.b_pack_slab + jr_off * kc);
+                    }
                 }
                 if (tid == 0u) {
+                    p.next_pack_b[(b_epoch + 1u) & 1u].store(0, keel::MemoryOrder::Relaxed);
                     p.next_tile->store(0, keel::MemoryOrder::Relaxed);
                 }
+                ++b_epoch;
                 bar.wait(sense);
 
                 // Dynamic atomic macro-tile stealing over active triangular tiles across P+E cores.
                 keel::usize mt_step = (p.n >= 512) ? 8 : 4;
                 keel::usize nt_step = (p.n >= 512) ? 8 : 4;
-                const keel::usize target_macro = 6 * nt_sz;
+                const keel::usize target_macro = 8 * nt_sz;
                 while (((m_cur_tiles + mt_step - 1) / mt_step) * ((n_cur_tiles + nt_step - 1) / nt_step) <
                            target_macro &&
                        (mt_step > 2 || nt_step > 2)) {
@@ -359,10 +378,12 @@ void GemmtRealKernel(MatrixUplo uplo, MatrixTranspose transa, MatrixTranspose tr
     auto a_pack_slice = scratch.alloc_slice<R>(m_slab_alloc_pad * kc_alloc, 64);
     auto b_pack_slice = scratch.alloc_slice<R>(kc_alloc * nc_alloc_pad, 64);
     keel::Atomic<keel::usize> next_tile{0};
+    keel::Atomic<keel::usize> next_pack_a[2]{{0}, {0}};
+    keel::Atomic<keel::usize> next_pack_b[2]{{0}, {0}};
 
     const GemmtRealMtParams<R> params{
         uplo == MatrixUplo::Upper, transa, transb, n, k, alpha, A, lda, B, ldb, beta, C, ldc, mr, n_slab_max, nc_step,
-        a_pack_slice.data(), b_pack_slice.data(), &next_tile,
+        a_pack_slice.data(), b_pack_slice.data(), &next_tile, next_pack_a, next_pack_b,
     };
 
     linalg_detail::parallel_team(nt_req, [&](keel::u32 tid, keel::u32 nt, linalg_detail::TeamBarrier& bar) noexcept {

@@ -188,6 +188,9 @@ void solve_lu_tiny_complex(usize n, usize nrhs, const c64* LU, const c64* inv_di
 /// Highway SIMD unblocked Cholesky panel factorization (n <= 64).
 usize potf2_highway_f32(MatrixUplo uplo, usize n, f32* A, usize lda) noexcept;
 usize potf2_highway_f64(MatrixUplo uplo, usize n, f64* A, usize lda) noexcept;
+/// Single-team fused upper Cholesky factorization (potrf U).
+usize potrf_upper_mt_highway_f32(usize n, f32* A, usize lda) noexcept;
+usize potrf_upper_mt_highway_f64(usize n, f64* A, usize lda) noexcept;
 
 /// Highway SIMD secular solvers + Gu-Eisenstat z_hat + UM/VM builders.
 /// `work_f64` must have length >= K * secular_ld(K) + 3 * K.

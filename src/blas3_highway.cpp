@@ -267,6 +267,8 @@ struct GemmRealMtParams {
     R* b_pack_slab;
     keel::u32 actual_threads;
     keel::Atomic<keel::usize>* next_tile;
+    keel::Atomic<keel::usize>* next_pack_a;
+    keel::Atomic<keel::usize>* next_pack_b;
 };
 
 template <keel::usize kMrVec, keel::usize kNr, RealScalar R>
@@ -281,6 +283,10 @@ HWY_NOINLINE void GemmRealMtWorker(const GemmRealMtParams<R>& p, keel::u32 tid, 
 
     keel::u32 sense = 0u;
 
+    keel::usize a_epoch = 0;
+    keel::usize b_epoch = 0;
+    const keel::usize a_chunk = 2;
+
     for (keel::usize pc = 0; pc < p.k; pc += kc_block) {
         const keel::usize kc = keel::min(kc_block, p.k - pc);
         const R current_beta = (pc == 0) ? p.beta : R(1);
@@ -292,10 +298,11 @@ HWY_NOINLINE void GemmRealMtWorker(const GemmRealMtParams<R>& p, keel::u32 tid, 
             const keel::usize m_cur_tiles = (m_cur + p.mr - 1) / p.mr;
 
             {
-                keel::usize ir_t0 = 0;
-                keel::usize ir_t1 = 0;
-                linalg_detail::split_range(m_cur_tiles, tid, nt, ir_t0, ir_t1);
-                if (ir_t0 < ir_t1) {
+                keel::Atomic<keel::usize>& a_ctr = p.next_pack_a[a_epoch & 1u];
+                for (;;) {
+                    const keel::usize ir_t0 = a_ctr.fetch_add(a_chunk, keel::MemoryOrder::Relaxed);
+                    if (ir_t0 >= m_cur_tiles) break;
+                    const keel::usize ir_t1 = keel::min(ir_t0 + a_chunk, m_cur_tiles);
                     const keel::usize ir_off = ir_t0 * p.mr;
                     const keel::usize mc_pack = keel::min((ir_t1 - ir_t0) * p.mr, m_cur - ir_off);
                     const R* a_sub = (p.transa == MatrixTranspose::NoTrans) ? (p.A + (m0 + ir_off) + pc * p.lda)
@@ -303,16 +310,23 @@ HWY_NOINLINE void GemmRealMtWorker(const GemmRealMtParams<R>& p, keel::u32 tid, 
                     PackAReal<kMrVec>(mc_pack, kc, p.transa, a_sub, p.lda, p.a_pack_slab + ir_off * kc);
                 }
             }
+            if (tid == 0u) {
+                p.next_pack_a[(a_epoch + 1u) & 1u].store(0, keel::MemoryOrder::Relaxed);
+            }
+            ++a_epoch;
 
             for (keel::usize jc = 0; jc < p.n; jc += p.nc_step) {
                 const keel::usize nc = keel::min(p.nc_step, p.n - jc);
                 const keel::usize n_cur_tiles = (nc + nr - 1) / nr;
+                const keel::usize b_chunk =
+                    keel::max<keel::usize>(4, n_cur_tiles / (as<keel::usize>(nt) * 4));
 
                 {
-                    keel::usize jr_t0 = 0;
-                    keel::usize jr_t1 = 0;
-                    linalg_detail::split_range(n_cur_tiles, tid, nt, jr_t0, jr_t1);
-                    if (jr_t0 < jr_t1) {
+                    keel::Atomic<keel::usize>& b_ctr = p.next_pack_b[b_epoch & 1u];
+                    for (;;) {
+                        const keel::usize jr_t0 = b_ctr.fetch_add(b_chunk, keel::MemoryOrder::Relaxed);
+                        if (jr_t0 >= n_cur_tiles) break;
+                        const keel::usize jr_t1 = keel::min(jr_t0 + b_chunk, n_cur_tiles);
                         const keel::usize jr_off = jr_t0 * nr;
                         const keel::usize nc_pack = keel::min((jr_t1 - jr_t0) * nr, nc - jr_off);
                         const R* b_sub = (p.transb == MatrixTranspose::NoTrans) ? (p.B + pc + (jc + jr_off) * p.ldb)
@@ -322,14 +336,17 @@ HWY_NOINLINE void GemmRealMtWorker(const GemmRealMtParams<R>& p, keel::u32 tid, 
                 }
 
                 if (tid == 0u) {
+                    p.next_pack_b[(b_epoch + 1u) & 1u].store(0, keel::MemoryOrder::Relaxed);
                     p.next_tile->store(0, keel::MemoryOrder::Relaxed);
                 }
+                ++b_epoch;
                 bar.wait(sense);
 
                 // Dynamic atomic macro-tile stealing across hybrid P+E cores.
                 keel::usize mt_step = 8;
                 keel::usize nt_step = jr_l2_tiles;
-                const keel::usize target_macro = 4 * as<keel::usize>(nt);
+                const keel::usize macro_mult = (p.m >= 1024 && p.n >= 1024 && p.k >= 1024) ? 28 : 4;
+                const keel::usize target_macro = macro_mult * as<keel::usize>(nt);
                 while (((m_cur_tiles + mt_step - 1) / mt_step) * ((n_cur_tiles + nt_step - 1) / nt_step) <
                            target_macro &&
                        (mt_step > 2 || nt_step > 2)) {
@@ -467,6 +484,8 @@ void GemmRealKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize 
     auto a_pack_slice = scratch.alloc_slice<R>(m_slab_alloc_pad * kc_alloc, 64);
     auto b_pack_slice = scratch.alloc_slice<R>(kc_alloc * nc_alloc_pad, 64);
     keel::Atomic<keel::usize> next_tile{0};
+    keel::Atomic<keel::usize> next_pack_a[2]{{0}, {0}};
+    keel::Atomic<keel::usize> next_pack_b[2]{{0}, {0}};
 
     const GemmRealMtParams<R> params{
         transa,
@@ -490,6 +509,8 @@ void GemmRealKernel(MatrixTranspose transa, MatrixTranspose transb, keel::usize 
         b_pack_slice.data(),
         actual_threads,
         &next_tile,
+        next_pack_a,
+        next_pack_b,
     };
 
     linalg_detail::parallel_team(actual_threads, [&](keel::u32 tid, keel::u32 nt,
@@ -792,6 +813,8 @@ struct GemmComplexMtParams {
     R* b_pack_slab;
     keel::u32 actual_threads;
     keel::Atomic<keel::usize>* next_tile;
+    keel::Atomic<keel::usize>* next_pack_a;
+    keel::Atomic<keel::usize>* next_pack_b;
 };
 
 template <keel::usize kMrRealVec, keel::usize kNr, ComplexScalar C>
@@ -856,7 +879,8 @@ HWY_NOINLINE void GemmComplexMtWorker(const GemmComplexMtParams<C>& p, keel::u32
                 // Dynamic atomic macro-tile stealing across hybrid P+E cores.
                 keel::usize mt_step = 8;
                 keel::usize nt_step = jr_l2_tiles;
-                const keel::usize target_macro = 4 * as<keel::usize>(nt);
+                const keel::usize macro_mult = (p.m >= 1024 && p.n >= 1024 && p.k >= 1024) ? 28 : 4;
+                const keel::usize target_macro = macro_mult * as<keel::usize>(nt);
                 while (((m_cur_tiles + mt_step - 1) / mt_step) * ((n_cur_tiles + nt_step - 1) / nt_step) <
                            target_macro &&
                        (mt_step > 2 || nt_step > 2)) {
