@@ -134,6 +134,19 @@ template <LinalgScalar T>
 );
 
 template <LinalgScalar T>
+void la_solve_square_ieee(
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    T* x,
+    usize ldx,
+    usize n,
+    usize nrhs,
+    Allocator* alloc = nullptr
+) noexcept;
+
+template <LinalgScalar T>
 [[nodiscard]] usize cholesky_factor(MatrixUplo uplo, usize n, T* a, usize lda) noexcept;
 
 template <LinalgScalar T>
@@ -368,6 +381,11 @@ extern template bool la_solve<f32>(usize, usize, usize, const f32*, usize, const
 extern template bool la_solve<f64>(usize, usize, usize, const f64*, usize, const f64*, usize, f64*, usize, Allocator*);
 extern template bool la_solve<c32>(usize, usize, usize, const c32*, usize, const c32*, usize, c32*, usize, Allocator*);
 extern template bool la_solve<c64>(usize, usize, usize, const c64*, usize, const c64*, usize, c64*, usize, Allocator*);
+
+extern template void la_solve_square_ieee<f32>(const f32*, usize, const f32*, usize, f32*, usize, usize, usize, Allocator*) noexcept;
+extern template void la_solve_square_ieee<f64>(const f64*, usize, const f64*, usize, f64*, usize, usize, usize, Allocator*) noexcept;
+extern template void la_solve_square_ieee<c32>(const c32*, usize, const c32*, usize, c32*, usize, usize, usize, Allocator*) noexcept;
+extern template void la_solve_square_ieee<c64>(const c64*, usize, const c64*, usize, c64*, usize, usize, usize, Allocator*) noexcept;
 
 extern template usize cholesky_factor<f32>(MatrixUplo, usize, f32*, usize) noexcept;
 extern template usize cholesky_factor<f64>(MatrixUplo, usize, f64*, usize) noexcept;

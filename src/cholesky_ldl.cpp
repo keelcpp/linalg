@@ -151,7 +151,7 @@ usize cholesky_factor_impl(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
         return cholesky_factor_rec(uplo, n, A, lda);
     }
 
-    const usize nb = (n <= 512) ? usize{64} : ((n <= 1024) ? usize{96} : usize{144});
+    const usize nb = (n <= 512) ? usize{64} : ((n <= 1024) ? usize{128} : usize{160});
     for (usize j = 0; j < n; j += nb) {
         const usize jb = linalg_detail::linalg_min(nb, n - j);
         T* A_jj = A + j + j * lda;

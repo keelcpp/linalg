@@ -490,6 +490,161 @@ bool la_solve_small_fastpath(const T* A, usize lda, const T* B, usize ldb, T* X,
 }
 
 template <typename T>
+bool la_solve_square_common(
+    const T* A,
+    usize lda,
+    const T* B,
+    usize ldb,
+    T* X,
+    usize ldx,
+    usize n,
+    usize nrhs,
+    bool allow_singular_ieee,
+    Allocator* mr
+) noexcept {
+    if (n == 0 || nrhs == 0) return true;
+
+    if (n <= 8) {
+        if (la_solve_tiny(A, lda, B, ldb, X, ldx, n, nrhs)) return true;
+        if (!allow_singular_ieee) return false;
+    }
+    constexpr usize kSmallFastWork = 262144;
+    if (n > 8 && n <= 96 && (nrhs <= 96 || nrhs <= kSmallFastWork / (n * n))) {
+        if (la_solve_small_fastpath(A, lda, B, ldb, X, ldx, n, nrhs)) return true;
+        if (!allow_singular_ieee) return false;
+    }
+
+    ArenaTemp arena = get_scratch(mr);
+
+    if (n >= 16) {
+        bool all_diag_nz = true;
+        for (usize i = 0; i < n; ++i) {
+            if (is_zero_val(A[i + i * lda])) {
+                all_diag_nz = false;
+                break;
+            }
+        }
+        if (all_diag_nz) {
+            bool is_upper = true;
+            for (usize j = 0; j < n && is_upper; ++j) {
+                const T* col = A + j * lda;
+                for (usize i = j + 1; i < n; ++i) {
+                    if (!is_zero_val(col[i])) {
+                        is_upper = false;
+                        break;
+                    }
+                }
+            }
+            bool is_lower = true;
+            for (usize j = 1; j < n && is_lower; ++j) {
+                const T* col = A + j * lda;
+                for (usize i = 0; i < j; ++i) {
+                    if (!is_zero_val(col[i])) {
+                        is_lower = false;
+                        break;
+                    }
+                }
+            }
+            if (is_upper || is_lower) {
+                if (X != B || ldx != ldb) {
+                    for (usize col = 0; col < nrhs; ++col) {
+                        keel::mem_copy(X + col * ldx, B + col * ldb, n * sizeof(T));
+                    }
+                }
+                if (is_upper && is_lower) {
+                    for (usize i = 0; i < n; ++i) {
+                        const T inv_d = one_val<T>() / A[i + i * lda];
+                        for (usize col = 0; col < nrhs; ++col) {
+                            X[i + col * ldx] *= inv_d;
+                        }
+                    }
+                    return true;
+                }
+                trsm(MatrixSide::Left, is_upper ? MatrixUplo::Upper : MatrixUplo::Lower,
+                     MatrixTranspose::NoTrans, MatrixDiag::NonUnit, n, nrhs, one_val<T>(), A, lda, X, ldx);
+                return true;
+            }
+        }
+    }
+
+    Array<T> A_lu(n * n, arena.allocator());
+    for (usize col = 0; col < n; ++col) {
+        keel::mem_copy(A_lu.data() + col * n, A + col * lda, n * sizeof(T));
+    }
+
+    if (n >= 32) {
+        bool herm_pos_diag = true;
+        for (usize i = 0; i < n; ++i) {
+            const T d = A[i + i * lda];
+            const RealOf<T> dr = real_part(d);
+            if (dr <= RealOf<T>(0) || !keel::is_finite(dr)) {
+                herm_pos_diag = false;
+                break;
+            }
+            if constexpr (kIsComplex<T>) {
+                if (d.imag() != RealOf<T>(0)) {
+                    herm_pos_diag = false;
+                    break;
+                }
+            }
+        }
+        for (usize j = 1; j < n && herm_pos_diag; ++j) {
+            const T* col_j = A + j * lda;
+            for (usize i = 0; i < j; ++i) {
+                if (!(col_j[i] == conj_val(A[j + i * lda]))) {
+                    herm_pos_diag = false;
+                    break;
+                }
+            }
+        }
+        if (herm_pos_diag) {
+            if (cholesky_factor(MatrixUplo::Upper, n, A_lu.data(), n) == 0) {
+                if (X != B || ldx != ldb) {
+                    for (usize col = 0; col < nrhs; ++col) {
+                        keel::mem_copy(X + col * ldx, B + col * ldb, n * sizeof(T));
+                    }
+                }
+                return cholesky_solve(MatrixUplo::Upper, n, nrhs, A_lu.data(), n, X, ldx);
+            }
+            for (usize col = 0; col < n; ++col) {
+                keel::mem_copy(A_lu.data() + col * n, A + col * lda, col + 1 <= n ? (col + 1) * sizeof(T) : n * sizeof(T));
+            }
+        }
+    }
+
+    Array<i32> piv(n, arena.allocator());
+    if (lu_factor(n, n, A_lu.data(), n, piv.data())) {
+        if (X != B || ldx != ldb) {
+            for (usize col = 0; col < nrhs; ++col) {
+                keel::mem_copy(X + col * ldx, B + col * ldb, n * sizeof(T));
+            }
+        }
+        return lu_solve(MatrixTranspose::NoTrans, n, nrhs, A_lu.data(), n, piv.data(), X, ldx);
+    }
+
+    if (!allow_singular_ieee) return false;
+
+    // Singular square solve: recompute LU with partial pivoting (which succeeds with zero U(j,j))
+    // and apply IEEE-754 division by zero pivots during backward substitution.
+    for (usize col = 0; col < n; ++col) {
+        keel::mem_copy(A_lu.data() + col * n, A + col * lda, n * sizeof(T));
+    }
+    if (X != B || ldx != ldb) {
+        for (usize col = 0; col < nrhs; ++col) {
+            keel::mem_copy(X + col * ldx, B + col * ldb, n * sizeof(T));
+        }
+    }
+    keel::unused(lu_factor_general(n, n, A_lu.data(), n, piv.data()));
+    row_permute(nrhs, X, ldx, 0, n, piv.data(), 1);
+    trsm(MatrixSide::Left, MatrixUplo::Lower, MatrixTranspose::NoTrans, MatrixDiag::Unit,
+         n, nrhs, one_val<T>(), A_lu.data(), n, X, ldx);
+    for (usize col = 0; col < nrhs; ++col) {
+        solve_singular_upper_tri(A_lu.data(), X + col * ldx, n, 1);
+    }
+    return true;
+}
+
+template <typename T>
 bool la_solve_impl(
     usize m,
     usize n,
@@ -505,8 +660,13 @@ bool la_solve_impl(
     if (m == 0 || n == 0 || nrhs == 0) return false;
     if (lda < m || ldb < m || ldx < n) return false;
 
+    if (m == n) {
+        return la_solve_square_common(A, lda, B, ldb, X, ldx, n, nrhs, false, mr);
+    }
+
+    ArenaTemp arena = get_scratch(mr);
+
     if (m < n) {
-        ArenaTemp arena = get_scratch(mr);
         Allocator* salloc = arena.allocator();
         Array<T> A_work(m * n, zero_val<T>(), salloc);
         for (usize col = 0; col < n; ++col) {
@@ -548,123 +708,6 @@ bool la_solve_impl(
             }
         }
         return true;
-    }
-
-    if (m == n) {
-        if (n <= 8) return la_solve_tiny(A, lda, B, ldb, X, ldx, n, nrhs);
-        constexpr usize kSmallFastWork = 262144;
-        if (n <= 96 && (nrhs <= 96 || nrhs <= kSmallFastWork / (n * n))) {
-            return la_solve_small_fastpath(A, lda, B, ldb, X, ldx, n, nrhs);
-        }
-    }
-
-    ArenaTemp arena = get_scratch(mr);
-
-    if (m == n) {
-        if (n >= 16) {
-            bool all_diag_nz = true;
-            for (usize i = 0; i < n; ++i) {
-                if (is_zero_val(A[i + i * lda])) {
-                    all_diag_nz = false;
-                    break;
-                }
-            }
-            if (all_diag_nz) {
-                bool is_upper = true;
-                for (usize j = 0; j < n && is_upper; ++j) {
-                    const T* col = A + j * lda;
-                    for (usize i = j + 1; i < n; ++i) {
-                        if (!is_zero_val(col[i])) {
-                            is_upper = false;
-                            break;
-                        }
-                    }
-                }
-                bool is_lower = true;
-                for (usize j = 1; j < n && is_lower; ++j) {
-                    const T* col = A + j * lda;
-                    for (usize i = 0; i < j; ++i) {
-                        if (!is_zero_val(col[i])) {
-                            is_lower = false;
-                            break;
-                        }
-                    }
-                }
-                if (is_upper || is_lower) {
-                    if (X != B || ldx != ldb) {
-                        for (usize col = 0; col < nrhs; ++col) {
-                            keel::mem_copy(X + col * ldx, B + col * ldb, n * sizeof(T));
-                        }
-                    }
-                    if (is_upper && is_lower) {
-                        for (usize i = 0; i < n; ++i) {
-                            const T inv_d = one_val<T>() / A[i + i * lda];
-                            for (usize col = 0; col < nrhs; ++col) {
-                                X[i + col * ldx] *= inv_d;
-                            }
-                        }
-                        return true;
-                    }
-                    trsm(MatrixSide::Left, is_upper ? MatrixUplo::Upper : MatrixUplo::Lower,
-                         MatrixTranspose::NoTrans, MatrixDiag::NonUnit, n, nrhs, one_val<T>(), A, lda, X, ldx);
-                    return true;
-                }
-            }
-        }
-
-        Array<T> A_lu(n * n, arena.allocator());
-        for (usize col = 0; col < n; ++col) {
-            keel::mem_copy(A_lu.data() + col * n, A + col * lda, n * sizeof(T));
-        }
-
-        if (n >= 32) {
-            bool herm_pos_diag = true;
-            for (usize i = 0; i < n; ++i) {
-                const T d = A[i + i * lda];
-                const RealOf<T> dr = real_part(d);
-                if (dr <= RealOf<T>(0) || !keel::is_finite(dr)) {
-                    herm_pos_diag = false;
-                    break;
-                }
-                if constexpr (kIsComplex<T>) {
-                    if (d.imag() != RealOf<T>(0)) {
-                        herm_pos_diag = false;
-                        break;
-                    }
-                }
-            }
-            for (usize j = 1; j < n && herm_pos_diag; ++j) {
-                const T* col_j = A + j * lda;
-                for (usize i = 0; i < j; ++i) {
-                    if (!(col_j[i] == conj_val(A[j + i * lda]))) {
-                        herm_pos_diag = false;
-                        break;
-                    }
-                }
-            }
-            if (herm_pos_diag) {
-                if (cholesky_factor(MatrixUplo::Upper, n, A_lu.data(), n) == 0) {
-                    if (X != B || ldx != ldb) {
-                        for (usize col = 0; col < nrhs; ++col) {
-                            keel::mem_copy(X + col * ldx, B + col * ldb, n * sizeof(T));
-                        }
-                    }
-                    return cholesky_solve(MatrixUplo::Upper, n, nrhs, A_lu.data(), n, X, ldx);
-                }
-                for (usize col = 0; col < n; ++col) {
-                    keel::mem_copy(A_lu.data() + col * n, A + col * lda, col + 1 <= n ? (col + 1) * sizeof(T) : n * sizeof(T));
-                }
-            }
-        }
-
-        Array<i32> piv(n, arena.allocator());
-        if (!lu_factor(n, n, A_lu.data(), n, piv.data())) return false;
-        if (X != B || ldx != ldb) {
-            for (usize col = 0; col < nrhs; ++col) {
-                keel::mem_copy(X + col * ldx, B + col * ldb, n * sizeof(T));
-            }
-        }
-        return lu_solve(MatrixTranspose::NoTrans, n, nrhs, A_lu.data(), n, piv.data(), X, ldx);
     }
 
     Array<T> A_work(m * n, zero_val<T>(), arena.allocator());
@@ -734,6 +777,21 @@ bool la_solve(
     return la_solve_impl(m, n, nrhs, a, lda, b, ldb, x, ldx, alloc);
 }
 
+template <LinalgScalar T>
+void la_solve_square_ieee(
+    const T* a,
+    usize lda,
+    const T* b,
+    usize ldb,
+    T* x,
+    usize ldx,
+    usize n,
+    usize nrhs,
+    Allocator* alloc
+) noexcept {
+    keel::unused(la_solve_square_common(a, lda, b, ldb, x, ldx, n, nrhs, true, alloc));
+}
+
 template f32 matrix_norm<f32>(MatrixNorm, usize, usize, const f32*, usize, Allocator*);
 template f64 matrix_norm<f64>(MatrixNorm, usize, usize, const f64*, usize, Allocator*);
 template f32 matrix_norm<c32>(MatrixNorm, usize, usize, const c32*, usize, Allocator*);
@@ -758,6 +816,11 @@ template bool la_solve<f32>(usize, usize, usize, const f32*, usize, const f32*, 
 template bool la_solve<f64>(usize, usize, usize, const f64*, usize, const f64*, usize, f64*, usize, Allocator*);
 template bool la_solve<c32>(usize, usize, usize, const c32*, usize, const c32*, usize, c32*, usize, Allocator*);
 template bool la_solve<c64>(usize, usize, usize, const c64*, usize, const c64*, usize, c64*, usize, Allocator*);
+
+template void la_solve_square_ieee<f32>(const f32*, usize, const f32*, usize, f32*, usize, usize, usize, Allocator*) noexcept;
+template void la_solve_square_ieee<f64>(const f64*, usize, const f64*, usize, f64*, usize, usize, usize, Allocator*) noexcept;
+template void la_solve_square_ieee<c32>(const c32*, usize, const c32*, usize, c32*, usize, usize, usize, Allocator*) noexcept;
+template void la_solve_square_ieee<c64>(const c64*, usize, const c64*, usize, c64*, usize, usize, usize, Allocator*) noexcept;
 
 } // namespace lapack
 

@@ -17,7 +17,7 @@ struct GemmBlocking<keel::f64> {
 template <>
 struct GemmBlocking<keel::f32> {
     static constexpr keel::usize kMc = 240;
-    static constexpr keel::usize kKc = 384;
+    static constexpr keel::usize kKc = 512;
     static constexpr keel::usize kNc = 2016;
     static constexpr keel::usize kUnpackedMaxM = 128;
     static constexpr keel::usize kUnpackedMaxN = 128;
