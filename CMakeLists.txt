@@ -136,6 +136,9 @@ target_include_directories(keel_linalg
 
 if(MSVC)
     target_compile_options(keel_linalg PRIVATE /bigobj)
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64|X64")
+        target_compile_options(keel_linalg PRIVATE /arch:AVX2 /fp:contract)
+    endif()
     if(KEEL_LINALG_WITH_HIGHWAY AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         set_source_files_properties(
             src/blas1_highway.cpp

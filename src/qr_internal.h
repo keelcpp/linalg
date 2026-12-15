@@ -30,9 +30,9 @@ template <typename T>
     const usize k = linalg_detail::linalg_min(m, n);
     if (k <= 24) return 0; // unblocked fast-path
     if (k <= 96) return 24;
-    if (k <= 384) return 32;
-    if (k >= 512) return 64;
-    return kIsComplex<T> ? 48 : 64;
+    if (k <= 255) return 32;
+    if (k <= 767) return kIsComplex<T> ? 48 : 64;
+    return kIsComplex<T> ? 64 : 96;
 }
 
 template <typename T>

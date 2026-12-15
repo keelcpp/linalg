@@ -561,10 +561,102 @@ bool la_solve_impl(
     ArenaTemp arena = get_scratch(mr);
 
     if (m == n) {
+        if (n >= 16) {
+            bool all_diag_nz = true;
+            for (usize i = 0; i < n; ++i) {
+                if (is_zero_val(A[i + i * lda])) {
+                    all_diag_nz = false;
+                    break;
+                }
+            }
+            if (all_diag_nz) {
+                bool is_upper = true;
+                for (usize j = 0; j < n && is_upper; ++j) {
+                    const T* col = A + j * lda;
+                    for (usize i = j + 1; i < n; ++i) {
+                        if (!is_zero_val(col[i])) {
+                            is_upper = false;
+                            break;
+                        }
+                    }
+                }
+                bool is_lower = true;
+                for (usize j = 1; j < n && is_lower; ++j) {
+                    const T* col = A + j * lda;
+                    for (usize i = 0; i < j; ++i) {
+                        if (!is_zero_val(col[i])) {
+                            is_lower = false;
+                            break;
+                        }
+                    }
+                }
+                if (is_upper || is_lower) {
+                    if (X != B || ldx != ldb) {
+                        for (usize col = 0; col < nrhs; ++col) {
+                            keel::mem_copy(X + col * ldx, B + col * ldb, n * sizeof(T));
+                        }
+                    }
+                    if (is_upper && is_lower) {
+                        for (usize i = 0; i < n; ++i) {
+                            const T inv_d = one_val<T>() / A[i + i * lda];
+                            for (usize col = 0; col < nrhs; ++col) {
+                                X[i + col * ldx] *= inv_d;
+                            }
+                        }
+                        return true;
+                    }
+                    trsm(MatrixSide::Left, is_upper ? MatrixUplo::Upper : MatrixUplo::Lower,
+                         MatrixTranspose::NoTrans, MatrixDiag::NonUnit, n, nrhs, one_val<T>(), A, lda, X, ldx);
+                    return true;
+                }
+            }
+        }
+
         Array<T> A_lu(n * n, arena.allocator());
         for (usize col = 0; col < n; ++col) {
             keel::mem_copy(A_lu.data() + col * n, A + col * lda, n * sizeof(T));
         }
+
+        if (n >= 32) {
+            bool herm_pos_diag = true;
+            for (usize i = 0; i < n; ++i) {
+                const T d = A[i + i * lda];
+                const RealOf<T> dr = real_part(d);
+                if (dr <= RealOf<T>(0) || !keel::is_finite(dr)) {
+                    herm_pos_diag = false;
+                    break;
+                }
+                if constexpr (kIsComplex<T>) {
+                    if (d.imag() != RealOf<T>(0)) {
+                        herm_pos_diag = false;
+                        break;
+                    }
+                }
+            }
+            for (usize j = 1; j < n && herm_pos_diag; ++j) {
+                const T* col_j = A + j * lda;
+                for (usize i = 0; i < j; ++i) {
+                    if (!(col_j[i] == conj_val(A[j + i * lda]))) {
+                        herm_pos_diag = false;
+                        break;
+                    }
+                }
+            }
+            if (herm_pos_diag) {
+                if (cholesky_factor(MatrixUplo::Upper, n, A_lu.data(), n) == 0) {
+                    if (X != B || ldx != ldb) {
+                        for (usize col = 0; col < nrhs; ++col) {
+                            keel::mem_copy(X + col * ldx, B + col * ldb, n * sizeof(T));
+                        }
+                    }
+                    return cholesky_solve(MatrixUplo::Upper, n, nrhs, A_lu.data(), n, X, ldx);
+                }
+                for (usize col = 0; col < n; ++col) {
+                    keel::mem_copy(A_lu.data() + col * n, A + col * lda, col + 1 <= n ? (col + 1) * sizeof(T) : n * sizeof(T));
+                }
+            }
+        }
+
         Array<i32> piv(n, arena.allocator());
         if (!lu_factor(n, n, A_lu.data(), n, piv.data())) return false;
         if (X != B || ldx != ldb) {

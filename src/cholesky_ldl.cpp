@@ -146,7 +146,7 @@ template <typename T>
 usize cholesky_factor_impl(MatrixUplo uplo, usize n, T* A, usize lda) noexcept {
     using R = RealOf<T>;
     if (n == 0) return 0;
-    constexpr usize kMinBlockedMt = kIsComplex<T> ? usize{256} : usize{768};
+    constexpr usize kMinBlockedMt = usize{256};
     if (n < kMinBlockedMt || get_num_threads() <= 1u || linalg_detail::in_parallel_team()) {
         return cholesky_factor_rec(uplo, n, A, lda);
     }

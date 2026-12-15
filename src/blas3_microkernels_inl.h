@@ -234,8 +234,9 @@ void PackAReal(keel::usize mc, keel::usize kc, MatrixTranspose transa, const R* 
 }
 
 template <keel::usize kMrVec, keel::usize kNr, RealScalar R>
-HWY_INLINE void MicrokernelReal(keel::usize kc, keel::usize cur_mr, keel::usize cur_nr, R alpha, const R* a_p,
-                                const R* b_p, R eff_beta, R* c_ptr, keel::usize ldc) noexcept {
+HWY_INLINE void MicrokernelReal(keel::usize kc, keel::usize cur_mr, keel::usize cur_nr, R alpha,
+                                const R* HWY_RESTRICT a_p, const R* HWY_RESTRICT b_p, R eff_beta,
+                                R* HWY_RESTRICT c_ptr, keel::usize ldc) noexcept {
     const hn::ScalableTag<R> d;
     const keel::usize N = hn::Lanes(d);
     const keel::usize mr = kMrVec * N;
@@ -245,39 +246,112 @@ HWY_INLINE void MicrokernelReal(keel::usize kc, keel::usize cur_mr, keel::usize 
     }
 
     hn::Vec<decltype(d)> acc[kMrVec * kNr];
-    for (keel::usize idx = 0; idx < kMrVec * kNr; ++idx) {
-        acc[idx] = hn::Zero(d);
-    }
+    if constexpr (kMrVec == 2 && kNr == 6) {
+        // Pin all 12 accumulators in named vector locals (12 YMMs + 2 A + 2 B <= 16 YMMs)
+        // so MSVC x64 avoids spilling accumulator arrays inside the hot kc loop.
+        auto c00 = hn::Zero(d);
+        auto c10 = hn::Zero(d);
+        auto c01 = hn::Zero(d);
+        auto c11 = hn::Zero(d);
+        auto c02 = hn::Zero(d);
+        auto c12 = hn::Zero(d);
+        auto c03 = hn::Zero(d);
+        auto c13 = hn::Zero(d);
+        auto c04 = hn::Zero(d);
+        auto c14 = hn::Zero(d);
+        auto c05 = hn::Zero(d);
+        auto c15 = hn::Zero(d);
 
-    auto step_k = [&](const R* a_step, const R* b_step) HWY_ATTR {
-        hn::Vec<decltype(d)> a_vec[kMrVec];
-        for (keel::usize v = 0; v < kMrVec; ++v) {
-            a_vec[v] = hn::Load(d, a_step + v * N);
+        const R* HWY_RESTRICT ap = a_p;
+        const R* HWY_RESTRICT bp = b_p;
+
+        auto step2x6 = [&](const R* HWY_RESTRICT ak, const R* HWY_RESTRICT bk) HWY_ATTR {
+            const auto a0 = hn::Load(d, ak);
+            const auto a1 = hn::Load(d, ak + N);
+            const auto b0 = hn::Set(d, bk[0]);
+            const auto b1 = hn::Set(d, bk[1]);
+            c00 = hn::MulAdd(a0, b0, c00);
+            c10 = hn::MulAdd(a1, b0, c10);
+            c01 = hn::MulAdd(a0, b1, c01);
+            c11 = hn::MulAdd(a1, b1, c11);
+            const auto b2 = hn::Set(d, bk[2]);
+            const auto b3 = hn::Set(d, bk[3]);
+            c02 = hn::MulAdd(a0, b2, c02);
+            c12 = hn::MulAdd(a1, b2, c12);
+            c03 = hn::MulAdd(a0, b3, c03);
+            c13 = hn::MulAdd(a1, b3, c13);
+            const auto b4 = hn::Set(d, bk[4]);
+            const auto b5 = hn::Set(d, bk[5]);
+            c04 = hn::MulAdd(a0, b4, c04);
+            c14 = hn::MulAdd(a1, b4, c14);
+            c05 = hn::MulAdd(a0, b5, c05);
+            c15 = hn::MulAdd(a1, b5, c15);
+        };
+
+        keel::usize kk = 0;
+        for (; kk + 4 <= kc; kk += 4) {
+            hwy::Prefetch(ap + 12 * mr);
+            hwy::Prefetch(bp + 12 * 6);
+            step2x6(ap + 0 * mr, bp + 0);
+            step2x6(ap + 1 * mr, bp + 6);
+            step2x6(ap + 2 * mr, bp + 12);
+            step2x6(ap + 3 * mr, bp + 18);
+            ap += 4 * mr;
+            bp += 24;
         }
-        for (keel::usize j = 0; j < kNr; ++j) {
-            const auto b_val = hn::Set(d, b_step[j]);
+        for (; kk < kc; ++kk) {
+            step2x6(ap, bp);
+            ap += mr;
+            bp += 6;
+        }
+
+        acc[0] = c00;
+        acc[1] = c10;
+        acc[2] = c01;
+        acc[3] = c11;
+        acc[4] = c02;
+        acc[5] = c12;
+        acc[6] = c03;
+        acc[7] = c13;
+        acc[8] = c04;
+        acc[9] = c14;
+        acc[10] = c05;
+        acc[11] = c15;
+    } else {
+        for (keel::usize idx = 0; idx < kMrVec * kNr; ++idx) {
+            acc[idx] = hn::Zero(d);
+        }
+
+        auto step_k = [&](const R* a_step, const R* b_step) HWY_ATTR {
+            hn::Vec<decltype(d)> a_vec[kMrVec];
             for (keel::usize v = 0; v < kMrVec; ++v) {
-                acc[j * kMrVec + v] = hn::MulAdd(a_vec[v], b_val, acc[j * kMrVec + v]);
+                a_vec[v] = hn::Load(d, a_step + v * N);
             }
-        }
-    };
+            for (keel::usize j = 0; j < kNr; ++j) {
+                const auto b_val = hn::Set(d, b_step[j]);
+                for (keel::usize v = 0; v < kMrVec; ++v) {
+                    acc[j * kMrVec + v] = hn::MulAdd(a_vec[v], b_val, acc[j * kMrVec + v]);
+                }
+            }
+        };
 
-    keel::usize kk = 0;
-    for (; kk + 8 <= kc; kk += 8) {
-        hwy::Prefetch(a_p + (kk + 16) * mr);
-        hwy::Prefetch(a_p + (kk + 20) * mr);
-        hwy::Prefetch(b_p + (kk + 16) * kNr);
-        step_k(a_p + (kk + 0) * mr, b_p + (kk + 0) * kNr);
-        step_k(a_p + (kk + 1) * mr, b_p + (kk + 1) * kNr);
-        step_k(a_p + (kk + 2) * mr, b_p + (kk + 2) * kNr);
-        step_k(a_p + (kk + 3) * mr, b_p + (kk + 3) * kNr);
-        step_k(a_p + (kk + 4) * mr, b_p + (kk + 4) * kNr);
-        step_k(a_p + (kk + 5) * mr, b_p + (kk + 5) * kNr);
-        step_k(a_p + (kk + 6) * mr, b_p + (kk + 6) * kNr);
-        step_k(a_p + (kk + 7) * mr, b_p + (kk + 7) * kNr);
-    }
-    for (; kk < kc; ++kk) {
-        step_k(a_p + kk * mr, b_p + kk * kNr);
+        keel::usize kk = 0;
+        for (; kk + 8 <= kc; kk += 8) {
+            hwy::Prefetch(a_p + (kk + 16) * mr);
+            hwy::Prefetch(a_p + (kk + 20) * mr);
+            hwy::Prefetch(b_p + (kk + 16) * kNr);
+            step_k(a_p + (kk + 0) * mr, b_p + (kk + 0) * kNr);
+            step_k(a_p + (kk + 1) * mr, b_p + (kk + 1) * kNr);
+            step_k(a_p + (kk + 2) * mr, b_p + (kk + 2) * kNr);
+            step_k(a_p + (kk + 3) * mr, b_p + (kk + 3) * kNr);
+            step_k(a_p + (kk + 4) * mr, b_p + (kk + 4) * kNr);
+            step_k(a_p + (kk + 5) * mr, b_p + (kk + 5) * kNr);
+            step_k(a_p + (kk + 6) * mr, b_p + (kk + 6) * kNr);
+            step_k(a_p + (kk + 7) * mr, b_p + (kk + 7) * kNr);
+        }
+        for (; kk < kc; ++kk) {
+            step_k(a_p + kk * mr, b_p + kk * kNr);
+        }
     }
 
     if (cur_mr == mr) {
