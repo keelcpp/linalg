@@ -484,6 +484,78 @@ isize equilibrate(
     return equilibrate_impl(m, n, a, lda, r, c, rowcnd, colcnd, amax);
 }
 
+template <LinalgScalar T>
+void lu_unpack(
+    usize m,
+    usize n,
+    const T* lu,
+    usize ldlu,
+    const i32* piv,
+    i32 perm_mode,
+    T* l_out,
+    usize ldl,
+    T* u_out,
+    usize ldu,
+    usize* perm_scratch,
+    f64* p_vec_1based,
+    RealOf<T>* p_mat
+) noexcept {
+    if (m == 0u || n == 0u || lu == nullptr || piv == nullptr || perm_scratch == nullptr) return;
+    const usize k = linalg_detail::linalg_min(m, n);
+
+    if (u_out != nullptr) {
+        for (usize j = 0u; j < n; ++j) {
+            const usize i_max = linalg_detail::linalg_min(j + 1u, k);
+            keel::mem_copy(u_out + j * ldu, lu + j * ldlu, i_max * sizeof(T));
+        }
+    }
+
+    for (usize i = 0u; i < m; ++i) perm_scratch[i] = i;
+    for (usize j = 0u; j < k; ++j) {
+        const i32 pj_raw = piv[j];
+        if (pj_raw >= 0 && as<usize>(pj_raw) < m) {
+            keel::swap(perm_scratch[j], perm_scratch[as<usize>(pj_raw)]);
+        }
+    }
+
+    if (l_out != nullptr && perm_mode == 2) {
+        for (usize j = 0u; j < k; ++j) {
+            T* dst_col = l_out + j * ldl;
+            const T* src_col = lu + j * ldlu;
+            dst_col[perm_scratch[j]] = one_val<T>();
+            for (usize i = j + 1u; i < m; ++i) {
+                dst_col[perm_scratch[i]] = src_col[i];
+            }
+        }
+        return;
+    }
+
+    if (l_out != nullptr) {
+        for (usize j = 0u; j < k; ++j) {
+            T* dst_col = l_out + j * ldl;
+            dst_col[j] = one_val<T>();
+            if (j + 1u < m) {
+                keel::mem_copy(dst_col + j + 1u, lu + j * ldlu + j + 1u, (m - j - 1u) * sizeof(T));
+            }
+        }
+    }
+
+    if (perm_mode == 1) {
+        if (p_vec_1based != nullptr) {
+            for (usize i = 0u; i < m; ++i) {
+                p_vec_1based[i] = as<f64>(perm_scratch[i] + 1u);
+            }
+        }
+        return;
+    }
+
+    if (p_mat != nullptr) {
+        for (usize i = 0u; i < m; ++i) {
+            p_mat[i + perm_scratch[i] * m] = RealOf<T>(1);
+        }
+    }
+}
+
 template void row_permute<f32>(usize, f32*, usize, usize, usize, const i32*, isize) noexcept;
 template void row_permute<f64>(usize, f64*, usize, usize, usize, const i32*, isize) noexcept;
 template void row_permute<c32>(usize, c32*, usize, usize, usize, const i32*, isize) noexcept;
@@ -498,6 +570,11 @@ template bool lu_factor_general<f32>(usize, usize, f32*, usize, i32*) noexcept;
 template bool lu_factor_general<f64>(usize, usize, f64*, usize, i32*) noexcept;
 template bool lu_factor_general<c32>(usize, usize, c32*, usize, i32*) noexcept;
 template bool lu_factor_general<c64>(usize, usize, c64*, usize, i32*) noexcept;
+
+template void lu_unpack<f32>(usize, usize, const f32*, usize, const i32*, i32, f32*, usize, f32*, usize, usize*, f64*, f32*) noexcept;
+template void lu_unpack<f64>(usize, usize, const f64*, usize, const i32*, i32, f64*, usize, f64*, usize, usize*, f64*, f64*) noexcept;
+template void lu_unpack<c32>(usize, usize, const c32*, usize, const i32*, i32, c32*, usize, c32*, usize, usize*, f64*, f32*) noexcept;
+template void lu_unpack<c64>(usize, usize, const c64*, usize, const i32*, i32, c64*, usize, c64*, usize, usize*, f64*, f64*) noexcept;
 
 template bool lu_solve<f32>(MatrixTranspose, usize, usize, const f32*, usize, const i32*, f32*, usize) noexcept;
 template bool lu_solve<f64>(MatrixTranspose, usize, usize, const f64*, usize, const i32*, f64*, usize) noexcept;

@@ -1627,10 +1627,73 @@ bool sym_bunch_kaufman_inv(MatrixUplo uplo, usize n, T* a, usize lda, const i32*
     return bunch_kaufman_inv_impl(uplo, false, n, a, lda, ipiv, alloc);
 }
 
+template <LinalgScalar T>
+usize cholesky_hermitian_diag_fail(usize n, const T* a, usize lda) noexcept {
+    if constexpr (kIsComplex<T>) {
+        using RealT = RealOf<T>;
+        const RealT imag_tol = SameAs<T, c32> ? as<RealT>(1e-5) : as<RealT>(1e-11);
+        for (usize col = 0u; col < n; ++col) {
+            if (keel::abs(a[col + col * lda].imag()) > imag_tol) {
+                return col + 1u;
+            }
+        }
+    } else {
+        keel::unused(n, a, lda);
+    }
+    return 0u;
+}
+
+template <LinalgScalar T>
+void copy_triangle_zero_other(
+    MatrixUplo uplo,
+    usize n,
+    const T* src,
+    usize lds,
+    T* dst,
+    usize ldd
+) noexcept {
+    if (n == 0u || src == nullptr || dst == nullptr) return;
+    const bool lower = (uplo == MatrixUplo::Lower);
+    auto fill_col = [&](usize col) noexcept {
+        if (lower) {
+            if (col > 0u) keel::mem_zero(dst + col * ldd, col * sizeof(T));
+            keel::mem_copy(dst + col + col * ldd, src + col + col * lds, (n - col) * sizeof(T));
+        } else {
+            keel::mem_copy(dst + col * ldd, src + col * lds, (col + 1u) * sizeof(T));
+            if (col + 1u < n) {
+                keel::mem_zero(dst + col + 1u + col * ldd, (n - col - 1u) * sizeof(T));
+            }
+        }
+    };
+    if (n >= 192u && get_num_threads() > 1u && !linalg_detail::in_parallel_team()) {
+        constexpr usize kChunk = 16u;
+        const usize n_chunks = (n + kChunk - 1u) / kChunk;
+        linalg_detail::parallel_for(n_chunks, 1u, [&](usize cb, usize ce) noexcept {
+            for (usize c = cb; c < ce; ++c) {
+                const usize col0 = c * kChunk;
+                const usize col1 = linalg_detail::linalg_min(col0 + kChunk, n);
+                for (usize col = col0; col < col1; ++col) fill_col(col);
+            }
+        });
+    } else {
+        for (usize col = 0u; col < n; ++col) fill_col(col);
+    }
+}
+
 template usize cholesky_factor<f32>(MatrixUplo, usize, f32*, usize) noexcept;
 template usize cholesky_factor<f64>(MatrixUplo, usize, f64*, usize) noexcept;
 template usize cholesky_factor<c32>(MatrixUplo, usize, c32*, usize) noexcept;
 template usize cholesky_factor<c64>(MatrixUplo, usize, c64*, usize) noexcept;
+
+template usize cholesky_hermitian_diag_fail<f32>(usize, const f32*, usize) noexcept;
+template usize cholesky_hermitian_diag_fail<f64>(usize, const f64*, usize) noexcept;
+template usize cholesky_hermitian_diag_fail<c32>(usize, const c32*, usize) noexcept;
+template usize cholesky_hermitian_diag_fail<c64>(usize, const c64*, usize) noexcept;
+
+template void copy_triangle_zero_other<f32>(MatrixUplo, usize, const f32*, usize, f32*, usize) noexcept;
+template void copy_triangle_zero_other<f64>(MatrixUplo, usize, const f64*, usize, f64*, usize) noexcept;
+template void copy_triangle_zero_other<c32>(MatrixUplo, usize, const c32*, usize, c32*, usize) noexcept;
+template void copy_triangle_zero_other<c64>(MatrixUplo, usize, const c64*, usize, c64*, usize) noexcept;
 
 template bool cholesky_solve<f32>(MatrixUplo, usize, usize, const f32*, usize, f32*, usize) noexcept;
 template bool cholesky_solve<f64>(MatrixUplo, usize, usize, const f64*, usize, f64*, usize) noexcept;

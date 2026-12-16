@@ -67,6 +67,32 @@ template <LinalgScalar T>
 template <LinalgScalar T>
 [[nodiscard]] bool lu_factor_general(usize m, usize n, T* a, usize lda, i32* piv) noexcept;
 
+template <typename R>
+inline void scatter_diag_rect(const R* diag_vals, usize k, R* dst, usize rows, usize cols) noexcept {
+    const usize mn = (rows < cols) ? rows : cols;
+    const usize lim = (k < mn) ? k : mn;
+    for (usize i = 0u; i < lim; ++i) {
+        dst[i + i * rows] = diag_vals[i];
+    }
+}
+
+template <LinalgScalar T>
+void lu_unpack(
+    usize m,
+    usize n,
+    const T* lu,
+    usize ldlu,
+    const i32* piv,
+    i32 perm_mode,
+    T* l_out,
+    usize ldl,
+    T* u_out,
+    usize ldu,
+    usize* perm_scratch,
+    f64* p_vec_1based,
+    RealOf<T>* p_mat
+) noexcept;
+
 template <LinalgScalar T>
 [[nodiscard]] bool lu_solve(
     MatrixTranspose trans,
@@ -148,6 +174,19 @@ void la_solve_square_ieee(
 
 template <LinalgScalar T>
 [[nodiscard]] usize cholesky_factor(MatrixUplo uplo, usize n, T* a, usize lda) noexcept;
+
+template <LinalgScalar T>
+[[nodiscard]] usize cholesky_hermitian_diag_fail(usize n, const T* a, usize lda) noexcept;
+
+template <LinalgScalar T>
+void copy_triangle_zero_other(
+    MatrixUplo uplo,
+    usize n,
+    const T* src,
+    usize lds,
+    T* dst,
+    usize ldd
+) noexcept;
 
 template <LinalgScalar T>
 [[nodiscard]] bool cholesky_solve(
@@ -357,6 +396,11 @@ extern template bool lu_factor_general<f64>(usize, usize, f64*, usize, i32*) noe
 extern template bool lu_factor_general<c32>(usize, usize, c32*, usize, i32*) noexcept;
 extern template bool lu_factor_general<c64>(usize, usize, c64*, usize, i32*) noexcept;
 
+extern template void lu_unpack<f32>(usize, usize, const f32*, usize, const i32*, i32, f32*, usize, f32*, usize, usize*, f64*, f32*) noexcept;
+extern template void lu_unpack<f64>(usize, usize, const f64*, usize, const i32*, i32, f64*, usize, f64*, usize, usize*, f64*, f64*) noexcept;
+extern template void lu_unpack<c32>(usize, usize, const c32*, usize, const i32*, i32, c32*, usize, c32*, usize, usize*, f64*, f32*) noexcept;
+extern template void lu_unpack<c64>(usize, usize, const c64*, usize, const i32*, i32, c64*, usize, c64*, usize, usize*, f64*, f64*) noexcept;
+
 extern template bool lu_solve<f32>(MatrixTranspose, usize, usize, const f32*, usize, const i32*, f32*, usize) noexcept;
 extern template bool lu_solve<f64>(MatrixTranspose, usize, usize, const f64*, usize, const i32*, f64*, usize) noexcept;
 extern template bool lu_solve<c32>(MatrixTranspose, usize, usize, const c32*, usize, const i32*, c32*, usize) noexcept;
@@ -391,6 +435,16 @@ extern template usize cholesky_factor<f32>(MatrixUplo, usize, f32*, usize) noexc
 extern template usize cholesky_factor<f64>(MatrixUplo, usize, f64*, usize) noexcept;
 extern template usize cholesky_factor<c32>(MatrixUplo, usize, c32*, usize) noexcept;
 extern template usize cholesky_factor<c64>(MatrixUplo, usize, c64*, usize) noexcept;
+
+extern template usize cholesky_hermitian_diag_fail<f32>(usize, const f32*, usize) noexcept;
+extern template usize cholesky_hermitian_diag_fail<f64>(usize, const f64*, usize) noexcept;
+extern template usize cholesky_hermitian_diag_fail<c32>(usize, const c32*, usize) noexcept;
+extern template usize cholesky_hermitian_diag_fail<c64>(usize, const c64*, usize) noexcept;
+
+extern template void copy_triangle_zero_other<f32>(MatrixUplo, usize, const f32*, usize, f32*, usize) noexcept;
+extern template void copy_triangle_zero_other<f64>(MatrixUplo, usize, const f64*, usize, f64*, usize) noexcept;
+extern template void copy_triangle_zero_other<c32>(MatrixUplo, usize, const c32*, usize, c32*, usize) noexcept;
+extern template void copy_triangle_zero_other<c64>(MatrixUplo, usize, const c64*, usize, c64*, usize) noexcept;
 
 extern template bool cholesky_solve<f32>(MatrixUplo, usize, usize, const f32*, usize, f32*, usize) noexcept;
 extern template bool cholesky_solve<f64>(MatrixUplo, usize, usize, const f64*, usize, f64*, usize) noexcept;
