@@ -700,7 +700,7 @@ template <RealScalar R>
     if (e.size() < (n - 1)) return Error{ErrorCode::InvalidArgument};
     if (job == EigJob::Vec && (z.rows() != n || z.cols() != n)) return Error{ErrorCode::InvalidArgument};
     R* z_ptr = (job == EigJob::Vec) ? z.data() : nullptr;
-    if (!lapack::tridiag_eig(job, n, d.data(), e.data(), z_ptr, (n > 0) ? n : 1, alloc)) {
+    if (!lapack::tridiag_eig(job, n, d.data(), e.data(), z_ptr, n, alloc)) {
         return Error{ErrorCode::NotConverged};
     }
     return Error::ok();
