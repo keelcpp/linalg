@@ -813,8 +813,6 @@ struct GemmComplexMtParams {
     R* b_pack_slab;
     keel::u32 actual_threads;
     keel::Atomic<keel::usize>* next_tile;
-    keel::Atomic<keel::usize>* next_pack_a;
-    keel::Atomic<keel::usize>* next_pack_b;
 };
 
 template <keel::usize kMrRealVec, keel::usize kNr, ComplexScalar C>

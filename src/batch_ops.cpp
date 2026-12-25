@@ -16,7 +16,7 @@ using eig_detail::kIsComplex;
 using eig_detail::one_val;
 using eig_detail::zero_val;
 
-[[nodiscard]] bool is_finite_scalar(f64 v) noexcept {
+[[nodiscard]] [[maybe_unused]] bool is_finite_scalar(f64 v) noexcept {
     return keel::is_finite(v);
 }
 
