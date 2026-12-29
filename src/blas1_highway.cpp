@@ -1167,7 +1167,7 @@ void SecularTridUmImpl(usize K, f64 rho, f64 orgnrm, const f64* d, const f64* z,
     }
 
     constexpr f64 eps = Limits<f64>::kEpsilon;
-    auto solve_j = [&](usize j) noexcept HWY_ATTR {
+    auto solve_j = [&](usize j) HWY_ATTR {
         f64 orig = 0.0;
         f64 lo = 0.0;
         f64 hi = 0.0;
@@ -1352,7 +1352,7 @@ void SecularTridUmImpl(usize K, f64 rho, f64 orgnrm, const f64* d, const f64* z,
                 auto vprod = hn::Load(df64, prod_arr);
                 auto vsteps = hn::Load(di64, step_arr);
                 const auto vd_i = hn::LoadU(df64, d + i0);
-                auto rescale_vec = [&]() noexcept HWY_ATTR {
+                auto rescale_vec = [&]() HWY_ATTR {
                     const auto m_lo = hn::And(hn::Gt(vprod, vzero), hn::Lt(vprod, v_lo_bnd));
                     const auto m_hi = hn::Gt(vprod, v_hi_bnd);
                     if (!hn::AllFalse(df64, hn::Or(m_lo, m_hi))) {
@@ -1362,7 +1362,7 @@ void SecularTridUmImpl(usize K, f64 rho, f64 orgnrm, const f64* d, const f64* z,
                         vsteps = hn::IfThenElse(hn::RebindMask(di64, m_hi), hn::Add(vsteps, v_i64_one), vsteps);
                     }
                 };
-                auto scan_range = [&](usize j_beg, usize j_end) noexcept HWY_ATTR {
+                auto scan_range = [&](usize j_beg, usize j_end) HWY_ATTR {
                     usize cnt = 0;
                     for (usize j = j_beg; j < j_end; ++j) {
                         const auto vnum = hn::Neg(hn::LoadU(df64, deltas + i0 + j * ld_del));
@@ -1464,7 +1464,7 @@ void SecularSvdUvmImpl(usize K, f64 orgnrm, const f64* ds, const f64* z, R* s_fi
     const f64 znorm = keel::sqrt(znorm2);
     constexpr f64 eps = Limits<f64>::kEpsilon;
 
-    auto solve_j = [&](usize j) noexcept HWY_ATTR {
+    auto solve_j = [&](usize j) HWY_ATTR {
         f64 orig = 0.0;
         f64 lo = 0.0;
         f64 hi = 0.0;
@@ -1679,7 +1679,7 @@ void SecularSvdUvmImpl(usize K, f64 orgnrm, const f64* ds, const f64* z, R* s_fi
                 auto vprod = hn::Load(df64, prod_arr);
                 auto vsteps = hn::Load(di64, step_arr);
                 const auto vds_i = hn::LoadU(df64, ds + i0);
-                auto rescale_vec = [&]() noexcept HWY_ATTR {
+                auto rescale_vec = [&]() HWY_ATTR {
                     const auto m_lo = hn::And(hn::Gt(vprod, vzero), hn::Lt(vprod, v_lo_bnd));
                     const auto m_hi = hn::Gt(vprod, v_hi_bnd);
                     if (!hn::AllFalse(df64, hn::Or(m_lo, m_hi))) {
@@ -1689,7 +1689,7 @@ void SecularSvdUvmImpl(usize K, f64 orgnrm, const f64* ds, const f64* z, R* s_fi
                         vsteps = hn::IfThenElse(hn::RebindMask(di64, m_hi), hn::Add(vsteps, v_i64_one), vsteps);
                     }
                 };
-                auto scan_range = [&](usize j_beg, usize j_end) noexcept HWY_ATTR {
+                auto scan_range = [&](usize j_beg, usize j_end) HWY_ATTR {
                     usize cnt = 0;
                     for (usize j = j_beg; j < j_end; ++j) {
                         const auto vnum = hn::Mul(hn::Neg(hn::LoadU(df64, deltas + i0 + j * ld_del)),
